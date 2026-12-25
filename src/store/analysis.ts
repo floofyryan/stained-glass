@@ -68,3 +68,46 @@ export function useIssues(): Issue[] {
   const structural = structureMemo(project.width, project.height, project.lines, graph, settings)
   return allMemo(issuesMemo(pieces, cutting, assigned, library, settings, layout), structural)
 }
+
+import { planLayout, type GlassPlan, type NestPiece } from '../geometry/nesting'
+
+export type LayoutPlan = {
+  plans: GlassPlan[]
+  /** pieces with no glass assigned */
+  unassigned: Piece[]
+  /** pieces assigned to glass that is no longer in the library */
+  missingGlass: Piece[]
+  ms: number
+}
+
+const layoutMemo = memoLast(
+  (pieces: Piece[], cutting: CuttingPiece[], assigned: Map<string, PieceAssignment>, library: GlassSheet[], layout: LayoutSettings): LayoutPlan => {
+    const t = performance.now()
+    const lib = new Map(library.map((g) => [g.id, g]))
+    const groups = new Map<string, NestPiece[]>()
+    const unassigned: Piece[] = []
+    const missingGlass: Piece[] = []
+    pieces.forEach((p, i) => {
+      const a = assigned.get(p.id)
+      const c = cutting[i]
+      if (!a?.glassId) return void unassigned.push(p)
+      const g = lib.get(a.glassId)
+      if (!g) return void missingGlass.push(p)
+      if (!c || c.collapsed) return
+      const family = g.parentId ?? g.id
+      const list = groups.get(family) ?? []
+      list.push({ pieceId: p.id, number: p.number, outline: c.outline, grainAngle: g.grain === 'none' ? undefined : grainAngleOf(a, g) })
+      groups.set(family, list)
+    })
+    const plans = planLayout(groups, library, layout)
+    return { plans, unassigned, missingGlass, ms: performance.now() - t }
+  },
+)
+
+export function useLayoutPlan(): LayoutPlan {
+  const { pieces, assigned } = usePieces()
+  const cutting = useCutting()
+  const library = useStore((s) => s.library)
+  const layout = useStore((s) => s.project.layout)
+  return layoutMemo(pieces, cutting, assigned, library, layout)
+}

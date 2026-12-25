@@ -116,7 +116,8 @@ type GlassSheet = {                          // the global library ("my sheets")
   quantity: number
   grain: 'none' | 'horizontal' | 'vertical'  // relative to width × height
   photo?: string                             // downscaled data URL
-  isScrap?: boolean; notes?: string
+  isScrap?: boolean; parentId?: string      // scraps point at their parent glass
+  notes?: string
 }
 ```
 

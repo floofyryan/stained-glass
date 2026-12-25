@@ -95,5 +95,7 @@ export type GlassSheet = {
   grain: Grain
   photo?: string
   isScrap?: boolean
+  /** for scraps: the library entry this was cut from (same glass) */
+  parentId?: string
   notes?: string
 }

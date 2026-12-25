@@ -46,7 +46,7 @@ export function starterLibrary(): GlassSheet[] {
     s('g_cobalt', 'Cobalt Blue', '#1d3fa8', 'cathedral', 'none'),
     s('g_violet', 'Violet', '#6a3d9a', 'cathedral', 'none', 1),
     s('g_white', 'White Opal', '#f5f2ea', 'opalescent', 'none', 2),
-    s('g_pink', 'Pink Iridescent', '#e7a1c0', 'iridescent', 'none', 1),
+    s('g_pink', 'Pink Iridescent', '#e7a1c0', 'iridescent', 'none', 2),
     s('g_brown', 'Walnut Streaky', '#6b4226', 'streaky', 'horizontal', 1),
   ]
 }
