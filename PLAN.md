@@ -177,6 +177,15 @@ type Placement = { pieceId; sheetKey; x; y; rotation }   // on a physical sheet
   copies; straight lines drawn to the panel edge are extended to the edge in each
   copy; copies are clipped to the panel and dropped if they lie along existing
   lead (sampled distance < 0.002 in).
+- **Panel outline** – `Project.shape` (rect, rounded, oval, arch, gothic,
+  polygon) inside the width × height box, built as a closed loop of lines
+  (`geometry/outline.ts`). Detection uses it as the border; border edges are those
+  lying on its flattening. Lines are clipped to it by sampling inside/outside and
+  bisecting, with cut ends snapped onto the true curve. Changing the shape
+  stretches straight lines that met the old edge and clips to the new one.
+- **Symmetric fixes** – a fix at point p is repeated at each symmetry image of p
+  that has the same problem (gap or loose end); Extend follows the end's heading to
+  the first line or edge, Trim cuts back to the nearest crossing or T-joint.
 - **Border** – an inner rectangle at the border width plus corner squares or
   mitres; existing lines are mapped into the inner rectangle (fit), cut at it
   (clip, cubic crossings found by bisection and split by de Casteljau), or kept.

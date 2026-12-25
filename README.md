@@ -24,6 +24,13 @@ Other scripts: `npm test` (geometry and print tests), `npm run typecheck`,
 - **Draw**: set the panel size and draw straight lines, curves, and Bézier paths
   with the Pen tool (click for a corner, drag for a smooth point). Line ends
   snap together. Gaps and loose lines are highlighted.
+  - **Panel shapes**: rectangle, rounded corners, oval or circle, round arch,
+    pointed (gothic) arch, or a polygon (4 sides = diamond, 6, 8…). Everything
+    (pieces, snapping, symmetry, borders, checks, printing) follows the outline.
+  - **Fixes that respect symmetry**: gaps close, and loose ends extend or trim,
+    with one click; with symmetry on, the same fix is made at every matching
+    position. Lines that break the symmetry are flagged, with a button to add
+    the missing copies.
   - **Shapes** (S): rectangles, ellipses, regular polygons and stars. Shift makes
     squares and circles; Alt draws from the centre.
   - **Symmetry**: mirror left/right, top/bottom, four ways, or repeat around the

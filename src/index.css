@@ -1451,3 +1451,8 @@ button.danger-btn {
 .shape-picker {
   margin-bottom: 8px;
 }
+.head-actions {
+  display: inline-flex;
+  gap: 10px;
+  margin-left: auto;
+}

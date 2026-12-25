@@ -1,3 +1,4 @@
+import { OpenLead } from './OpenLead'
 import { useState } from 'react'
 import { ISSUE_LABEL, type Issue, type IssueKind } from '../geometry/checks'
 import { shapeToSvgPath } from '../geometry/polygon'
@@ -60,7 +61,8 @@ export function CheckMode() {
 
   const applySplits = (list: Issue[]) => {
     const lines = list.filter((i) => i.split).map((i) => ({ id: newLineId(), p0: i.split![0], p1: i.split![1] }))
-    if (lines.length) update((p) => ({ ...p, lines: [...p.lines, ...lines] }))
+    // through addLines, so with symmetry on the same split goes into every matching piece
+    if (lines.length) useStore.getState().addLines(lines)
     setSelected(null)
   }
 
@@ -153,6 +155,10 @@ export function CheckMode() {
               )}
             </div>
           ))}
+        </section>
+        <section>
+          <h3>Open lead</h3>
+          <OpenLead />
         </section>
         <section>
           <h3>Limits</h3>
