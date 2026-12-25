@@ -22,7 +22,7 @@ type Drag =
 const SNAP_PX = 10
 const HIT_PX = 7
 
-export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPieceClick?: (pieceId: string | null, p: Pt) => void }) {
+export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPieceClick?: (pieceId: string | null, p: Pt, mods: { shift: boolean }) => void }) {
   const wrapRef = useRef<HTMLDivElement>(null)
   const svgRef = useRef<SVGSVGElement>(null)
   const [size, setSize] = useState({ w: 0, h: 0 })
@@ -185,7 +185,7 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
     }
     if (!drawing) {
       const pc = pieceAt(pieces, p)
-      onPieceClick?.(pc?.id ?? null, p)
+      onPieceClick?.(pc?.id ?? null, p, { shift: e.shiftKey })
       return
     }
     if (tool === 'image' && project.trace && !project.trace.locked) {

@@ -3,6 +3,12 @@ import { useStore, type Mode, type Tool } from './store/store'
 import { Canvas } from './ui/Canvas'
 import { DrawPanel } from './ui/DrawPanel'
 import { DrawOverlay } from './ui/layers'
+import { GlassPanel } from './ui/GlassPanel'
+import { GlassFills } from './ui/glassLayers'
+import { usePieces } from './store/analysis'
+import { assignPiece } from './store/assign'
+import { LibraryDialog } from './ui/LibraryDialog'
+import { useState } from 'react'
 
 const MODES: { id: Mode; label: string }[] = [
   { id: 'draw', label: 'Draw' },
@@ -65,6 +71,30 @@ function useShortcuts() {
   }, [])
 }
 
+function GlassMode() {
+  const { pieces, assigned } = usePieces()
+  const active = useStore((s) => s.activeGlass)
+  const selectedPiece = useStore((s) => s.selectedPiece)
+  const { set } = useStore.getState()
+  return (
+    <>
+      <Canvas
+        onPieceClick={(pid, _p, mods) => {
+          const piece = pieces.find((p) => p.id === pid)
+          if (!piece) return set({ selectedPiece: null })
+          if (mods.shift) return set({ activeGlass: assigned.get(piece.id)?.glassId ?? null, selectedPiece: pid })
+          if (active === '') assignPiece(piece, { glassId: undefined })
+          else if (active) assignPiece(piece, { glassId: active })
+          set({ selectedPiece: pid })
+        }}
+      >
+        <GlassFills highlight={selectedPiece} />
+      </Canvas>
+      <GlassPanel />
+    </>
+  )
+}
+
 export default function App() {
   const mode = useStore((s) => s.mode)
   const tool = useStore((s) => s.tool)
@@ -72,6 +102,7 @@ export default function App() {
   const canUndo = useStore((s) => s.past.length > 0)
   const canRedo = useStore((s) => s.future.length > 0)
   const { set, undo, redo, update } = useStore.getState()
+  const [libOpen, setLibOpen] = useState(false)
   useShortcuts()
 
   return (
@@ -95,6 +126,7 @@ export default function App() {
           ))}
         </nav>
         <div className="top-actions">
+          <button onClick={() => setLibOpen(true)}>My glass</button>
           <button onClick={undo} disabled={!canUndo} title="Undo (Ctrl+Z)">
             Undo
           </button>
@@ -138,8 +170,10 @@ export default function App() {
             <DrawPanel />
           </>
         )}
-        {mode !== 'draw' && <div className="placeholder">Coming up…</div>}
+        {mode === 'glass' && <GlassMode />}
+        {mode !== 'draw' && mode !== 'glass' && <div className="placeholder">Coming up…</div>}
       </main>
+      {libOpen && <LibraryDialog onClose={() => setLibOpen(false)} />}
     </div>
   )
 }

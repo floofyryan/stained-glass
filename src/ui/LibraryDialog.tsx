@@ -1,0 +1,221 @@
+import { useState } from 'react'
+import { uid } from '../model/defaults'
+import { loadPhoto, TYPE_LABEL } from '../model/glass'
+import { GLASS_TYPES, type GlassSheet } from '../model/types'
+import { formatFraction } from '../model/units'
+import { useStore } from '../store/store'
+import { InchInput } from './InchInput'
+import { Modal } from './Modal'
+
+export function Swatch({ glass, size = 36 }: { glass: GlassSheet; size?: number }) {
+  return (
+    <span
+      className="swatch"
+      style={{
+        width: size,
+        height: size,
+        background: glass.photo ? `center / cover url(${glass.photo})` : glass.color,
+      }}
+    >
+      {glass.grain !== 'none' && <span className={`grain-mark ${glass.grain}`} />}
+    </span>
+  )
+}
+
+export const sizeLabel = (g: GlassSheet) => `${formatFraction(g.width)} × ${formatFraction(g.height)} in`
+
+const blank = (): GlassSheet => ({
+  id: uid('g_'),
+  name: '',
+  color: '#7fb8e6',
+  type: 'cathedral',
+  width: 4,
+  height: 6,
+  quantity: 1,
+  grain: 'none',
+})
+
+function GlassForm({ initial, onSave, onCancel }: { initial: GlassSheet; onSave: (g: GlassSheet) => void; onCancel: () => void }) {
+  const [g, setG] = useState<GlassSheet>(initial)
+  const [busy, setBusy] = useState(false)
+  const set = (patch: Partial<GlassSheet>) => setG((x) => ({ ...x, ...patch }))
+  return (
+    <form
+      className="glass-form"
+      onSubmit={(e) => {
+        e.preventDefault()
+        onSave({ ...g, name: g.name.trim() || 'Unnamed glass' })
+      }}
+    >
+      <div className="form-photo">
+        <div className="photo-box" style={{ aspectRatio: `${g.width} / ${g.height}` }}>
+          {g.photo ? <img src={g.photo} alt="" /> : <div style={{ background: g.color, width: '100%', height: '100%' }} />}
+          {g.grain !== 'none' && <span className={`grain-arrows ${g.grain}`} />}
+        </div>
+        <label className="button file">
+          {busy ? 'Loading…' : g.photo ? 'Replace photo' : 'Add photo'}
+          <input
+            type="file"
+            accept="image/*"
+            hidden
+            onChange={async (e) => {
+              const f = e.target.files?.[0]
+              if (!f) return
+              setBusy(true)
+              try {
+                const { dataUrl, avg } = await loadPhoto(f)
+                set({ photo: dataUrl, color: avg })
+              } finally {
+                setBusy(false)
+              }
+            }}
+          />
+        </label>
+        {g.photo && (
+          <button type="button" className="link" onClick={() => set({ photo: undefined })}>
+            Remove photo
+          </button>
+        )}
+      </div>
+      <div className="form-fields">
+        <label className="field">
+          Name
+          <input autoFocus value={g.name} placeholder="e.g. Ruby Red Cathedral" onChange={(e) => set({ name: e.target.value })} />
+        </label>
+        <div className="field-row">
+          <label className="field">
+            Colour
+            <input type="color" value={g.color} onChange={(e) => set({ color: e.target.value })} />
+          </label>
+          <label className="field grow">
+            Type
+            <select value={g.type} onChange={(e) => set({ type: e.target.value as GlassSheet['type'] })}>
+              {GLASS_TYPES.map((t) => (
+                <option key={t} value={t}>
+                  {TYPE_LABEL[t]}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <div className="field-row">
+          <label className="field">
+            Width
+            <InchInput value={g.width} min={0.25} max={60} onChange={(v) => set({ width: v })} />
+          </label>
+          <label className="field">
+            Height
+            <InchInput value={g.height} min={0.25} max={60} onChange={(v) => set({ height: v })} />
+          </label>
+          <label className="field">
+            Quantity
+            <input type="number" min={0} max={999} value={g.quantity} onChange={(e) => set({ quantity: Math.max(0, Math.floor(+e.target.value)) })} style={{ width: 70 }} />
+          </label>
+        </div>
+        <label className="field">
+          Grain direction
+          <select value={g.grain} onChange={(e) => set({ grain: e.target.value as GlassSheet['grain'] })}>
+            <option value="none">No grain (cut any way)</option>
+            <option value="horizontal">Runs across the width</option>
+            <option value="vertical">Runs along the height</option>
+          </select>
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={!!g.isScrap} onChange={(e) => set({ isScrap: e.target.checked })} /> This is a scrap / offcut
+        </label>
+        <label className="field">
+          Notes
+          <textarea rows={2} value={g.notes ?? ''} onChange={(e) => set({ notes: e.target.value })} />
+        </label>
+        <div className="form-actions">
+          <button type="button" onClick={onCancel}>
+            Cancel
+          </button>
+          <button type="submit" className="primary">
+            Save glass
+          </button>
+        </div>
+      </div>
+    </form>
+  )
+}
+
+export function LibraryDialog({ onClose }: { onClose: () => void }) {
+  const library = useStore((s) => s.library)
+  const { setLibrary } = useStore.getState()
+  const [editing, setEditing] = useState<GlassSheet | null>(null)
+  const [filter, setFilter] = useState('')
+
+  if (editing)
+    return (
+      <Modal title={library.some((g) => g.id === editing.id) ? 'Edit glass' : 'Add glass'} onClose={() => setEditing(null)} wide>
+        <GlassForm
+          initial={editing}
+          onCancel={() => setEditing(null)}
+          onSave={(g) => {
+            setLibrary((l) => (l.some((x) => x.id === g.id) ? l.map((x) => (x.id === g.id ? g : x)) : [...l, g]))
+            setEditing(null)
+          }}
+        />
+      </Modal>
+    )
+
+  const shown = library.filter((g) => (g.name + ' ' + g.type).toLowerCase().includes(filter.toLowerCase()))
+  const totalSheets = library.reduce((s, g) => s + g.quantity, 0)
+  const totalArea = library.reduce((s, g) => s + g.quantity * g.width * g.height, 0)
+
+  return (
+    <Modal title="My glass" onClose={onClose} wide>
+      <div className="lib-toolbar">
+        <input placeholder="Search…" value={filter} onChange={(e) => setFilter(e.target.value)} />
+        <span className="hint">
+          {library.length} kinds · {totalSheets} pieces of glass · {totalArea.toFixed(0)} sq in
+        </span>
+        <button className="primary" onClick={() => setEditing(blank())}>
+          + Add glass
+        </button>
+      </div>
+      <div className="lib-grid">
+        {shown.map((g) => (
+          <div key={g.id} className={`lib-card ${g.quantity === 0 ? 'empty' : ''}`}>
+            <Swatch glass={g} size={56} />
+            <div className="lib-info">
+              <div className="lib-name">
+                {g.name}
+                {g.isScrap && <span className="tag">scrap</span>}
+              </div>
+              <div className="lib-meta">{TYPE_LABEL[g.type]}</div>
+              <div className="lib-meta">
+                {sizeLabel(g)} · grain {g.grain === 'none' ? 'none' : g.grain === 'horizontal' ? '↔' : '↕'}
+              </div>
+              <div className="qty">
+                <button onClick={() => setLibrary((l) => l.map((x) => (x.id === g.id ? { ...x, quantity: Math.max(0, x.quantity - 1) } : x)))} aria-label="Fewer">
+                  −
+                </button>
+                <span>× {g.quantity}</span>
+                <button onClick={() => setLibrary((l) => l.map((x) => (x.id === g.id ? { ...x, quantity: x.quantity + 1 } : x)))} aria-label="More">
+                  +
+                </button>
+              </div>
+            </div>
+            <div className="lib-actions">
+              <button className="link" onClick={() => setEditing(g)}>
+                Edit
+              </button>
+              <button className="link" onClick={() => setEditing({ ...g, id: uid('g_'), name: g.name + ' copy' })}>
+                Duplicate
+              </button>
+              <button
+                className="link danger"
+                onClick={() => confirm(`Delete “${g.name}” from your library?`) && setLibrary((l) => l.filter((x) => x.id !== g.id))}
+              >
+                Delete
+              </button>
+            </div>
+          </div>
+        ))}
+        {!shown.length && <p className="hint">No glass yet. Add the sheets you own.</p>}
+      </div>
+    </Modal>
+  )
+}
