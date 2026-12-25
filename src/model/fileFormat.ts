@@ -4,7 +4,7 @@
  * whole glass library. Imports are checked and filled in with defaults.
  */
 import { defaultChecks, defaultLayout, defaultSeams, uid } from './defaults'
-import { GLASS_TYPES, type GlassSheet, type LeadLine, type PieceAssignment, type Project, type Pt, type TraceImage } from './types'
+import { GLASS_TYPES, type GlassSheet, type LeadLine, type PanelShape, type PieceAssignment, type Project, type Pt, type TraceImage } from './types'
 
 export const FILE_APP = 'glass-studio'
 export const FILE_VERSION = 1
@@ -105,7 +105,21 @@ export function readProject(v: unknown): Project {
   const rawTraces = Array.isArray(v.traces) ? v.traces : isObj(v.trace) ? [v.trace] : []
   const traces = rawTraces.map((t, i) => readTrace(t, width, i)).filter((t): t is TraceImage => !!t)
   if (traces.length) p.traces = traces
+  const shape = readShape(v.shape, width, height)
+  if (shape) p.shape = shape
   return p
+}
+
+const SHAPE_KINDS: PanelShape['kind'][] = ['rect', 'rounded', 'oval', 'arch', 'gothic', 'polygon']
+
+function readShape(v: unknown, width: number, height: number): PanelShape | undefined {
+  if (!isObj(v) || !SHAPE_KINDS.includes(v.kind as PanelShape['kind']) || v.kind === 'rect') return undefined
+  const s: PanelShape = { kind: v.kind as PanelShape['kind'] }
+  const big = Math.max(width, height)
+  if (v.radius !== undefined) s.radius = num(v.radius, big / 6, 0, big)
+  if (v.rise !== undefined) s.rise = num(v.rise, width / 2, 0.1, 240)
+  if (v.sides !== undefined) s.sides = Math.round(num(v.sides, 8, 3, 16))
+  return s
 }
 
 function readTrace(t: unknown, panelW: number, i: number): TraceImage | null {

@@ -416,11 +416,13 @@ export function checkStructure(
   lines: LeadLine[],
   graph: { verts: Pt[]; edges: [number, number][] },
   settings: CheckSettings,
+  /** for shaped panels: is this point on the panel's edge? */
+  onEdge?: (p: Pt) => boolean,
 ): Issue[] {
   const issues: Issue[] = []
   const minRun = settings.hingeLength ?? 12
   const tol = 0.02
-  const onBorder = (p: Pt) => p.x < tol || p.y < tol || p.x > width - tol || p.y > height - tol
+  const onBorder = onEdge ?? ((p: Pt) => p.x < tol || p.y < tol || p.x > width - tol || p.y > height - tol)
 
   // --- hinge lines: group straight lines lying on the same infinite line
   type Seg = { a: Pt; b: Pt; dir: Pt; n: Pt; c: number }

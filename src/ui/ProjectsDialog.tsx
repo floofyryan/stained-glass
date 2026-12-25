@@ -1,3 +1,4 @@
+import { outlinePath, panelOf } from '../geometry/outline'
 import { useEffect, useRef, useState } from 'react'
 import { lineToSvgPath } from '../geometry/bezier'
 import { newProject, uid } from '../model/defaults'
@@ -19,7 +20,7 @@ function Thumb({ p, size = 96 }: { p: Project; size?: number }) {
   const s = size / Math.max(p.width, p.height)
   return (
     <svg className="proj-thumb" width={size} height={size} viewBox={`${-(size / s - p.width) / 2} ${-(size / s - p.height) / 2} ${size / s} ${size / s}`}>
-      <rect x={0} y={0} width={p.width} height={p.height} fill="#f7f3ea" stroke="#2c2a28" strokeWidth={2 / s} />
+      <path d={outlinePath(panelOf(p.width, p.height, p.shape).lines)} fill="#f7f3ea" stroke="#2c2a28" strokeWidth={2 / s} />
       {p.lines.map((l) => (
         <path key={l.id} d={lineToSvgPath(l)} fill="none" stroke="#2c2a28" strokeWidth={1.2 / s} />
       ))}

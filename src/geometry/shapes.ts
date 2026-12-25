@@ -4,6 +4,8 @@
  */
 import type { LeadLine, Pt } from '../model/types'
 import { cubicAt, isCurve, nearestOnLine, splitLine } from './bezier'
+import type { Panel } from './outline'
+import { pointInPolygon, rayCast } from './polygon'
 
 type IdFn = () => string
 
@@ -265,9 +267,10 @@ export function dedupeLines(lines: LeadLine[], existing: LeadLine[] = [], tol = 
  * drawn to the panel edge reaches the edge in every copy (radial copies of a
  * line to the top edge would otherwise stop short of the sides).
  */
-export function symmetricCopies(lines: LeadLine[], s: Symmetry, W: number, H: number, existing: LeadLine[], id: IdFn): LeadLine[] {
+export function symmetricCopies(lines: LeadLine[], s: Symmetry, W: number, H: number, existing: LeadLine[], id: IdFn, panel?: Panel): LeadLine[] {
   const ms = symmetryTransforms(s, P(W / 2, H / 2)).slice(1)
   if (!ms.length) return []
+  if (panel && !panel.rect) return shapedCopies(lines, ms, panel, existing, id)
   const onBorder = (p: Pt) => Math.abs(p.x) < 1e-6 || Math.abs(p.y) < 1e-6 || Math.abs(p.x - W) < 1e-6 || Math.abs(p.y - H) < 1e-6
   const copies: LeadLine[] = []
   for (const m of ms)
@@ -281,6 +284,97 @@ export function symmetricCopies(lines: LeadLine[], s: Symmetry, W: number, H: nu
     }
   const inside = clipLinesToRect(copies, { x0: 0, y0: 0, x1: W, y1: H }, 'inside', id)
   return dedupeLines(inside, [...existing, ...lines])
+}
+
+function edgeDist(panel: Panel, p: Pt): { point: Pt; d: number } {
+  let best = { point: p, d: Infinity }
+  for (const l of panel.lines) {
+    const n = nearestOnLine(l, p)
+    if (n.d < best.d) best = { point: n.point, d: n.d }
+  }
+  return best
+}
+
+/** Extend the ray from a through b to the panel's (shaped) edge; b if the edge comes first. */
+export function toEdge(a: Pt, b: Pt, panel: Panel): Pt {
+  const dx = b.x - a.x
+  const dy = b.y - a.y
+  const len = Math.hypot(dx, dy)
+  if (len < 1e-9) return b
+  const hits: { point: Pt; t: number }[] = []
+  let from = a
+  let travelled = 0
+  // every crossing along the ray, so a start outside a concave part still works
+  for (let k = 0; k < 8; k++) {
+    const h = rayCast(from, { x: dx / len, y: dy / len }, [panel.poly], 1e-7)
+    if (!h) break
+    travelled += h.t
+    hits.push({ point: h.point, t: travelled })
+    from = h.point
+  }
+  const beyond = hits.find((h) => h.t > len - 1e-6)
+  if (!beyond) return b
+  return edgeDist(panel, beyond.point).point
+}
+
+function shapedCopies(lines: LeadLine[], ms: Affine[], panel: Panel, existing: LeadLine[], id: IdFn): LeadLine[] {
+  const onBorder = (p: Pt) => edgeDist(panel, p).d < 1e-5
+  const copies: LeadLine[] = []
+  for (const m of ms)
+    for (const l of lines) {
+      let c = transformLine(l, m, id())
+      if (!isCurve(c)) {
+        if (onBorder(l.p1) && !onBorder(c.p1)) c = { ...c, p1: toEdge(c.p0, c.p1, panel) }
+        if (onBorder(l.p0) && !onBorder(c.p0)) c = { ...c, p0: toEdge(c.p1, c.p0, panel) }
+      }
+      copies.push(c)
+    }
+  return dedupeLines(clipLinesToPanel(copies, panel, 'inside', id), [...existing, ...lines])
+}
+
+/**
+ * Cut lines where they cross the panel's outline and keep the parts inside (or
+ * outside). Parts lying along the outline are dropped; cut ends land exactly on it.
+ */
+export function clipLinesToPanel(lines: LeadLine[], panel: Panel, keep: 'inside' | 'outside', id: IdFn): LeadLine[] {
+  if (panel.rect) return clipLinesToRect(lines, { x0: 0, y0: 0, x1: panel.width, y1: panel.height }, keep, id)
+  const inside = (p: Pt) => pointInPolygon(p, panel.poly)
+  const out: LeadLine[] = []
+  for (const l of lines) {
+    const approxLen = Math.hypot(l.p1.x - l.p0.x, l.p1.y - l.p0.y) + (l.c1 ? Math.hypot(l.c1.x - l.p0.x, l.c1.y - l.p0.y) + Math.hypot(l.p1.x - l.c2!.x, l.p1.y - l.c2!.y) : 0)
+    const N = Math.max(16, Math.min(400, Math.ceil(approxLen / 0.03)))
+    const ts: number[] = []
+    let prevT = 0
+    let prevIn = inside(pointAt(l, 0))
+    for (let i = 1; i <= N; i++) {
+      const t = i / N
+      const now = inside(pointAt(l, t))
+      if (now !== prevIn) {
+        let lo = prevT
+        let hi = t
+        for (let k = 0; k < 40; k++) {
+          const m = (lo + hi) / 2
+          if (inside(pointAt(l, m)) === prevIn) lo = m
+          else hi = m
+        }
+        ts.push((lo + hi) / 2)
+      }
+      prevT = t
+      prevIn = now
+    }
+    for (const part of splitLineAt(l, ts, id)) {
+      const samples = [0.5, 0.3, 0.7, 0.1, 0.9].map((t) => pointAt(part, t))
+      const off = samples.find((q) => edgeDist(panel, q).d > 1e-4)
+      if (!off) continue // runs along the outline
+      if ((keep === 'inside') !== inside(off)) continue
+      const snap = (q: Pt) => {
+        const e = edgeDist(panel, q)
+        return e.d < 3e-3 ? e.point : q
+      }
+      out.push({ ...part, p0: snap(part.p0), p1: snap(part.p1) })
+    }
+  }
+  return out
 }
 
 /** Extend the ray from a through b until it meets the panel edge. */
@@ -474,4 +568,22 @@ export function addBorder(
     ])
       extra.push({ id: id(), p0: P(cx, cy), p1: P(ex, cy) }, { id: id(), p0: P(cx, cy), p1: P(cx, ey) })
   return { lines: [...kept, ...dedupeLines([...frame, ...extra], kept)], map, inner }
+}
+
+/**
+ * Fit existing lines to a new panel outline: straight lines that ended on the
+ * old edge are stretched to the new one, then everything is cut at the new edge.
+ */
+export function refitLines(lines: LeadLine[], from: Panel, to: Panel, id: IdFn): LeadLine[] {
+  const onOld = (p: Pt) => edgeDist(from, p).d < 1e-4
+  const onNew = (p: Pt) => edgeDist(to, p).d < 1e-4
+  const inNew = (p: Pt) => (to.rect ? p.x > 0 && p.y > 0 && p.x < to.width && p.y < to.height : pointInPolygon(p, to.poly))
+  const stretched = lines.map((l) => {
+    if (isCurve(l)) return l
+    let c = l
+    if (onOld(l.p1) && !onNew(l.p1) && inNew(l.p1)) c = { ...c, p1: toEdge(c.p0, c.p1, to) }
+    if (onOld(l.p0) && !onNew(l.p0) && inNew(l.p0)) c = { ...c, p0: toEdge(c.p1, c.p0, to) }
+    return c
+  })
+  return clipLinesToPanel(stretched, to, 'inside', id)
 }

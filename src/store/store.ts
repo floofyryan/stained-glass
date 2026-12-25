@@ -1,3 +1,4 @@
+import { panelOf } from '../geometry/outline'
 import { create } from 'zustand'
 import { newProject, starterLibrary, uid } from '../model/defaults'
 import type { GlassSheet, LeadLine, Project } from '../model/types'
@@ -103,7 +104,7 @@ export const useStore = create<State & Actions>((set, get) => ({
   addLines: (lines) => {
     const { symmetry } = get()
     get().update((p) => {
-      const copies = symmetry.mode === 'off' ? [] : symmetricCopies(lines, symmetry, p.width, p.height, p.lines, newLineId)
+      const copies = symmetry.mode === 'off' ? [] : symmetricCopies(lines, symmetry, p.width, p.height, p.lines, newLineId, panelOf(p.width, p.height, p.shape))
       return { ...p, lines: [...p.lines, ...lines, ...copies] }
     })
   },

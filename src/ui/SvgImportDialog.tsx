@@ -1,3 +1,4 @@
+import { outlinePath, panelOf } from '../geometry/outline'
 import { useMemo, useState } from 'react'
 import { lineToSvgPath } from '../geometry/bezier'
 import { detectPieces } from '../geometry/regions'
@@ -11,6 +12,7 @@ import { Modal } from './Modal'
 
 export function SvgImportDialog({ pending }: { pending: PendingSvg }) {
   const project = useStore((s) => s.project)
+  const panel = panelOf(project.width, project.height, project.shape)
   const { set, update } = useStore.getState()
   const [size, setSize] = useState<PlaceOptions['size']>('fit')
   const [margin, setMargin] = useState(0)
@@ -31,19 +33,19 @@ export function SvgImportDialog({ pending }: { pending: PendingSvg }) {
   const placed = useMemo(() => {
     if (!read.ok) return []
     let n = 0
-    return placeDrawing(read.ok, project.width, project.height, { size, width, margin, join, clip }, () => `prev${n++}`)
-  }, [read, project.width, project.height, size, width, margin, join, clip])
+    return placeDrawing(read.ok, project.width, project.height, { size, width, margin, join, clip }, () => `prev${n++}`, panel)
+  }, [read, project.width, project.height, size, width, margin, join, clip, panel])
 
   const check = useMemo(() => {
     if (!placed.length || placed.length > 3000) return null
     const all = keepLines ? [...project.lines, ...dedupeLines(placed, project.lines)] : placed
     try {
-      const r = detectPieces(project.width, project.height, all)
+      const r = detectPieces(project.width, project.height, all, panel.rect ? {} : { outline: panel.lines })
       return { pieces: r.pieces.length, gaps: r.gaps.length, loose: r.looseEnds.length }
     } catch {
       return null
     }
-  }, [placed, project.lines, project.width, project.height, keepLines])
+  }, [placed, project.lines, project.width, project.height, keepLines, panel])
 
   const doImport = () => {
     let ids: string[] = []
@@ -76,7 +78,7 @@ export function SvgImportDialog({ pending }: { pending: PendingSvg }) {
         <div className="svg-import">
           <div className="svg-preview">
             <svg width={project.width * s + 20} height={project.height * s + 20} viewBox={`${-10 / s} ${-10 / s} ${project.width + 20 / s} ${project.height + 20 / s}`}>
-              <rect x={0} y={0} width={project.width} height={project.height} fill="#f7f3ea" stroke="#2c2a28" strokeWidth={2 / s} />
+              <path d={outlinePath(panel.lines)} fill="#f7f3ea" stroke="#2c2a28" strokeWidth={2 / s} />
               {keepLines && project.lines.map((l) => <path key={l.id} d={lineToSvgPath(l)} fill="none" stroke="#b9b2a5" strokeWidth={1.2 / s} />)}
               {placed.map((l) => (
                 <path key={l.id} d={lineToSvgPath(l)} fill="none" stroke="#2f6fbf" strokeWidth={1.6 / s} />

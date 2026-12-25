@@ -58,11 +58,25 @@ export type CheckSettings = {
   hingeLength?: number
 }
 
+export type PanelShapeKind = 'rect' | 'rounded' | 'oval' | 'arch' | 'gothic' | 'polygon'
+/** The panel's outline inside its width × height box. */
+export type PanelShape = {
+  kind: PanelShapeKind
+  /** rounded corners: corner radius (in) */
+  radius?: number
+  /** arches: height of the arched part above the spring line (in) */
+  rise?: number
+  /** polygon: number of sides */
+  sides?: number
+}
+
 export type Project = {
   id: string
   name: string
   width: number
   height: number
+  /** outline of the panel; a plain rectangle when absent */
+  shape?: PanelShape
   lines: LeadLine[]
   assignments: PieceAssignment[]
   /** pictures to trace over, bottom first */

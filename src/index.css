@@ -1440,3 +1440,14 @@ button.danger-btn {
   z-index: 100;
   cursor: pointer;
 }
+
+.panel-box {
+  fill: none;
+  stroke: #b9b2a4;
+  stroke-width: 1px;
+  vector-effect: non-scaling-stroke;
+  stroke-dasharray: 4 4;
+}
+.shape-picker {
+  margin-bottom: 8px;
+}

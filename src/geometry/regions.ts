@@ -1,7 +1,7 @@
 import polylabel from 'polylabel'
 import type { LeadLine, PieceAssignment, Pt } from '../model/types'
 import { flattenLine } from './bezier'
-import { area, bbox, pointInPolygon, pointInShape, signedArea, simplifyPoly, type Poly } from './polygon'
+import { area, bbox, distToPolyBoundary, pointInPolygon, pointInShape, signedArea, simplifyPoly, type Poly } from './polygon'
 import { closestOnSegment, dist, segmentIntersection } from './vec'
 
 export type EdgeKind = 'border' | 'interior'
@@ -37,6 +37,8 @@ export type DetectOptions = {
   tolerance?: number
   /** free ends within this distance of other geometry are reported as gaps (in) */
   gapDistance?: number
+  /** panel outline as a closed loop of lines (default: the width × height rectangle) */
+  outline?: LeadLine[]
   /** curve flattening tolerance (in) */
   flatten?: number
 }
@@ -113,7 +115,11 @@ export function detectPieces(width: number, height: number, lines: LeadLine[], o
 
   // 1. segments
   const segs: Seg[] = []
-  for (const l of [...panelBorder(width, height), ...lines]) {
+  const outline = opts.outline && opts.outline.length ? opts.outline : null
+  // the outline flattened exactly as its segments are, so border edges lie on it
+  const outlinePoly: Pt[] = []
+  if (outline) for (const l of outline) outlinePoly.push(...flattenLine(l, flatTol).slice(0, -1))
+  for (const l of [...(outline ?? panelBorder(width, height)), ...lines]) {
     const pts = flattenLine(l, flatTol)
     for (let i = 0; i + 1 < pts.length; i++) {
       if (dist(pts[i], pts[i + 1]) < 1e-12) continue
@@ -313,7 +319,7 @@ export function detectPieces(width: number, height: number, lines: LeadLine[], o
   const outerFaces = faces.filter((f) => f.area <= eps && f.verts.length > 0)
   const borderComp = vertexOf.size ? compUf.find(vid(segPointIdx[0][0])) : -1
 
-  const inPanel = (p: Pt) => p.x > -tol && p.y > -tol && p.x < width + tol && p.y < height + tol
+  const inPanel = (p: Pt) => (outline ? pointInPolygon(p, outlinePoly) : p.x > -tol && p.y > -tol && p.x < width + tol && p.y < height + tol)
   const holesOf = new Map<Face, Poly[]>()
   for (const of of outerFaces) {
     const comp = compUf.find(of.verts[0])
@@ -339,7 +345,9 @@ export function detectPieces(width: number, height: number, lines: LeadLine[], o
     t: Math.abs(p.y) <= tol,
     b: Math.abs(p.y - height) <= tol,
   })
+  const onOutline = (p: Pt) => distToPolyBoundary(p, outlinePoly) <= tol
   const kindOf = (a: Pt, b: Pt): EdgeKind => {
+    if (outline) return onOutline(a) && onOutline(b) && onOutline({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }) ? 'border' : 'interior'
     const sa = onSide(a)
     const sb = onSide(b)
     return (sa.l && sb.l) || (sa.r && sb.r) || (sa.t && sb.t) || (sa.b && sb.b) ? 'border' : 'interior'

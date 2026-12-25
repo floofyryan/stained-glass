@@ -1,5 +1,4 @@
 import { nearestOnLine } from '../geometry/bezier'
-import { panelBorder } from '../geometry/regions'
 import { dist } from '../geometry/vec'
 import type { LeadLine, Pt } from '../model/types'
 
@@ -10,6 +9,8 @@ export type SnapOptions = {
   lines: LeadLine[]
   width: number
   height: number
+  /** the panel's outline (default: the width × height rectangle) */
+  border?: LeadLine[]
   radius: number
   grid?: number
   /** endpoint positions to ignore (e.g. the ones being dragged) */
@@ -22,12 +23,8 @@ export function snapPoint(p: Pt, o: SnapOptions): SnapResult {
   // 1. endpoints and panel corners
   let best: SnapResult | null = null
   let bestD = o.radius
-  const corners = [
-    { x: 0, y: 0 },
-    { x: o.width, y: 0 },
-    { x: o.width, y: o.height },
-    { x: 0, y: o.height },
-  ]
+  const border = o.border ?? rectBorder(o.width, o.height)
+  const corners = border.map((l) => l.p0)
   for (const c of corners) {
     const d = dist(c, p)
     if (d <= bestD) {
@@ -57,7 +54,7 @@ export function snapPoint(p: Pt, o: SnapOptions): SnapResult {
       best = { p: n.point, kind: 'line', lineId: l.id }
     }
   }
-  for (const l of panelBorder(o.width, o.height)) {
+  for (const l of border) {
     const n = nearestOnLine(l, p)
     if (n.d <= bestD) {
       bestD = n.d
@@ -71,6 +68,16 @@ export function snapPoint(p: Pt, o: SnapOptions): SnapResult {
     return { p: { x: Math.round(p.x / g) * g, y: Math.round(p.y / g) * g }, kind: 'grid' }
   }
   return { p, kind: 'none' }
+}
+
+function rectBorder(w: number, h: number): LeadLine[] {
+  const c = [
+    { x: 0, y: 0 },
+    { x: w, y: 0 },
+    { x: w, y: h },
+    { x: 0, y: h },
+  ]
+  return c.map((p, i) => ({ id: `__border${i}`, p0: p, p1: c[(i + 1) % 4] }))
 }
 
 /** Constrain b relative to a to multiples of 15°. */

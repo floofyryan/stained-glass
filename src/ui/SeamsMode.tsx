@@ -1,3 +1,4 @@
+import { outlinePath, panelOf } from '../geometry/outline'
 import { minAreaRect, shapeToSvgPath } from '../geometry/polygon'
 import { polygonArea, seamGap } from '../geometry/seams'
 import { fmtArea, fmtIn } from '../model/units'
@@ -17,7 +18,7 @@ function SeamsOverlay() {
   return (
     <g>
       {/* the seam itself: everything that is not glass */}
-      <rect x={0} y={0} width={project.width} height={project.height} className="seam-bg" />
+      <path d={outlinePath(panelOf(project.width, project.height, project.shape).lines)} className="seam-bg" />
       {cutting.map((c) => {
         const a = assigned.get(c.pieceId)
         const g = a?.glassId ? lib.get(a.glassId) : undefined

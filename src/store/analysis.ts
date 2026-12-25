@@ -1,6 +1,8 @@
 import { useMemo } from 'react'
 import { assignmentsByPiece, detectPieces, type DetectResult } from '../geometry/regions'
 import { useStore } from './store'
+import { nearestOnEdge, panelOf } from '../geometry/outline'
+import type { PanelShape } from '../model/types'
 
 /** Memoise on argument identity (last call only), shared by all components. */
 export function memoLast<A extends unknown[], R>(fn: (...args: A) => R): (...args: A) => R {
@@ -14,7 +16,10 @@ export function memoLast<A extends unknown[], R>(fn: (...args: A) => R): (...arg
   }
 }
 
-export const detect = memoLast((w: number, h: number, lines: Parameters<typeof detectPieces>[2]): DetectResult => detectPieces(w, h, lines))
+export const detect = memoLast((w: number, h: number, lines: Parameters<typeof detectPieces>[2], shape?: PanelShape): DetectResult => {
+  const panel = panelOf(w, h, shape)
+  return detectPieces(w, h, lines, panel.rect ? {} : { outline: panel.lines })
+})
 const byPiece = memoLast(assignmentsByPiece)
 
 export function usePieces() {
@@ -22,7 +27,8 @@ export function usePieces() {
   const height = useStore((s) => s.project.height)
   const lines = useStore((s) => s.project.lines)
   const assignments = useStore((s) => s.project.assignments)
-  const result = detect(width, height, lines)
+  const shape = useStore((s) => s.project.shape)
+  const result = detect(width, height, lines, shape)
   const assigned = byPiece(result.pieces, assignments)
   return useMemo(() => ({ ...result, assigned }), [result, assigned])
 }
@@ -54,7 +60,10 @@ const issuesMemo = memoLast(
   (pieces: Piece[], cutting: CuttingPiece[], assigned: Map<string, PieceAssignment>, library: GlassSheet[], settings: CheckSettings, layout: LayoutSettings): Issue[] =>
     checkPieces({ pieces, cutting, assigned, library, settings, layout, grainOf: grainFn(assigned, library) }),
 )
-const structureMemo = memoLast((w: number, h: number, lines: LeadLine[], graph: DetectResult['graph'], settings: CheckSettings) => checkStructure(w, h, lines, graph, settings))
+const structureMemo = memoLast((w: number, h: number, lines: LeadLine[], graph: DetectResult['graph'], settings: CheckSettings, shape?: PanelShape) => {
+  const panel = panelOf(w, h, shape)
+  return checkStructure(w, h, lines, graph, settings, panel.rect ? undefined : (p) => nearestOnEdge(panel, p).d < 0.02)
+})
 const allMemo = memoLast((a: Issue[], b: Issue[]) => [...b, ...a])
 
 export function useIssues(): Issue[] {
@@ -65,7 +74,7 @@ export function useIssues(): Issue[] {
   const layout = useStore((s) => s.project.layout)
   const { graph } = usePieces()
   const project = useStore((s) => s.project)
-  const structural = structureMemo(project.width, project.height, project.lines, graph, settings)
+  const structural = structureMemo(project.width, project.height, project.lines, graph, settings, project.shape)
   return allMemo(issuesMemo(pieces, cutting, assigned, library, settings, layout), structural)
 }
 

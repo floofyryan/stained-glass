@@ -201,6 +201,8 @@ export function clipPolygon(pts: Pt[], box: Box): Pt[] {
 export type PrintSource = {
   width: number
   height: number
+  /** the panel's outline when it isn't a plain rectangle */
+  outline?: LeadLine[]
   lines: LeadLine[]
   pieces: Piece[]
   cutting: CuttingPiece[]
@@ -255,12 +257,14 @@ export function patternDrawing(src: PrintSource, o: DrawOptions): Drawing {
   for (const l of src.lines) prims.push({ kind: 'poly', pts: flattenLine(l, 0.005), closed: false, stroke: INK, width: w })
   prims.push({
     kind: 'poly',
-    pts: [
-      { x: 0, y: 0 },
-      { x: src.width, y: 0 },
-      { x: src.width, y: src.height },
-      { x: 0, y: src.height },
-    ],
+    pts: src.outline?.length
+      ? src.outline.flatMap((l) => flattenLine(l, 0.005).slice(0, -1))
+      : [
+          { x: 0, y: 0 },
+          { x: src.width, y: 0 },
+          { x: src.width, y: src.height },
+          { x: 0, y: src.height },
+        ],
     closed: true,
     stroke: INK,
     width: w,

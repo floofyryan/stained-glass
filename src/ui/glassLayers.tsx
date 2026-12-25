@@ -1,3 +1,4 @@
+import { outlinePath, panelOf } from '../geometry/outline'
 import { lineToSvgPath } from '../geometry/bezier'
 import { shapeToSvgPath } from '../geometry/polygon'
 import type { Piece } from '../geometry/regions'
@@ -36,7 +37,7 @@ export function LeadLines({ lit }: { lit?: boolean }) {
       {project.lines.map((l) => (
         <path key={l.id} d={lineToSvgPath(l)} strokeWidth={w} />
       ))}
-      <rect x={0} y={0} width={project.width} height={project.height} strokeWidth={w * 2} fill="none" />
+      <path d={outlinePath(panelOf(project.width, project.height, project.shape).lines)} strokeWidth={w * 2} fill="none" />
       {lit && (
         <g className="lead-shine">
           {project.lines.map((l) => (

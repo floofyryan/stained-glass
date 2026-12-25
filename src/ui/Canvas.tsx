@@ -1,3 +1,4 @@
+import { outlinePath, panelOf } from '../geometry/outline'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { isCurve, lineToSvgPath, nearestOnLine, quadControlThrough, quadToCubic } from '../geometry/bezier'
 import { pieceAt } from '../geometry/regions'
@@ -61,6 +62,8 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
 
   const W = project.width
   const H = project.height
+  const panel = panelOf(W, H, project.shape)
+  const outlineD = outlinePath(panel.lines)
   const px = 1 / zoom
   const drawing = mode === 'draw'
 
@@ -196,6 +199,7 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
       lines: project.lines,
       width: W,
       height: H,
+      border: panel.lines,
       radius: SNAP_PX * px,
       grid: snapGrid ? gridSize : undefined,
       exclude,
@@ -639,8 +643,9 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
         </defs>
         <ViewContext.Provider value={{ px, zoom }}>
           <g transform={`translate(${pan.x} ${pan.y}) scale(${zoom})`}>
-            <rect className="panel-shadow" x={0.08} y={0.08} width={W} height={H} />
-            <rect className="panel-bg" x={0} y={0} width={W} height={H} />
+            {!panel.rect && <rect className="panel-box" x={0} y={0} width={W} height={H} />}
+            <path className="panel-shadow" d={outlineD} transform="translate(0.08 0.08)" />
+            <path className="panel-bg" d={outlineD} />
             {(project.traces ?? []).map(
               (t) =>
                 t.visible && (
@@ -650,7 +655,7 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
             {symOn && (
               <g className="sym-guides">
                 <clipPath id="panel-clip">
-                  <rect x={0} y={0} width={W} height={H} />
+                  <path d={outlineD} />
                 </clipPath>
                 <g clipPath="url(#panel-clip)">
                   {guides.map(([a, b], i) => (
@@ -669,7 +674,7 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
                     <path key={l.id} d={lineToSvgPath(l)} className={selection.includes(l.id) ? 'lead selected' : 'lead'} />
                   ))}
                 </g>
-                <rect className="panel-edge" x={0} y={0} width={W} height={H} />
+                <path className="panel-edge" d={outlineD} />
                 {selected.map((l) => (
                   <g key={l.id} className="handles">
                     {isCurve(l) && (

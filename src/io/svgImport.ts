@@ -5,7 +5,8 @@
  * bits dropped, nearly-touching ends joined, shared outlines deduplicated.
  */
 import type { LeadLine, Pt } from '../model/types'
-import { IDENTITY, applyAffine, dedupeLines, multiply, clipLinesToRect, type Affine } from '../geometry/shapes'
+import { IDENTITY, applyAffine, dedupeLines, multiply, clipLinesToRect, clipLinesToPanel, type Affine } from '../geometry/shapes'
+import { nearestOnEdge, type Panel } from '../geometry/outline'
 
 export type Seg = { p0: Pt; p1: Pt; c1?: Pt; c2?: Pt }
 
@@ -453,7 +454,7 @@ export type PlaceOptions = {
 }
 
 /** Scale, centre on the panel, join ends, drop duplicates and clip. */
-export function placeDrawing(r: SvgReadResult, panelW: number, panelH: number, o: PlaceOptions, id: () => string): LeadLine[] {
+export function placeDrawing(r: SvgReadResult, panelW: number, panelH: number, o: PlaceOptions, id: () => string, panel?: Panel): LeadLine[] {
   if (!r.segments.length) return []
   const b = segBounds(r.segments)
   const bw = Math.max(1e-9, b.maxX - b.minX)
@@ -476,7 +477,14 @@ export function placeDrawing(r: SvgReadResult, panelW: number, panelH: number, o
   lines = joinEnds(lines, o.join).map((l) => straighten({ ...l, id: id() }))
   lines = lines.filter((l) => Math.hypot(l.p1.x - l.p0.x, l.p1.y - l.p0.y) > 1e-6 || l.c1)
   lines = dedupeLines(lines)
-  if (o.clip) {
+  if (o.clip && panel && !panel.rect) {
+    // ends within the join distance of the outline go onto it, then cut at it
+    const snap = (p: Pt): Pt => {
+      const e = nearestOnEdge(panel, p)
+      return e.d < o.join ? e.point : p
+    }
+    lines = clipLinesToPanel(lines.map((l) => ({ ...l, p0: snap(l.p0), p1: snap(l.p1) })), panel, 'inside', id)
+  } else if (o.clip) {
     // also snap ends that land just outside/inside the edge onto it
     const W = panelW
     const H = panelH
