@@ -32,9 +32,10 @@ export function GrainArrow({ at, angle, size }: { at: { x: number; y: number }; 
 export function LeadLines({ lit }: { lit?: boolean }) {
   const project = useStore((s) => s.project)
   const w = leadWidth(project.seams.method)
+  const folds = panelOf(project.width, project.height, project.shape).folds
   return (
     <g className={lit ? 'leads lit' : 'leads'} style={{ pointerEvents: 'none' }}>
-      {project.lines.map((l) => (
+      {[...folds, ...project.lines].map((l) => (
         <path key={l.id} d={lineToSvgPath(l)} strokeWidth={w} />
       ))}
       <path d={outlinePath(panelOf(project.width, project.height, project.shape).lines)} strokeWidth={w * 2} fill="none" />

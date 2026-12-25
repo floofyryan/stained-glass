@@ -2,7 +2,8 @@ import { panelOf } from '../geometry/outline'
 import { create } from 'zustand'
 import { newProject, starterLibrary, uid } from '../model/defaults'
 import type { GlassSheet, LeadLine, Project } from '../model/types'
-import { symmetricCopies, type ShapeKind, type Symmetry } from '../geometry/shapes'
+import { type ShapeKind, type Symmetry } from '../geometry/shapes'
+import { repeatCopies } from '../geometry/object3d'
 
 export type Mode = 'draw' | 'glass' | 'check' | 'seams' | 'layout' | 'print'
 export type Tool = 'select' | 'line' | 'curve' | 'pen' | 'shape' | 'pan' | 'image'
@@ -34,6 +35,8 @@ type State = {
   /** picture selected for moving / resizing */
   selectedTrace: string | null
   pendingSvg: PendingSvg | null
+  /** show the floating 3D view (3D objects) */
+  show3d: boolean
 }
 
 type Actions = {
@@ -75,6 +78,7 @@ export const useStore = create<State & Actions>((set, get) => ({
   shape: { kind: 'rect', sides: 6, innerRatio: 0.5 },
   selectedTrace: null,
   pendingSvg: null,
+  show3d: true,
 
   update: (fn, history = true) => {
     const { project, past } = get()
@@ -104,7 +108,7 @@ export const useStore = create<State & Actions>((set, get) => ({
   addLines: (lines) => {
     const { symmetry } = get()
     get().update((p) => {
-      const copies = symmetry.mode === 'off' ? [] : symmetricCopies(lines, symmetry, p.width, p.height, p.lines, newLineId, panelOf(p.width, p.height, p.shape))
+      const copies = repeatCopies(lines, symmetry, panelOf(p.width, p.height, p.shape), p.lines, newLineId)
       return { ...p, lines: [...p.lines, ...lines, ...copies] }
     })
   },

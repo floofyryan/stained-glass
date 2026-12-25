@@ -2,6 +2,7 @@ import { LayoutMode } from './ui/LayoutMode'
 import { PrintMode } from './ui/PrintMode'
 import { ProjectsDialog } from './ui/ProjectsDialog'
 import { SvgImportDialog } from './ui/SvgImportDialog'
+import { ObjectView } from './ui/ObjectView'
 import { useEffect, type ReactNode } from 'react'
 import { useStore, type Mode, type Tool } from './store/store'
 import { Canvas } from './ui/Canvas'
@@ -165,6 +166,8 @@ export default function App() {
   const canRedo = useStore((s) => s.future.length > 0)
   const { set, undo, redo, update } = useStore.getState()
   const [libOpen, setLibOpen] = useState(false)
+  const has3d = useStore((s) => !!s.project.shape?.object)
+  const show3d = useStore((s) => s.show3d)
   const projectsOpen = useStore((s) => s.projectsOpen)
   const saveState = useStore((s) => s.saveState)
   const pendingSvg = useStore((s) => s.pendingSvg)
@@ -197,6 +200,11 @@ export default function App() {
           ))}
         </nav>
         <div className="top-actions">
+          {has3d && (
+            <button className={show3d ? 'active' : ''} onClick={() => set({ show3d: !show3d })}>
+              3D view
+            </button>
+          )}
           <button onClick={() => setLibOpen(true)}>My glass</button>
           <button onClick={undo} disabled={!canUndo} title="Undo (Ctrl+Z)">
             Undo
@@ -250,6 +258,7 @@ export default function App() {
       {libOpen && <LibraryDialog onClose={() => setLibOpen(false)} />}
       {projectsOpen && <ProjectsDialog onClose={() => set({ projectsOpen: false })} />}
       {pendingSvg && <SvgImportDialog pending={pendingSvg} />}
+      <ObjectView />
       <AppToast />
     </div>
   )

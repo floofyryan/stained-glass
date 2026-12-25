@@ -18,6 +18,8 @@ export type Panel = {
   lines: LeadLine[]
   /** the outline flattened finely, for inside tests */
   poly: Pt[]
+  /** fixed seams inside the panel (the folds of a 3D object's net) */
+  folds: LeadLine[]
 }
 
 export const SHAPE_LABELS: Record<PanelShape['kind'], string> = {
@@ -27,6 +29,7 @@ export const SHAPE_LABELS: Record<PanelShape['kind'], string> = {
   arch: 'Round arch',
   gothic: 'Pointed arch',
   polygon: 'Polygon',
+  custom: 'Custom',
 }
 
 const P = (x: number, y: number): Pt => ({ x, y })
@@ -79,6 +82,11 @@ export function outlineLines(W: number, H: number, shape: PanelShape | undefined
   const y0 = b
   const x1 = W - b
   const y1 = H - b
+  if (shape?.kind === 'custom') {
+    // custom outlines have no inset form; the border tool says so
+    if (inset > 0) return []
+    return (shape.path ?? []).map((l) => ({ ...l }))
+  }
   switch (kind) {
     case 'rect': {
       line(P(x0, y0), P(x1, y0))
@@ -211,7 +219,8 @@ export function panelOf(width: number, height: number, shape?: PanelShape): Pane
   const lines = outlineLines(width, height, shape).map((l, i) => ({ ...l, id: `${OUTLINE}${i}` }))
   const poly: Pt[] = []
   for (const l of lines) poly.push(...flattenLine(l, 2e-4).slice(0, -1))
-  const panel = { width, height, shape: shape ?? { kind: 'rect' as const }, rect, lines, poly }
+  const folds = (shape?.kind === 'custom' ? (shape.folds ?? []) : []).map((l, i) => ({ ...l, id: `__fold${i}` }))
+  const panel = { width, height, shape: shape ?? { kind: 'rect' as const }, rect, lines, poly, folds }
   if (cache.size > 50) cache.clear()
   cache.set(key, panel)
   return panel
@@ -250,7 +259,7 @@ function looseRing(lines: Omit<LeadLine, 'id'>[], id: () => string): Panel {
   const ls = lines.map((l) => ({ ...l, id: id() }))
   const poly: Pt[] = []
   for (const l of ls) poly.push(...flattenLine(l, 2e-4).slice(0, -1))
-  return { width: 0, height: 0, shape: { kind: 'rect' }, rect: false, lines: ls, poly }
+  return { width: 0, height: 0, shape: { kind: 'rect' }, rect: false, lines: ls, poly, folds: [] }
 }
 
 const snapTo = (lines: LeadLine[], p: Pt) => {
@@ -280,6 +289,7 @@ export function addShapedBorder(
   const { width: W, height: H } = panel
   const { kind, radius, sides, rise } = shapeParams(W, H, panel.shape)
   const b = Math.max(0.05, Math.min(width, Math.min(W, H) / 2 - 0.1))
+  if (kind === 'custom') return { error: 'Borders on custom shapes are not available yet. Draw the border lines yourself, or use a built-in shape.' }
   if ((kind === 'arch' || kind === 'gothic') && rise > H - b - 0.1)
     return { error: 'The arch reaches too far down for a border this wide. Make the arch lower or the border narrower.' }
   const inner = looseRing(outlineLines(W, H, panel.shape, b), id)
@@ -351,4 +361,35 @@ export function addShapedBorder(
   } else if (design === 'clip') kept = clip(lines, inner)
   const ring = inner.lines.map((l) => ({ ...l, id: id() }))
   return { lines: [...kept, ...dedupe([...ring, ...extra], kept)], map, inside: (p) => pointInPolygon(p, inner.poly) }
+}
+
+// ---------------------------------------------------------------------------
+// custom outlines
+
+/**
+ * Order lines that form one closed loop into a path (reversing some as needed).
+ * Null unless every end meets exactly one other end and they make a single loop.
+ */
+export function loopFromLines(lines: Omit<LeadLine, 'id'>[], tol = 2e-3): Omit<LeadLine, 'id'>[] | null {
+  if (lines.length < 2) return null
+  const same = (a: Pt, b: Pt) => Math.hypot(a.x - b.x, a.y - b.y) <= tol
+  const rev = (l: Omit<LeadLine, 'id'>): Omit<LeadLine, 'id'> => ({ p0: l.p1, p1: l.p0, ...(l.c1 ? { c1: l.c2, c2: l.c1 } : {}) })
+  // each end must touch exactly one other end
+  for (const l of lines)
+    for (const e of [l.p0, l.p1]) {
+      const n = lines.reduce((k, o) => k + (same(o.p0, e) ? 1 : 0) + (same(o.p1, e) ? 1 : 0), 0)
+      if (n !== 2) return null
+    }
+  const left = lines.slice(1)
+  const out = [lines[0]]
+  while (left.length) {
+    const end = out[out.length - 1].p1
+    const i = left.findIndex((o) => same(o.p0, end) || same(o.p1, end))
+    if (i < 0) return null
+    const o = left.splice(i, 1)[0]
+    out.push(same(o.p0, end) ? o : rev(o))
+  }
+  if (!same(out[out.length - 1].p1, out[0].p0)) return null
+  // close exactly
+  return out.map((l, i) => ({ ...l, p1: out[(i + 1) % out.length].p0 }))
 }

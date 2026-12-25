@@ -10,6 +10,7 @@ import { deleteProject, flush, listProjects, saveLibrary, saveProject } from '..
 import { useStore } from '../store/store'
 import { InchInput } from './InchInput'
 import { Modal } from './Modal'
+import { ObjectDialog } from './ObjectDialog'
 import { saveFileOrWarn } from './save'
 
 const safeName = (s: string) => s.replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-') || 'glass-project'
@@ -38,6 +39,7 @@ export function ProjectsDialog({ onClose }: { onClose: () => void }) {
   const current = useStore((s) => s.project)
   const library = useStore((s) => s.library)
   const { loadProject, setLibrary, set } = useStore.getState()
+  const [objOpen, setObjOpen] = useState(false)
   const [projects, setProjects] = useState<Project[] | null>(null)
   const [newW, setNewW] = useState(12)
   const [newH, setNewH] = useState(16)
@@ -112,6 +114,17 @@ export function ProjectsDialog({ onClose }: { onClose: () => void }) {
     }
   }
 
+  if (objOpen)
+    return (
+      <ObjectDialog
+        onClose={() => setObjOpen(false)}
+        onCreate={(p) => {
+          // new objects start with lines repeating on matching faces, and the 3D view open
+          set({ symmetry: { ...useStore.getState().symmetry, mode: 'faces' }, show3d: true })
+          void start(p)
+        }}
+      />
+    )
   return (
     <Modal title="Projects" onClose={onClose} wide>
       <div className="proj-layout">
@@ -161,6 +174,10 @@ export function ProjectsDialog({ onClose }: { onClose: () => void }) {
           <button className="primary wide" onClick={() => start(newProject(newName.trim() || 'Untitled panel', newW, newH))}>
             Create blank panel
           </button>
+          <button className="wide gap-top-s" onClick={() => setObjOpen(true)}>
+            New 3D object…
+          </button>
+          <p className="hint">Boxes, lanterns, lampshades, pyramids and terrariums, designed flat and shown folded up.</p>
 
           <h3 className="gap-top">Start from a sample</h3>
           {SAMPLES.map((s) => {

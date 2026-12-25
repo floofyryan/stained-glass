@@ -140,13 +140,15 @@ const reflection = (deg: number): [number, number, number, number] => {
 // ---------------------------------------------------------------------------
 // symmetry
 
-export type SymmetryMode = 'off' | 'mirror-x' | 'mirror-y' | 'mirror-xy' | 'radial'
+/** 'faces': a 3D object's lines repeat on every matching face (handled in object3d.ts) */
+export type SymmetryMode = 'off' | 'mirror-x' | 'mirror-y' | 'mirror-xy' | 'radial' | 'faces'
 export type Symmetry = { mode: SymmetryMode; count: number; mirror: boolean }
 
 /** Every copy a line gets, identity first. mirror-x mirrors left↔right (across the vertical centre line). */
 export function symmetryTransforms(s: Symmetry, c: Pt): Affine[] {
   switch (s.mode) {
     case 'off':
+    case 'faces':
       return [IDENTITY]
     case 'mirror-x':
       return [IDENTITY, aboutCenter(c, reflection(90))]
@@ -183,6 +185,7 @@ export function symmetryGuides(s: Symmetry, c: Pt, reach: number): [Pt, Pt][] {
   }
   switch (s.mode) {
     case 'off':
+    case 'faces':
       return []
     case 'mirror-x':
       return [axis(90)]

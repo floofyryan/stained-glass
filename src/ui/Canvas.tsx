@@ -196,7 +196,7 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
   // ---- snapping -------------------------------------------------------------
   const doSnap = (p: Pt, exclude?: Pt[], shiftFrom?: Pt, excludeLines?: Set<string>): SnapResult => {
     const s = snapPoint(p, {
-      lines: project.lines,
+      lines: panel.folds.length ? [...panel.folds, ...project.lines] : project.lines,
       width: W,
       height: H,
       border: panel.lines,
@@ -670,6 +670,9 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
             {drawing && (
               <>
                 <g className="lines">
+                  {panel.folds.map((l) => (
+                    <path key={l.id} d={lineToSvgPath(l)} className="lead fold" />
+                  ))}
                   {project.lines.map((l) => (
                     <path key={l.id} d={lineToSvgPath(l)} className={selection.includes(l.id) ? 'lead selected' : 'lead'} />
                   ))}

@@ -41,7 +41,7 @@ export function PrintMode() {
   const paper = PAPERS.find((p) => p.id === paperId) ?? PAPERS[0]
   const spec = useMemo(() => ({ ...defaultPageSpec(paper), overlap }), [paper, overlap])
   const src: PrintSource = useMemo(
-    () => ({ width: project.width, height: project.height, outline: project.shape && project.shape.kind !== 'rect' ? panelOf(project.width, project.height, project.shape).lines : undefined, lines: project.lines, pieces, cutting, assigned, library, leadWidth: leadWidth(project.seams.method) }),
+    () => ({ width: project.width, height: project.height, outline: project.shape && project.shape.kind !== 'rect' ? panelOf(project.width, project.height, project.shape).lines : undefined, lines: [...panelOf(project.width, project.height, project.shape).folds, ...project.lines], pieces, cutting, assigned, library, leadWidth: leadWidth(project.seams.method) }),
     [project.width, project.height, project.shape, project.lines, project.seams.method, pieces, cutting, assigned, library],
   )
   const o = useMemo(() => ({ tint, glassNames, grain }), [tint, glassNames, grain])

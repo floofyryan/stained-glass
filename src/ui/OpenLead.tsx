@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 import { closeGaps, fixLooseEnd, symmetricPoints } from '../geometry/fixes'
 import { panelOf } from '../geometry/outline'
-import { symmetricCopies } from '../geometry/shapes'
+import { repeatCopies } from '../geometry/object3d'
 import { fmtIn } from '../model/units'
 import { usePieces } from '../store/analysis'
 import { newLineId, useStore } from '../store/store'
@@ -19,7 +19,7 @@ export function OpenLead() {
 
   // lines whose symmetric copies are missing
   const missing = useMemo(
-    () => (symOn && project.lines.length <= 600 ? symmetricCopies(project.lines, symmetry, project.width, project.height, project.lines, newLineId, panel) : []),
+    () => (symOn && project.lines.length <= 600 ? repeatCopies(project.lines, symmetry, panel, project.lines, newLineId) : []),
     [symOn, symmetry, project.lines, project.width, project.height, panel],
   )
 
@@ -33,7 +33,7 @@ export function OpenLead() {
     update((p) => {
       let lines = [...p.lines, ...missing]
       for (let round = 0; round < 4; round++) {
-        const more = symmetricCopies(lines, symmetry, p.width, p.height, lines, newLineId, panel)
+        const more = repeatCopies(lines, symmetry, panel, lines, newLineId)
         if (!more.length) break
         lines = [...lines, ...more]
       }

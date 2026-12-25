@@ -5,6 +5,7 @@
 import type { LeadLine, Pt } from '../model/types'
 import { cubicAt, flattenLine, isCurve, nearestOnLine, splitLine } from './bezier'
 import type { Panel } from './outline'
+import { facePoints } from './object3d'
 import type { Gap } from './regions'
 import { applyAffine, symmetryTransforms, type Symmetry } from './shapes'
 import { dist, segmentIntersection } from './vec'
@@ -14,6 +15,7 @@ const END_TOL = 1e-3
 
 /** Where a point lands under each symmetry copy (itself first), without repeats. */
 export function symmetricPoints(p: Pt, s: Symmetry, panel: Panel): Pt[] {
+  if (s.mode === 'faces') return panel.shape.object ? facePoints(panel.shape.object, p) : [p]
   const out: Pt[] = []
   for (const m of symmetryTransforms(s, { x: panel.width / 2, y: panel.height / 2 })) {
     const q = applyAffine(m, p)

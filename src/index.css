@@ -1456,3 +1456,65 @@ button.danger-btn {
   gap: 10px;
   margin-left: auto;
 }
+.lead.fold {
+  pointer-events: none;
+  stroke: #4a4540;
+}
+.object-view {
+  position: fixed;
+  left: 60px;
+  bottom: 16px;
+  z-index: 20;
+  background: var(--panel, #fbfaf7);
+  border: 1px solid #ddd6c8;
+  border-radius: 10px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.14);
+  padding: 8px 10px 6px;
+}
+.object-view-head {
+  display: flex;
+  align-items: center;
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+.object-view .hint {
+  margin: 4px 0 0;
+}
+.viewer3d-canvas {
+  display: block;
+  touch-action: none;
+  cursor: grab;
+  background: radial-gradient(circle at 40% 35%, #ffffff, #e9e4da);
+  border-radius: 8px;
+}
+.object-dialog {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 20px;
+}
+@media (max-width: 760px) {
+  .object-dialog {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.object-options .row {
+  margin-bottom: 8px;
+}
+.object-kinds {
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.object-previews {
+  display: grid;
+  gap: 12px;
+  justify-items: center;
+  align-content: start;
+}
+.net-preview {
+  max-width: 100%;
+  height: auto;
+}
+.gap-top-s {
+  margin-top: 8px;
+}

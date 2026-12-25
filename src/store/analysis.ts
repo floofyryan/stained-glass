@@ -18,7 +18,9 @@ export function memoLast<A extends unknown[], R>(fn: (...args: A) => R): (...arg
 
 export const detect = memoLast((w: number, h: number, lines: Parameters<typeof detectPieces>[2], shape?: PanelShape): DetectResult => {
   const panel = panelOf(w, h, shape)
-  return detectPieces(w, h, lines, panel.rect ? {} : { outline: panel.lines })
+  // a 3D object's fold lines are fixed seams
+  const all = panel.folds.length ? [...panel.folds, ...lines] : lines
+  return detectPieces(w, h, all, panel.rect ? {} : { outline: panel.lines })
 })
 const byPiece = memoLast(assignmentsByPiece)
 

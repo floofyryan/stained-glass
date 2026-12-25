@@ -4,7 +4,7 @@
  * whole glass library. Imports are checked and filled in with defaults.
  */
 import { defaultChecks, defaultLayout, defaultSeams, uid } from './defaults'
-import { GLASS_TYPES, type GlassSheet, type LeadLine, type PanelShape, type PieceAssignment, type Project, type Pt, type TraceImage } from './types'
+import { GLASS_TYPES, type GlassSheet, type LeadLine, type Object3D, type ObjectFace, type ObjectKind, type ObjectParams, type PanelShape, type PathSeg, type V3, type PieceAssignment, type Project, type Pt, type TraceImage } from './types'
 
 export const FILE_APP = 'glass-studio'
 export const FILE_VERSION = 1
@@ -110,7 +110,7 @@ export function readProject(v: unknown): Project {
   return p
 }
 
-const SHAPE_KINDS: PanelShape['kind'][] = ['rect', 'rounded', 'oval', 'arch', 'gothic', 'polygon']
+const SHAPE_KINDS: PanelShape['kind'][] = ['rect', 'rounded', 'oval', 'arch', 'gothic', 'polygon', 'custom']
 
 function readShape(v: unknown, width: number, height: number): PanelShape | undefined {
   if (!isObj(v) || !SHAPE_KINDS.includes(v.kind as PanelShape['kind']) || v.kind === 'rect') return undefined
@@ -119,7 +119,46 @@ function readShape(v: unknown, width: number, height: number): PanelShape | unde
   if (v.radius !== undefined) s.radius = num(v.radius, big / 6, 0, big)
   if (v.rise !== undefined) s.rise = num(v.rise, width / 2, 0.1, 240)
   if (v.sides !== undefined) s.sides = Math.round(num(v.sides, 8, 3, 16))
+  if (s.kind === 'custom') {
+    const segs = (a: unknown): PathSeg[] =>
+      (Array.isArray(a) ? a : []).map(readLine).filter((l): l is LeadLine => !!l).map(({ id: _id, ...seg }) => seg)
+    s.path = segs(v.path)
+    if (s.path.length < 2) return undefined
+    const folds = segs(v.folds)
+    if (folds.length) s.folds = folds
+    const o = readObject(v.object)
+    if (o) s.object = o
+  }
   return s
+}
+
+const OBJECT_KINDS: ObjectKind[] = ['box', 'lantern', 'lampshade', 'pyramid', 'terrarium']
+
+function readObject(v: unknown): Object3D | undefined {
+  if (!isObj(v) || !isObj(v.params) || !Array.isArray(v.faces)) return undefined
+  const q = v.params
+  if (!OBJECT_KINDS.includes(q.kind as ObjectKind)) return undefined
+  const params: ObjectParams = {
+    kind: q.kind as ObjectKind,
+    width: num(q.width, 4, 0.1, 240),
+    depth: num(q.depth, 0, 0, 240),
+    height: num(q.height, 4, 0.1, 240),
+    sides: Math.round(num(q.sides, 4, 3, 12)),
+    topWidth: num(q.topWidth, 0, 0, 240),
+    roofHeight: num(q.roofHeight, 0, 0, 240),
+    top: q.top === true,
+    bottom: q.bottom === true,
+  }
+  const v3 = (a: unknown): V3 | null => (Array.isArray(a) && a.length === 3 && a.every((x) => typeof x === 'number' && Number.isFinite(x)) ? [a[0], a[1], a[2]] : null)
+  const faces: ObjectFace[] = []
+  for (const f of v.faces) {
+    if (!isObj(f) || !Array.isArray(f.net) || !Array.isArray(f.xyz) || f.net.length !== f.xyz.length || f.net.length < 3) return undefined
+    const net = f.net.map(pt)
+    const xyz = f.xyz.map(v3)
+    if (net.some((x) => !x) || xyz.some((x) => !x)) return undefined
+    faces.push({ name: str(f.name, 'Face').slice(0, 60), net: net as Pt[], xyz: xyz as V3[] })
+  }
+  return faces.length ? { params, faces } : undefined
 }
 
 function readTrace(t: unknown, panelW: number, i: number): TraceImage | null {

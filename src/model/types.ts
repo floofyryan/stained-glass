@@ -58,7 +58,33 @@ export type CheckSettings = {
   hingeLength?: number
 }
 
-export type PanelShapeKind = 'rect' | 'rounded' | 'oval' | 'arch' | 'gothic' | 'polygon'
+export type V3 = [number, number, number]
+/** One flat face of a 3D object: where it sits in the net, and in 3D (y up). Corners in the same order. */
+export type ObjectFace = { name: string; net: Pt[]; xyz: V3[] }
+export type ObjectKind = 'box' | 'lantern' | 'lampshade' | 'pyramid' | 'terrarium'
+export type ObjectParams = {
+  kind: ObjectKind
+  /** box: width; others: width of each side at the bottom (in) */
+  width: number
+  /** box only */
+  depth: number
+  /** height of the sides (pyramid: to the tip) (in) */
+  height: number
+  sides: number
+  /** lampshade: width of each side at the top (in) */
+  topWidth: number
+  /** terrarium: height of the roof above the sides (in) */
+  roofHeight: number
+  /** a lid or top face */
+  top: boolean
+  /** a bottom or base face */
+  bottom: boolean
+}
+export type Object3D = { params: ObjectParams; faces: ObjectFace[] }
+/** A piece of a custom outline: straight, or cubic with c1/c2. */
+export type PathSeg = { p0: Pt; p1: Pt; c1?: Pt; c2?: Pt }
+
+export type PanelShapeKind = 'rect' | 'rounded' | 'oval' | 'arch' | 'gothic' | 'polygon' | 'custom'
 /** The panel's outline inside its width × height box. */
 export type PanelShape = {
   kind: PanelShapeKind
@@ -68,6 +94,12 @@ export type PanelShape = {
   rise?: number
   /** polygon: number of sides */
   sides?: number
+  /** custom: the outline as a closed loop, in panel inches */
+  path?: PathSeg[]
+  /** custom: fixed fold / seam lines (3D objects) */
+  folds?: PathSeg[]
+  /** custom: the 3D object this panel is the net of */
+  object?: Object3D
 }
 
 export type Project = {

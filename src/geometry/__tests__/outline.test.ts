@@ -115,3 +115,22 @@ describe('panel outlines', () => {
     expect('error' in r).toBe(true)
   })
 })
+
+describe('custom outlines', () => {
+  it('orders a scrambled loop, reversing lines as needed', async () => {
+    const { loopFromLines } = await import('../outline')
+    const sq = [
+      { p0: { x: 0, y: 0 }, p1: { x: 4, y: 0 } },
+      { p0: { x: 4, y: 4 }, p1: { x: 4, y: 0 } },
+      { p0: { x: 0, y: 4 }, p1: { x: 0, y: 0 } },
+      { p0: { x: 4, y: 4 }, p1: { x: 0, y: 4 }, c1: { x: 3, y: 6 }, c2: { x: 1, y: 6 } },
+    ]
+    const loop = loopFromLines(sq)!
+    expect(loop.length).toBe(4)
+    loop.forEach((l, i) => expect(l.p1).toEqual(loop[(i + 1) % 4].p0))
+    expect(loopFromLines(sq.slice(0, 3))).toBeNull()
+    const p = panelOf(4, 5.5, { kind: 'custom', path: loop })
+    const r = detectPieces(4, 5.5, [{ id: 'm', p0: { x: 0, y: 2 }, p1: { x: 4, y: 2 } }], { outline: p.lines })
+    expect(r.pieces.length).toBe(2)
+  })
+})
