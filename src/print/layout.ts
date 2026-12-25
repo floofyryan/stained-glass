@@ -210,6 +210,8 @@ export type PrintSource = {
   library: GlassSheet[]
   /** visual width of the lead / foil line on the pattern */
   leadWidth: number
+  /** 3D objects: letters on the edges that solder together but are apart in the layout */
+  seamTags?: { label: string; at: Pt }[]
 }
 
 export type DrawOptions = { tint: boolean; glassNames: boolean; grain: boolean }
@@ -270,6 +272,10 @@ export function patternDrawing(src: PrintSource, o: DrawOptions): Drawing {
     width: w,
   })
   for (const p of src.pieces) prims.push(...pieceLabels(p.outer, p.holes, p.number, lib.get(src.assigned.get(p.id)?.glassId ?? ''), src.assigned.get(p.id), o, p.label))
+  for (const t of src.seamTags ?? []) {
+    prims.push({ kind: 'circle', x: t.at.x, y: t.at.y, r: 0.13, stroke: INK, width: 0.012, fill: '#ffffff' })
+    prims.push({ kind: 'text', x: t.at.x, y: t.at.y + 0.05, size: t.label.length > 1 ? 0.1 : 0.14, text: t.label, anchor: 'middle', bold: true })
+  }
   return { width: src.width, height: src.height, prims }
 }
 
@@ -467,4 +473,61 @@ export function templatePages(src: PrintSource, o: DrawOptions, spec: PageSpec):
   }))
   oversize.forEach((d, i) => out.push(...tiledPages(d, spec, `Large template ${i + 1}`)))
   return out
+}
+
+export type AssemblyInfo = {
+  name: string
+  panels: number
+  joints: number
+  jointLength: number
+  angles: { angle: number; count: number }[]
+  seams: { label: string; a: string; b: string; length: number; angle: number | null }[]
+}
+
+/** A sheet for the bench: the angles to prop panels at, and which lettered edges join. */
+export function assemblyPages(info: AssemblyInfo, spec: PageSpec, fmt: (inches: number) => string): Page[] {
+  const b = contentBox(spec)
+  const pages: Page[] = []
+  let prims: Prim[] = []
+  let y = b.y
+  const line = 0.24
+  const flush = () => {
+    pages.push({ width: spec.width, height: spec.height, prims, title: `Assembly ${pages.length + 1}` })
+    prims = []
+    y = b.y
+  }
+  const text = (x: number, t: string, size = 0.13, bold = false, color?: string) => prims.push({ kind: 'text', x, y, size, text: t, bold, color })
+  const next = (h = line) => {
+    y += h
+    if (y > b.y + b.h - line) flush()
+  }
+  y += 0.3
+  text(b.x, `${info.name}: putting it together`, 0.22, true)
+  next(0.4)
+  text(b.x, `${info.panels} panels · ${info.joints} joints · ${fmt(info.jointLength)} of corner seam to solder`, 0.13, false, '#333333')
+  next(0.45)
+  text(b.x, 'Panels meet at', 0.15, true)
+  text(b.x + 2.4, 'Joints', 0.15, true)
+  next()
+  for (const g of info.angles) {
+    text(b.x, `${g.angle}°`)
+    text(b.x + 2.4, String(g.count))
+    next()
+  }
+  text(b.x, 'Measured inside the object. Prop panels at this angle while you tack-solder.', 0.11, false, '#555555')
+  next(0.45)
+  if (info.seams.length) {
+    text(b.x, 'Edges that join (apart on the pattern, same letter twice)', 0.15, true)
+    next()
+    for (const s of info.seams) {
+      prims.push({ kind: 'circle', x: b.x + 0.12, y: y - 0.045, r: 0.11, stroke: INK, width: 0.01 })
+      prims.push({ kind: 'text', x: b.x + 0.12, y: y, size: s.label.length > 1 ? 0.09 : 0.12, text: s.label, anchor: 'middle', bold: true })
+      text(b.x + 0.4, `${s.a}  joins  ${s.b}`)
+      text(b.x + b.w - 0.1, `${fmt(s.length)}${s.angle !== null ? ` · ${s.angle}°` : ''}`)
+      prims[prims.length - 1] = { ...(prims[prims.length - 1] as TextPrim), anchor: 'end' }
+      next()
+    }
+  }
+  if (prims.length) flush()
+  return pages.map((p, i) => ({ ...p, prims: [...p.prims, ...footer(spec, pages.length > 1 ? `Assembly ${i + 1} of ${pages.length}` : 'Assembly', info.name)] }))
 }

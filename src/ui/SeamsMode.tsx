@@ -8,6 +8,7 @@ import { Canvas } from './Canvas'
 import { InchInput } from './InchInput'
 import { PieceNumbers } from './layers'
 import { NextStep } from './NextStep'
+import { AssemblySection } from './AssemblySection'
 
 function SeamsOverlay() {
   const { pieces, assigned } = usePieces()
@@ -135,6 +136,7 @@ export function SeamsMode() {
           )}
           <p className="hint">Coloured shapes are the glass you cut. Thin lines show the finished outlines. Zoom in to see the gaps.</p>
         </section>
+        {project.shape?.object && <AssemblySection object={project.shape.object} />}
         {piece && cut && (
           <section>
             <h3>Piece {piece.number}</h3>

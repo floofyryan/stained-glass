@@ -1,35 +1,168 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { objectJoints } from '../geometry/assembly'
+import { fmtIn } from '../model/units'
 import { usePieces } from '../store/analysis'
 import { useStore } from '../store/store'
-import { Viewer3D, viewPieces } from './Viewer3D'
+import { Viewer3D, viewPieces, type ViewName } from './Viewer3D'
 
-/** Floating 3D view of the object being designed, in its glass colours. */
+const VIEW_BUTTONS: { name: ViewName; label: string; key: string }[] = [
+  { name: 'front', label: 'Front', key: '1' },
+  { name: 'right', label: 'Side', key: '3' },
+  { name: 'top', label: 'Top', key: '7' },
+  { name: 'home', label: 'Fit', key: 'F' },
+]
+
+/** Floating 3D viewport for the object being designed, in its glass colours. */
 export function ObjectView() {
   const object = useStore((s) => s.project.shape?.object)
   const open = useStore((s) => s.show3d)
   const library = useStore((s) => s.library)
+  const hoverFace = useStore((s) => s.hoverFace)
+  const pickedFace = useStore((s) => s.pickedFace)
+  const set = useStore((s) => s.set)
   const { pieces, assigned } = usePieces()
   const [big, setBig] = useState(false)
+  const docked = useStore((s) => s.dock3d)
+  // docked, the view fills the width of its pane
+  const holder = useRef<HTMLDivElement>(null)
+  const [paneSize, setPaneSize] = useState(360)
+  useEffect(() => {
+    const el = holder.current
+    if (!el || !docked) return
+    const ro = new ResizeObserver(() => setPaneSize(Math.max(200, Math.floor(Math.min(el.clientWidth, window.innerHeight * 0.6)))))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [docked, object, open])
+  const [fold, setFold] = useState(1)
+  const [playing, setPlaying] = useState(false)
+  const labels = useStore((s) => s.seamLetters)
+  const setLabels = (v: boolean) => set({ seamLetters: v })
+  const [view, setView] = useState<{ name: ViewName; n: number } | undefined>()
   const vp = useMemo(() => {
     const lib = new Map(library.map((g) => [g.id, g]))
     return viewPieces(pieces, (id) => lib.get(assigned.get(id)?.glassId ?? '')?.color ?? null)
   }, [pieces, assigned, library])
+
+  // play: lay it flat, then fold it up
+  const raf = useRef(0)
+  useEffect(() => {
+    if (!playing) return
+    const start = performance.now()
+    const run = (now: number) => {
+      const s = (now - start) / 2600
+      // 0→0.15 s: open to flat, hold, then fold up
+      const f = s < 0.25 ? 1 - s / 0.25 : s < 0.4 ? 0 : Math.min(1, (s - 0.4) / 0.6)
+      setFold(f * f * (3 - 2 * f))
+      if (s < 1) raf.current = requestAnimationFrame(run)
+      else setPlaying(false)
+    }
+    raf.current = requestAnimationFrame(run)
+    return () => cancelAnimationFrame(raf.current)
+  }, [playing])
+
+  // a new object starts folded with nothing picked
+  useEffect(() => {
+    if (pickedFace !== null && (!object || pickedFace >= object.faces.length)) set({ pickedFace: null })
+  }, [object, pickedFace, set])
+
   if (!object || !open) return null
+  const face = pickedFace !== null ? object.faces[pickedFace] : null
+  const faceJoints = face ? objectJoints(object).filter((j) => j.a === pickedFace || j.b === pickedFace) : []
+  const seamCount = objectJoints(object).filter((j) => j.kind === 'seam').length
   return (
-    <div className={`object-view ${big ? 'big' : ''}`}>
+    <div className={`object-view ${big && !docked ? 'big' : ''} ${docked ? 'docked' : ''}`} role="region" aria-label="3D view">
       <div className="object-view-head">
         <span>3D view</span>
         <span className="head-actions">
-          <button className="link" onClick={() => setBig(!big)}>
-            {big ? 'Smaller' : 'Bigger'}
+          {!docked && (
+            <button className="link" onClick={() => setBig(!big)}>
+              {big ? 'Smaller' : 'Bigger'}
+            </button>
+          )}
+          <button className="link" title={docked ? 'Float the 3D view over the layout' : 'Put the 3D view beside the layout'} onClick={() => {
+              set({ dock3d: !docked })
+              // the layout gets wider or narrower: fit it again once it has
+              setTimeout(() => window.dispatchEvent(new Event('gs-fit')), 80)
+            }}>
+            {docked ? 'Float' : 'Side by side'}
           </button>
-          <button className="link" aria-label="Close 3D view" onClick={() => useStore.getState().set({ show3d: false })}>
+          <button className="link" aria-label="Close 3D view" onClick={() => set({ show3d: false })}>
             ✕
           </button>
         </span>
       </div>
-      <Viewer3D object={object} pieces={vp} size={big ? 440 : 260} />
-      <p className="hint">Drag to turn. Glass colours show as you assign them.</p>
+      <div className="view-bar" role="toolbar" aria-label="Views">
+        {VIEW_BUTTONS.map((b) => (
+          <button key={b.name} title={`${b.label} view (${b.key} with the view focused)`} onClick={() => setView({ name: b.name, n: (view?.n ?? 0) + 1 })}>
+            {b.label}
+          </button>
+        ))}
+      </div>
+      <div className="viewer-holder" ref={holder}>
+      <Viewer3D
+        object={object}
+        pieces={vp}
+        size={docked ? paneSize : big ? 440 : 260}
+        fold={fold}
+        seamLabels={labels && seamCount > 0}
+        highlight={hoverFace}
+        picked={pickedFace}
+        onPick={(f) => set({ pickedFace: f })}
+        onHover={(f) => set({ hoverFace: f })}
+        view={view}
+      />
+      </div>
+      <div className="fold-bar">
+        <button className="icon-btn" aria-label={playing ? 'Stop' : 'Play: unfold and fold up'} title="Unfold and fold up" onClick={() => setPlaying(!playing)}>
+          {playing ? '■' : '▶'}
+        </button>
+        <label className="fold-slider">
+          <span>Flat</span>
+          <input
+            type="range"
+            min={0}
+            max={1}
+            step={0.01}
+            value={fold}
+            aria-label="Fold: flat to folded up"
+            onChange={(e) => {
+              setPlaying(false)
+              setFold(+e.target.value)
+            }}
+          />
+          <span>Folded</span>
+        </label>
+      </div>
+      {seamCount > 0 && (
+        <label className="row small">
+          <input type="checkbox" checked={labels} onChange={(e) => setLabels(e.target.checked)} />
+          <span>Seam letters ({seamCount} {seamCount === 1 ? 'pair' : 'pairs'})</span>
+        </label>
+      )}
+      {face ? (
+        <div className="face-info">
+          <div className="face-info-head">
+            <strong>{face.name}</strong>
+            <button className="link" onClick={() => set({ pickedFace: null })}>
+              Clear
+            </button>
+          </div>
+          <ul>
+            {faceJoints.map((j, k) => {
+              const other = j.b === null ? null : object.faces[j.a === pickedFace ? j.b : j.a]
+              return (
+                <li key={k}>
+                  {j.label && <span className="seam-chip">{j.label}</span>}
+                  {other ? other.name : 'Open edge'} · {fmtIn(j.length, 16)}
+                  {j.angle !== null && <> · {j.angle}°</>}
+                </li>
+              )
+            })}
+          </ul>
+        </div>
+      ) : (
+        <p className="hint">Drag to orbit · Shift-drag to pan · scroll to zoom · click a face to find it</p>
+      )}
     </div>
   )
 }

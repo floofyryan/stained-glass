@@ -2,6 +2,8 @@ import { outlinePath, panelOf } from '../geometry/outline'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { isCurve, lineToSvgPath, nearestOnLine, quadControlThrough, quadToCubic } from '../geometry/bezier'
 import { pieceAt } from '../geometry/regions'
+import { faceAt } from '../geometry/object3d'
+import { ObjectNetLayer } from './ObjectNetLayer'
 import { shapeFromDrag, symmetryGuides, symmetryTransforms } from '../geometry/shapes'
 import { takeFiles } from './dropIn'
 import { add, dist, sub } from '../geometry/vec'
@@ -83,6 +85,14 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
     setSize({ w: el.clientWidth, h: el.clientHeight })
     return () => ro.disconnect()
   }, [])
+
+  // keep the middle of the view in the middle when the canvas changes size (window resized, 3D view docked)
+  const lastSize = useRef({ w: 0, h: 0 })
+  useEffect(() => {
+    const prev = lastSize.current
+    lastSize.current = { w: size.w, h: size.h }
+    if (prev.w > 0 && (prev.w !== size.w || prev.h !== size.h)) setPan((p) => ({ x: p.x + (size.w - prev.w) / 2, y: p.y + (size.h - prev.h) / 2 }))
+  }, [size.w, size.h])
 
   // refit when a different project is loaded or the panel is resized
   const fitKey = `${project.id}:${W}:${H}:${size.w > 0 ? 1 : 0}`
@@ -369,6 +379,12 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
   const onPointerMove = (e: React.PointerEvent) => {
     const p = toWorld(e)
     setCursor(p)
+    const obj = project.shape?.object
+    if (obj && !drag.current) {
+      const f = faceAt(obj, p)
+      const hf = f < 0 ? null : f
+      if (hf !== useStore.getState().hoverFace) set({ hoverFace: hf })
+    }
     const d = drag.current
     if (d?.type === 'pan') {
       setPan({ x: d.pan.x + e.clientX - d.start.x, y: d.pan.y + e.clientY - d.start.y })
@@ -625,7 +641,10 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
-        onPointerLeave={() => setCursor(null)}
+        onPointerLeave={() => {
+          setCursor(null)
+          if (useStore.getState().hoverFace !== null) set({ hoverFace: null })
+        }}
         onDoubleClick={() => {
           setDraft(null)
           setPen([])
@@ -664,6 +683,7 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
             )}
             {grid.length > 0 && <g className="grid">{grid}</g>}
             {children}
+            {project.shape?.object && <ObjectNetLayer object={project.shape.object} px={px} />}
             {drawing && (
               <>
                 <g className="lines">

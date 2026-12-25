@@ -282,12 +282,12 @@ export default function App() {
         {mode === 'seams' && <SeamsMode />}
         {mode === 'layout' && <LayoutMode />}
         {mode === 'print' && <PrintMode />}
+        <ObjectView />
       </main>
       <Timeline />
       {libOpen && <LibraryDialog onClose={() => setLibOpen(false)} />}
       {projectsOpen && <ProjectsDialog onClose={() => set({ projectsOpen: false })} />}
       {pendingSvg && <SvgImportDialog pending={pendingSvg} />}
-      <ObjectView />
       <AppToast />
     </div>
   )

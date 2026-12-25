@@ -1935,3 +1935,166 @@ button.danger-btn {
 .empty-guide button {
   pointer-events: auto;
 }
+
+/* ---- 3D viewport and assembly ---- */
+.view-bar {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+.view-bar button {
+  flex: 1;
+  padding: 3px 4px;
+  font-size: 12px;
+}
+.viewer3d-canvas:focus-visible {
+  outline: 2px solid #3d7fd6;
+  outline-offset: 2px;
+}
+.viewer3d-canvas:active {
+  cursor: grabbing;
+}
+.fold-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+.fold-bar .icon-btn {
+  width: 28px;
+  height: 26px;
+  padding: 0;
+  font-size: 11px;
+}
+.fold-slider {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: #6f675c;
+}
+.fold-slider input {
+  flex: 1;
+  min-width: 0;
+}
+.object-view .row.small {
+  font-size: 12px;
+  margin: 4px 0 0;
+}
+.face-info {
+  margin-top: 6px;
+  font-size: 12px;
+  max-width: 440px;
+}
+.face-info-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.face-info ul {
+  margin: 4px 0 0;
+  padding-left: 0;
+  list-style: none;
+  max-height: 120px;
+  overflow: auto;
+}
+.face-info li {
+  padding: 1px 0;
+}
+.seam-chip {
+  display: inline-block;
+  min-width: 16px;
+  padding: 0 4px;
+  margin-right: 4px;
+  border: 1px solid #b5520f;
+  border-radius: 4px;
+  color: #b5520f;
+  font-weight: 600;
+  text-align: center;
+  background: #fff;
+}
+.net-face {
+  fill: rgba(61, 127, 214, 0.14);
+  stroke: #3d7fd6;
+  stroke-width: 0.04;
+}
+.net-face.picked {
+  fill: rgba(230, 140, 20, 0.18);
+  stroke: #e08a14;
+}
+.seam-tag rect {
+  fill: rgba(255, 255, 255, 0.92);
+  stroke: #b5520f;
+}
+.seam-tag text {
+  fill: #b5520f;
+  font-weight: 600;
+  font-family: system-ui, sans-serif;
+}
+.angle-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  margin: 4px 0;
+}
+.angle-table th {
+  text-align: left;
+  font-weight: 500;
+  color: #6f675c;
+  font-size: 12px;
+  border-bottom: 1px solid #e4ddd0;
+}
+.angle-table td {
+  padding: 2px 0;
+}
+.seam-list {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  max-height: 220px;
+  overflow: auto;
+  font-size: 12px;
+}
+.seam-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 2px 2px;
+  border-radius: 4px;
+}
+.seam-list li.on {
+  background: #fdf1df;
+}
+.seam-list .link {
+  text-align: left;
+}
+.workspace > .side-panel {
+  order: 2;
+}
+.object-view.docked {
+  order: 1;
+  position: relative;
+  left: auto;
+  bottom: auto;
+  z-index: auto;
+  width: 34%;
+  min-width: 280px;
+  max-width: 560px;
+  border: none;
+  border-left: 1px solid var(--line);
+  border-radius: 0;
+  box-shadow: none;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  padding: 10px 12px;
+}
+.object-view.docked .viewer-holder {
+  flex: 0 0 auto;
+  display: flex;
+  justify-content: center;
+}
+.object-view.docked .face-info {
+  max-width: none;
+}

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { defaultPageSpec, PAPERS, patternDrawing, templatePages, tiledPages, type Drawing, type Page, type PrintSource } from '../print/layout'
+import { assemblyPages, defaultPageSpec, PAPERS, patternDrawing, templatePages, tiledPages, type Drawing, type Page, type PrintSource } from '../print/layout'
 import { makePdf, toSvg } from '../print/render'
 import { useCutting, usePieces } from '../store/analysis'
 import { useStore } from '../store/store'
@@ -7,6 +7,8 @@ import { leadWidth } from './glassLayers'
 import { InchInput } from './InchInput'
 import { panelOf } from '../geometry/outline'
 import { hosted, saveFileOrWarn } from './save'
+import { angleGroups, jointTotals, objectJoints, seamTags } from '../geometry/assembly'
+import { fmtIn } from '../model/units'
 
 const safeName = (s: string) => s.replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-') || 'glass-pattern'
 
@@ -37,12 +39,15 @@ export function PrintMode() {
   const [glassNames, setGlassNames] = useState(true)
   const [grain, setGrain] = useState(true)
   const [busy, setBusy] = useState(false)
+  const seamLetters = useStore((s) => s.seamLetters)
+  const object = project.shape?.object
+  const [withAssembly, setWithAssembly] = useState(true)
 
   const paper = PAPERS.find((p) => p.id === paperId) ?? PAPERS[0]
   const spec = useMemo(() => ({ ...defaultPageSpec(paper), overlap }), [paper, overlap])
   const src: PrintSource = useMemo(
-    () => ({ width: project.width, height: project.height, outline: project.shape && project.shape.kind !== 'rect' ? panelOf(project.width, project.height, project.shape).lines : undefined, lines: [...panelOf(project.width, project.height, project.shape).folds, ...project.lines], pieces, cutting, assigned, library, leadWidth: leadWidth(project.seams.method) }),
-    [project.width, project.height, project.shape, project.lines, project.seams.method, pieces, cutting, assigned, library],
+    () => ({ width: project.width, height: project.height, outline: project.shape && project.shape.kind !== 'rect' ? panelOf(project.width, project.height, project.shape).lines : undefined, lines: [...panelOf(project.width, project.height, project.shape).folds, ...project.lines], pieces, cutting, assigned, library, leadWidth: leadWidth(project.seams.method), seamTags: project.shape?.object && seamLetters ? seamTags(project.shape.object, 0.3) : undefined }),
+    [project.width, project.height, project.shape, project.lines, project.seams.method, pieces, cutting, assigned, library, seamLetters],
   )
   const o = useMemo(() => ({ tint, glassNames, grain }), [tint, glassNames, grain])
   const pattern: Drawing = useMemo(() => patternDrawing(src, o), [src, o])
@@ -50,8 +55,15 @@ export function PrintMode() {
     const out: Page[] = []
     if (withPattern) out.push(...tiledPages(pattern, spec, `${project.name} – pattern`))
     if (withTemplates) out.push(...templatePages(src, o, spec))
+    if (object && withAssembly) {
+      const tot = jointTotals(object)
+      const seams = objectJoints(object)
+        .filter((j) => j.kind === 'seam')
+        .map((j) => ({ label: j.label!, a: object.faces[j.a].name, b: object.faces[j.b!].name, length: j.length, angle: j.angle }))
+      out.push(...assemblyPages({ name: project.name, panels: object.faces.length, joints: tot.joints, jointLength: tot.jointLength, angles: angleGroups(object), seams }, spec, (v) => fmtIn(v, 16)))
+    }
     return out
-  }, [pattern, src, o, spec, withPattern, withTemplates, project.name])
+  }, [pattern, src, o, spec, withPattern, withTemplates, project.name, object, withAssembly])
   const patternPages = withPattern ? tiledPages(pattern, spec, '').length : 0
 
   const print = () => {
@@ -124,7 +136,11 @@ export function PrintMode() {
           <div className="row">
             <span>
               {pages.length} page{pages.length === 1 ? '' : 's'}
-              {withPattern && withTemplates ? ` (${patternPages} pattern, ${pages.length - patternPages} templates)` : ''}
+              {(() => {
+                const asm = pages.filter((p) => p.title.startsWith('Assembly')).length
+                const parts = [withPattern && `${patternPages} pattern`, withTemplates && `${pages.length - patternPages - asm} templates`, asm > 0 && `${asm} assembly`].filter(Boolean)
+                return parts.length > 1 ? ` (${parts.join(', ')})` : ''
+              })()}
             </span>
           </div>
           {!hosted && (
@@ -159,6 +175,15 @@ export function PrintMode() {
             <span>Cut-apart templates</span>
           </label>
           <p className="hint">Each piece already shrunk for the seam, with its number, glass and grain. Cut them out and trace onto the glass.</p>
+          {object && (
+            <>
+              <label className="row">
+                <input type="checkbox" checked={withAssembly} onChange={(e) => setWithAssembly(e.target.checked)} />
+                <span>Assembly sheet</span>
+              </label>
+              <p className="hint">The angle each pair of panels meets at, and which lettered edges solder together.</p>
+            </>
+          )}
         </section>
         <section>
           <h3>Paper</h3>

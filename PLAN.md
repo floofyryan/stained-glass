@@ -212,6 +212,14 @@ type Placement = { pieceId; sheetKey; x; y; rotation }   // on a physical sheet
   Matching faces are those with the same side lengths in cyclic order (turns, not
   mirror images); designs and fixes are repeated through the affine map between
   them. The 3D view draws faces back to front on a 2D canvas.
+- **Assembly** (`geometry/assembly.ts`) – face edges are matched by their 3D
+  end points: a match whose layout end points also coincide is a fold, else a
+  lettered seam; unmatched edges are the rim. The angle inside the object is
+  180° − the angle between outward normals, or 180° + it where the corner turns
+  inward (face b lies in front of face a just beside the edge, tested with
+  n_b × edge). Folding up: folds form a tree hung from each part's biggest face;
+  each child turns about its hinge by (1 − t) × the angle that lays its normal
+  onto its parent's, composed down the tree.
 - **Custom 3D shapes** – a footprint polygon (made clockwise) scaled about its
   area centroid at each tier's height, optionally turned. Untwisted bands give
   flat trapezoids (homothetic rings); twisted bands are split into two triangles

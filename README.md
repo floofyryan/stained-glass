@@ -43,7 +43,18 @@ left them.
     (diamond patterns). Lampshade profiles (drum, empire, bell, dome, tulip,
     flared, onion) make the rows for you, up to 48 panels round. Shapes that
     can't lie flat in one piece are laid out in separate parts (a strip per
-    row for lampshades). Any template can be customised as a start. The object is designed laid flat, its faces joined by
+    row for lampshades). Any template can be customised as a start.
+  - **3D view** works like a 3D viewport: drag to orbit, Shift-drag or
+    right-drag to pan, scroll to zoom (about the pointer). With the view
+    focused: 1 front, 3 side, 7 top (Ctrl for the opposite side), 5
+    perspective/flat, F fit, arrows to turn. Click the X/Y/Z gizmo to look
+    along an axis. Click a face to find it on the layout and see its joints;
+    hovering the layout lights the face in 3D. *Side by side* docks it beside
+    the layout. The fold slider and ▶ unfold the object flat and fold it back up.
+  - **Assembly**: edges that solder together but are apart in the layout get
+    matching letters (on screen and on the printed pattern). The Seams step
+    lists the angle each pair of panels meets at, and printing adds an
+    assembly sheet. The object is designed laid flat, its faces joined by
     fold seams, so pieces, glass, checks, sheets and printing all work as for a
     panel. A floating 3D view shows it folded up in its glass colours (drag to
     turn it). Symmetry *Faces* repeats lines and fixes on every face of the same

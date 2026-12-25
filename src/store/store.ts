@@ -70,6 +70,13 @@ type State = {
   pendingSvg: PendingSvg | null
   /** show the floating 3D view (3D objects) */
   show3d: boolean
+  /** 3D objects: the face under the pointer (in the net or the 3D view), and the face picked in the 3D view */
+  hoverFace: number | null
+  pickedFace: number | null
+  /** 3D objects: letter the edges that are apart in the layout but meet on the object */
+  seamLetters: boolean
+  /** the 3D view sits beside the layout instead of floating over it */
+  dock3d: boolean
 }
 
 type Actions = {
@@ -155,6 +162,10 @@ export const useStore = create<State & Actions>((set, get) => ({
   selectedTrace: null,
   pendingSvg: null,
   show3d: true,
+  hoverFace: null,
+  pickedFace: null,
+  seamLetters: true,
+  dock3d: false,
 
   update: (fn, history = true) => {
     if (history === false) {
