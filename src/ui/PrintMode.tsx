@@ -1,0 +1,200 @@
+import { useMemo, useState } from 'react'
+import { defaultPageSpec, PAPERS, patternDrawing, templatePages, tiledPages, type Drawing, type Page, type PrintSource } from '../print/layout'
+import { makePdf, toSvg } from '../print/render'
+import { useCutting, usePieces } from '../store/analysis'
+import { useStore } from '../store/store'
+import { leadWidth } from './glassLayers'
+import { InchInput } from './InchInput'
+
+const safeName = (s: string) => s.replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-') || 'glass-pattern'
+
+function download(name: string, blob: Blob) {
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = name
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 2000)
+}
+
+function PageThumb({ page, index }: { page: Page; index: number }) {
+  const svg = useMemo(() => toSvg(page, { background: true }), [page])
+  return (
+    <figure className="page-thumb">
+      <div className="paper" style={{ aspectRatio: `${page.width} / ${page.height}` }} dangerouslySetInnerHTML={{ __html: svg }} />
+      <figcaption>
+        {index + 1}. {page.title}
+      </figcaption>
+    </figure>
+  )
+}
+
+export function PrintMode() {
+  const project = useStore((s) => s.project)
+  const library = useStore((s) => s.library)
+  const { pieces, assigned, gaps, dangling } = usePieces()
+  const cutting = useCutting()
+  const [paperId, setPaperId] = useState('letter')
+  const [overlap, setOverlap] = useState(0.5)
+  const [withPattern, setWithPattern] = useState(true)
+  const [withTemplates, setWithTemplates] = useState(true)
+  const [tint, setTint] = useState(false)
+  const [glassNames, setGlassNames] = useState(true)
+  const [grain, setGrain] = useState(true)
+  const [busy, setBusy] = useState(false)
+
+  const paper = PAPERS.find((p) => p.id === paperId) ?? PAPERS[0]
+  const spec = useMemo(() => ({ ...defaultPageSpec(paper), overlap }), [paper, overlap])
+  const src: PrintSource = useMemo(
+    () => ({ width: project.width, height: project.height, lines: project.lines, pieces, cutting, assigned, library, leadWidth: leadWidth(project.seams.method) }),
+    [project.width, project.height, project.lines, project.seams.method, pieces, cutting, assigned, library],
+  )
+  const o = useMemo(() => ({ tint, glassNames, grain }), [tint, glassNames, grain])
+  const pattern: Drawing = useMemo(() => patternDrawing(src, o), [src, o])
+  const pages: Page[] = useMemo(() => {
+    const out: Page[] = []
+    if (withPattern) out.push(...tiledPages(pattern, spec, `${project.name} – pattern`))
+    if (withTemplates) out.push(...templatePages(src, o, spec))
+    return out
+  }, [pattern, src, o, spec, withPattern, withTemplates, project.name])
+  const patternPages = withPattern ? tiledPages(pattern, spec, '').length : 0
+
+  const print = () => {
+    const root = document.createElement('div')
+    root.className = 'print-root'
+    root.innerHTML = pages.map((p) => `<div class="print-page">${toSvg(p)}</div>`).join('')
+    const style = document.createElement('style')
+    style.textContent = `@page { size: ${paper.width}in ${paper.height}in; margin: 0 }`
+    document.body.append(root, style)
+    document.body.classList.add('printing')
+    const done = () => {
+      root.remove()
+      style.remove()
+      document.body.classList.remove('printing')
+      window.removeEventListener('afterprint', done)
+    }
+    window.addEventListener('afterprint', done)
+    window.print()
+    setTimeout(done, 1000)
+  }
+  const pdf = async () => {
+    setBusy(true)
+    try {
+      const doc = await makePdf(pages)
+      download(`${safeName(project.name)}.pdf`, doc.output('blob'))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const svgPattern = () => download(`${safeName(project.name)}-pattern.svg`, new Blob([toSvg(pattern, { background: true })], { type: 'image/svg+xml' }))
+  const svgTemplates = () => {
+    const tp = templatePages(src, o, spec)
+    const gap = 0.5
+    const h = tp.reduce((t, p) => t + p.height, 0) + gap * Math.max(0, tp.length - 1)
+    let y = 0
+    const body = tp
+      .map((p) => {
+        const s = toSvg(p).replace(/^<svg[^>]*>/, `<svg x="0" y="${y}" width="${p.width}" height="${p.height}" viewBox="0 0 ${p.width} ${p.height}">`)
+        y += p.height + gap
+        return s
+      })
+      .join('')
+    const w = Math.max(...tp.map((p) => p.width), 1)
+    download(`${safeName(project.name)}-templates.svg`, new Blob([`<svg xmlns="http://www.w3.org/2000/svg" width="${w}in" height="${h}in" viewBox="0 0 ${w} ${h}"><rect width="${w}" height="${h}" fill="#fff"/>${body}</svg>`], { type: 'image/svg+xml' }))
+  }
+
+  const warnings: string[] = []
+  if (gaps.length || dangling.length) warnings.push('The design has gaps or loose lines; fix them in Draw so every piece is closed.')
+  const unassigned = pieces.filter((p) => !assigned.get(p.id)?.glassId).length
+  if (unassigned) warnings.push(`${unassigned} piece${unassigned === 1 ? ' has' : 's have'} no glass, so their labels show only the number.`)
+  const collapsed = cutting.filter((c) => c.collapsed).length
+  if (collapsed) warnings.push(`${collapsed} piece${collapsed === 1 ? ' is' : 's are'} too small to cut after the seam allowance and are left off the templates.`)
+
+  return (
+    <>
+      <div className="print-main">
+        {pages.length === 0 ? (
+          <div className="placeholder">Choose what to print.</div>
+        ) : (
+          <div className="page-grid">
+            {pages.map((p, i) => (
+              <PageThumb key={i} page={p} index={i} />
+            ))}
+          </div>
+        )}
+      </div>
+      <div className="side-panel">
+        <section>
+          <h3>Print</h3>
+          <div className="row">
+            <span>
+              {pages.length} page{pages.length === 1 ? '' : 's'}
+              {withPattern && withTemplates ? ` (${patternPages} pattern, ${pages.length - patternPages} templates)` : ''}
+            </span>
+          </div>
+          <button className="primary wide" disabled={!pages.length} onClick={print}>
+            Print…
+          </button>
+          <button className="wide" disabled={!pages.length || busy} onClick={pdf}>
+            {busy ? 'Making PDF…' : 'Download PDF'}
+          </button>
+          <div className="btn-pair">
+            <button onClick={svgPattern}>Pattern SVG</button>
+            <button onClick={svgTemplates}>Templates SVG</button>
+          </div>
+          <p className="hint">Print at 100% or “Actual size”, not “Fit to page”. Check that the square on each page measures 1 in before you cut.</p>
+          {warnings.map((w) => (
+            <p key={w} className="warn-text">
+              {w}
+            </p>
+          ))}
+        </section>
+        <section>
+          <h3>Include</h3>
+          <label className="row">
+            <input type="checkbox" checked={withPattern} onChange={(e) => setWithPattern(e.target.checked)} />
+            <span>Full-size pattern</span>
+          </label>
+          <p className="hint">Numbered layout to build on. Lines are drawn at the finished {project.seams.method === 'foil' ? 'foil' : 'lead'} width.</p>
+          <label className="row">
+            <input type="checkbox" checked={withTemplates} onChange={(e) => setWithTemplates(e.target.checked)} />
+            <span>Cut-apart templates</span>
+          </label>
+          <p className="hint">Each piece already shrunk for the seam, with its number, glass and grain. Cut them out and trace onto the glass.</p>
+        </section>
+        <section>
+          <h3>Paper</h3>
+          <select value={paperId} onChange={(e) => setPaperId(e.target.value)} className="wide-select">
+            {PAPERS.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.label}
+              </option>
+            ))}
+          </select>
+          <label className="row">
+            <span>Overlap between pages</span>
+            <InchInput value={overlap} min={0.25} max={1.5} onChange={setOverlap} />
+          </label>
+          <p className="hint">Neighbouring pages repeat this much. Line up the crosshairs in the overlap, then tape.</p>
+        </section>
+        <section>
+          <h3>Labels</h3>
+          <label className="row">
+            <input type="checkbox" checked={glassNames} onChange={(e) => setGlassNames(e.target.checked)} />
+            <span>Glass names on the pattern</span>
+          </label>
+          <label className="row">
+            <input type="checkbox" checked={grain} onChange={(e) => setGrain(e.target.checked)} />
+            <span>Grain arrows</span>
+          </label>
+          <label className="row">
+            <input type="checkbox" checked={tint} onChange={(e) => setTint(e.target.checked)} />
+            <span>Tint pieces with glass colour</span>
+          </label>
+        </section>
+      </div>
+    </>
+  )
+}

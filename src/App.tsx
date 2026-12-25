@@ -1,4 +1,5 @@
 import { LayoutMode } from './ui/LayoutMode'
+import { PrintMode } from './ui/PrintMode'
 import { useEffect, type ReactNode } from 'react'
 import { useStore, type Mode, type Tool } from './store/store'
 import { Canvas } from './ui/Canvas'
@@ -190,7 +191,7 @@ export default function App() {
         {mode === 'check' && <CheckMode />}
         {mode === 'seams' && <SeamsMode />}
         {mode === 'layout' && <LayoutMode />}
-        {mode === 'print' && <div className="placeholder">Coming up…</div>}
+        {mode === 'print' && <PrintMode />}
       </main>
       {libOpen && <LibraryDialog onClose={() => setLibOpen(false)} />}
     </div>
