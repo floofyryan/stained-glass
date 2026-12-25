@@ -1,122 +1,145 @@
-import { useState } from 'react'
-import heroImg from './assets/hero.png'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
-import './App.css'
+import { useEffect, type ReactNode } from 'react'
+import { useStore, type Mode, type Tool } from './store/store'
+import { Canvas } from './ui/Canvas'
+import { DrawPanel } from './ui/DrawPanel'
+import { DrawOverlay } from './ui/layers'
 
-function App() {
-  const [count, setCount] = useState(0)
+const MODES: { id: Mode; label: string }[] = [
+  { id: 'draw', label: 'Draw' },
+  { id: 'glass', label: 'Glass' },
+  { id: 'check', label: 'Check' },
+  { id: 'seams', label: 'Seams' },
+  { id: 'layout', label: 'Sheets' },
+  { id: 'print', label: 'Print' },
+]
 
+const TOOLS: { id: Tool; label: string; key: string; icon: ReactNode }[] = [
+  { id: 'select', label: 'Select & edit', key: 'V', icon: <path d="M5 3l14 8-6 1.5L9.5 19z" /> },
+  { id: 'line', label: 'Straight line', key: 'L', icon: <path d="M4 20L20 4" /> },
+  { id: 'curve', label: 'Curve', key: 'C', icon: <path d="M4 20C6 8 18 16 20 4" /> },
+  { id: 'pan', label: 'Pan (or hold Space)', key: 'H', icon: <path d="M12 3v18M3 12h18M12 3l-3 3m3-3l3 3M12 21l-3-3m3 3l3-3M3 12l3-3m-3 3l3 3M21 12l-3-3m3 3l-3 3" /> },
+]
+
+function Icon({ children }: { children: ReactNode }) {
   return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
-        </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.tsx</code> and save to test <code>HMR</code>
-          </p>
-        </div>
-        <button
-          type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
-        </button>
-      </section>
-
-      <div className="ticks"></div>
-
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
-
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
+    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      {children}
+    </svg>
   )
 }
 
-export default App
+function useShortcuts() {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement
+      if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement) return
+      const st = useStore.getState()
+      const mod = e.ctrlKey || e.metaKey
+      if (mod && e.key.toLowerCase() === 'z') {
+        e.preventDefault()
+        if (e.shiftKey) st.redo()
+        else st.undo()
+        return
+      }
+      if (mod && e.key.toLowerCase() === 'y') {
+        e.preventDefault()
+        st.redo()
+        return
+      }
+      if (mod) return
+      if ((e.key === 'Delete' || e.key === 'Backspace') && st.mode === 'draw') {
+        st.deleteLines(st.selection)
+        return
+      }
+      const k = e.key.toLowerCase()
+      if (st.mode === 'draw') {
+        const tool = TOOLS.find((x) => x.key.toLowerCase() === k)
+        if (tool) st.set({ tool: tool.id })
+      }
+      if (k === 'f') window.dispatchEvent(new Event('gs-fit'))
+      if (k === '=' || k === '+') window.dispatchEvent(new CustomEvent('gs-zoom', { detail: 1.25 }))
+      if (k === '-') window.dispatchEvent(new CustomEvent('gs-zoom', { detail: 0.8 }))
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+}
+
+export default function App() {
+  const mode = useStore((s) => s.mode)
+  const tool = useStore((s) => s.tool)
+  const name = useStore((s) => s.project.name)
+  const canUndo = useStore((s) => s.past.length > 0)
+  const canRedo = useStore((s) => s.future.length > 0)
+  const { set, undo, redo, update } = useStore.getState()
+  useShortcuts()
+
+  return (
+    <div className="app">
+      <header className="topbar">
+        <div className="brand">
+          <svg viewBox="0 0 24 24" width="22" height="22">
+            <path d="M2 2h9v9H2z" fill="#c2334d" />
+            <path d="M13 2h9v13l-9-4z" fill="#2f6fbf" />
+            <path d="M2 13h9v9H2z" fill="#e0a526" />
+            <path d="M13 13l9 4v5h-9z" fill="#3f8f3a" />
+          </svg>
+          Glass Studio
+        </div>
+        <input className="project-name" value={name} onChange={(e) => update((p) => ({ ...p, name: e.target.value }), false)} />
+        <nav className="modes">
+          {MODES.map((m) => (
+            <button key={m.id} className={mode === m.id ? 'active' : ''} onClick={() => set({ mode: m.id, selectedPiece: null })}>
+              {m.label}
+            </button>
+          ))}
+        </nav>
+        <div className="top-actions">
+          <button onClick={undo} disabled={!canUndo} title="Undo (Ctrl+Z)">
+            Undo
+          </button>
+          <button onClick={redo} disabled={!canRedo} title="Redo (Ctrl+Shift+Z)">
+            Redo
+          </button>
+        </div>
+      </header>
+      <main className="workspace">
+        {mode !== 'print' && (
+          <aside className="toolbar">
+            {mode === 'draw' &&
+              TOOLS.map((t) => (
+                <button key={t.id} className={tool === t.id ? 'active' : ''} title={`${t.label} (${t.key})`} onClick={() => set({ tool: t.id })}>
+                  <Icon>{t.icon}</Icon>
+                </button>
+              ))}
+            <div className="spacer" />
+            <button title="Zoom in (+)" onClick={() => window.dispatchEvent(new CustomEvent('gs-zoom', { detail: 1.25 }))}>
+              <Icon>
+                <path d="M11 4a7 7 0 100 14 7 7 0 000-14zM21 21l-5-5M8 11h6M11 8v6" />
+              </Icon>
+            </button>
+            <button title="Zoom out (-)" onClick={() => window.dispatchEvent(new CustomEvent('gs-zoom', { detail: 0.8 }))}>
+              <Icon>
+                <path d="M11 4a7 7 0 100 14 7 7 0 000-14zM21 21l-5-5M8 11h6" />
+              </Icon>
+            </button>
+            <button title="Fit to screen (F)" onClick={() => window.dispatchEvent(new Event('gs-fit'))}>
+              <Icon>
+                <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
+              </Icon>
+            </button>
+          </aside>
+        )}
+        {mode === 'draw' && (
+          <>
+            <Canvas>
+              <DrawOverlay />
+            </Canvas>
+            <DrawPanel />
+          </>
+        )}
+        {mode !== 'draw' && <div className="placeholder">Coming up…</div>}
+      </main>
+    </div>
+  )
+}

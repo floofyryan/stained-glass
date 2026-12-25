@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import type { LeadLine } from '../../model/types'
 import { assignmentsByPiece, detectPieces } from '../regions'
 import { dist, segmentDistance, segmentIntersection } from '../vec'
 import { circle, L, rng } from './helpers'
@@ -131,7 +132,7 @@ describe('detectPieces', () => {
         const t = 0.05 + rand() * 0.9
         return side === 0 ? { x: t * W, y: 0 } : side === 1 ? { x: W, y: t * H } : side === 2 ? { x: t * W, y: H } : { x: 0, y: t * H }
       }
-      const chords = []
+      const chords: LeadLine[] = []
       while (chords.length < n) {
         const a = onBorder()
         const b = onBorder()

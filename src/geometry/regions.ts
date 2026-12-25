@@ -66,7 +66,10 @@ class UnionFind {
 /** Uniform grid over bounding boxes, for candidate-pair queries. */
 class Grid<T> {
   cells = new Map<string, T[]>()
-  constructor(public size: number) {}
+  size: number
+  constructor(size: number) {
+    this.size = size
+  }
   private keys(minX: number, minY: number, maxX: number, maxY: number): string[] {
     const s = this.size
     const out: string[] = []
@@ -360,7 +363,7 @@ export function detectPieces(width: number, height: number, lines: LeadLine[], o
 export function labelPoint(outer: Poly, holes: Poly[] = []): Pt {
   const bb = bbox(outer)
   const precision = Math.max(0.002, Math.min(bb.maxX - bb.minX, bb.maxY - bb.minY) / 100)
-  const rings = [outer, ...holes].map((r) => r.map((p) => [p.x, p.y]))
+  const rings = [outer, ...holes].map((r) => r.map((p) => [p.x, p.y] as [number, number]))
   const p = polylabel(rings, precision)
   const pt = { x: p[0], y: p[1] }
   if (pointInShape(pt, outer, holes)) return pt
