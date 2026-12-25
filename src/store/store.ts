@@ -22,6 +22,8 @@ type State = {
   litPreview: boolean
   focus: { x: number; y: number; nonce: number } | null
   loaded: boolean
+  saveState: 'idle' | 'saving' | 'saved' | 'error'
+  projectsOpen: boolean
 }
 
 type Actions = {
@@ -57,6 +59,8 @@ export const useStore = create<State & Actions>((set, get) => ({
   litPreview: false,
   focus: null,
   loaded: false,
+  saveState: 'idle',
+  projectsOpen: false,
 
   update: (fn, history = true) => {
     const { project, past } = get()
@@ -80,7 +84,7 @@ export const useStore = create<State & Actions>((set, get) => ({
     const [next, ...rest] = future
     set({ project: next, past: [...past, project], future: rest, selection: [] })
   },
-  loadProject: (p) => set({ project: p, past: [], future: [], selection: [], selectedPiece: null }),
+  loadProject: (p) => set({ project: p, past: [], future: [], selection: [], selectedPiece: null, activeGlass: null }),
   setLibrary: (fn) => set({ library: fn(get().library) }),
   set: (partial) => set(partial),
   addLines: (lines) => get().update((p) => ({ ...p, lines: [...p.lines, ...lines] })),

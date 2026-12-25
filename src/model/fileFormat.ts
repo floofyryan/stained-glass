@@ -1,0 +1,181 @@
+/**
+ * Backup files. A project file carries the project plus the glass it uses,
+ * so it opens on another computer; a backup carries every project and the
+ * whole glass library. Imports are checked and filled in with defaults.
+ */
+import { defaultChecks, defaultLayout, defaultSeams, uid } from './defaults'
+import { GLASS_TYPES, type GlassSheet, type LeadLine, type PieceAssignment, type Project, type Pt } from './types'
+
+export const FILE_APP = 'glass-studio'
+export const FILE_VERSION = 1
+
+export type ProjectFile = { app: typeof FILE_APP; version: number; kind: 'project'; exportedAt: string; project: Project; glass: GlassSheet[] }
+export type BackupFile = { app: typeof FILE_APP; version: number; kind: 'backup'; exportedAt: string; projects: Project[]; library: GlassSheet[] }
+
+export function exportProject(project: Project, library: GlassSheet[]): ProjectFile {
+  const used = new Set(project.assignments.map((a) => a.glassId).filter(Boolean) as string[])
+  // include scraps' parents so the family stays together
+  for (const g of library) if (used.has(g.id) && g.parentId) used.add(g.parentId)
+  return { app: FILE_APP, version: FILE_VERSION, kind: 'project', exportedAt: new Date().toISOString(), project, glass: library.filter((g) => used.has(g.id)) }
+}
+
+export function exportBackup(projects: Project[], library: GlassSheet[]): BackupFile {
+  return { app: FILE_APP, version: FILE_VERSION, kind: 'backup', exportedAt: new Date().toISOString(), projects, library }
+}
+
+export class ImportError extends Error {}
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+const num = (v: unknown, fallback: number, min = -Infinity, max = Infinity) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : fallback)
+const str = (v: unknown, fallback: string) => (typeof v === 'string' ? v : fallback)
+
+function pt(v: unknown): Pt | null {
+  if (!isObj(v) || typeof v.x !== 'number' || typeof v.y !== 'number' || !Number.isFinite(v.x) || !Number.isFinite(v.y)) return null
+  return { x: v.x, y: v.y }
+}
+
+function readLine(v: unknown): LeadLine | null {
+  if (!isObj(v)) return null
+  const p0 = pt(v.p0)
+  const p1 = pt(v.p1)
+  if (!p0 || !p1) return null
+  const out: LeadLine = { id: str(v.id, uid('ln_')), p0, p1 }
+  const c1 = pt(v.c1)
+  const c2 = pt(v.c2)
+  if (c1 && c2) {
+    out.c1 = c1
+    out.c2 = c2
+  }
+  return out
+}
+
+function readAssignment(v: unknown): PieceAssignment | null {
+  if (!isObj(v)) return null
+  const seed = pt(v.seed)
+  if (!seed) return null
+  const out: PieceAssignment = { id: str(v.id, uid('as_')), seed }
+  if (typeof v.glassId === 'string') out.glassId = v.glassId
+  if (typeof v.grainAngle === 'number' && Number.isFinite(v.grainAngle)) out.grainAngle = v.grainAngle
+  return out
+}
+
+/** Check and repair one project read from a file. Throws ImportError if it isn't a project at all. */
+export function readProject(v: unknown): Project {
+  if (!isObj(v)) throw new ImportError('Not a project.')
+  if (!Array.isArray(v.lines)) throw new ImportError('The project has no lead lines list.')
+  const width = num(v.width, NaN, 0.5, 240)
+  const height = num(v.height, NaN, 0.5, 240)
+  if (!Number.isFinite(width) || !Number.isFinite(height)) throw new ImportError('The project has no panel size.')
+  const seams = isObj(v.seams) ? v.seams : {}
+  const layout = isObj(v.layout) ? v.layout : {}
+  const checks = isObj(v.checks) ? v.checks : {}
+  const ds = defaultSeams()
+  const dl = defaultLayout()
+  const dc = defaultChecks()
+  const now = Date.now()
+  const p: Project = {
+    id: str(v.id, uid('prj_')),
+    name: str(v.name, 'Imported panel').slice(0, 200),
+    width,
+    height,
+    lines: v.lines.map(readLine).filter((l): l is LeadLine => !!l),
+    assignments: (Array.isArray(v.assignments) ? v.assignments : []).map(readAssignment).filter((a): a is PieceAssignment => !!a),
+    seams: {
+      method: seams.method === 'came' ? 'came' : 'foil',
+      foilGap: num(seams.foilGap, ds.foilGap, 0, 0.5),
+      cameHeart: num(seams.cameHeart, ds.cameHeart, 0, 0.5),
+      borderInset: num(seams.borderInset, ds.borderInset, 0, 1),
+    },
+    layout: {
+      cuttingRoom: num(layout.cuttingRoom, dl.cuttingRoom, 0, 2),
+      edgeTrim: num(layout.edgeTrim, dl.edgeTrim, 0, 2),
+      minScrap: num(layout.minScrap, dl.minScrap, 0.1, 24),
+      allowRotation: typeof layout.allowRotation === 'boolean' ? layout.allowRotation : dl.allowRotation,
+    },
+    checks: {
+      minArea: num(checks.minArea, dc.minArea, 0, 100),
+      minWidth: num(checks.minWidth, dc.minWidth, 0, 10),
+      maxCurveDepth: num(checks.maxCurveDepth, dc.maxCurveDepth, 0, 10),
+      hingeLength: num(checks.hingeLength, dc.hingeLength!, 0, 240),
+    },
+    createdAt: num(v.createdAt, now),
+    updatedAt: num(v.updatedAt, now),
+  }
+  if (isObj(v.trace) && typeof v.trace.dataUrl === 'string' && v.trace.dataUrl.startsWith('data:image/')) {
+    const t = v.trace
+    p.trace = {
+      dataUrl: t.dataUrl as string,
+      x: num(t.x, 0),
+      y: num(t.y, 0),
+      width: num(t.width, width, 0.1),
+      aspect: num(t.aspect, 1, 0.01, 100),
+      opacity: num(t.opacity, 0.5, 0, 1),
+      visible: t.visible !== false,
+      locked: t.locked === true,
+    }
+  }
+  return p
+}
+
+export function readGlass(v: unknown): GlassSheet | null {
+  if (!isObj(v) || typeof v.id !== 'string') return null
+  const type = (GLASS_TYPES as readonly string[]).includes(v.type as string) ? (v.type as GlassSheet['type']) : 'cathedral'
+  const grain = v.grain === 'horizontal' || v.grain === 'vertical' ? v.grain : 'none'
+  const g: GlassSheet = {
+    id: v.id,
+    name: str(v.name, 'Glass').slice(0, 120),
+    color: typeof v.color === 'string' && /^#[0-9a-f]{6}$/i.test(v.color) ? v.color : '#cccccc',
+    type,
+    width: num(v.width, 4, 0.25, 240),
+    height: num(v.height, 6, 0.25, 240),
+    quantity: Math.round(num(v.quantity, 1, 0, 9999)),
+    grain,
+  }
+  if (typeof v.photo === 'string' && v.photo.startsWith('data:image/')) g.photo = v.photo
+  if (v.isScrap === true) g.isScrap = true
+  if (typeof v.parentId === 'string') g.parentId = v.parentId
+  if (typeof v.notes === 'string') g.notes = v.notes.slice(0, 2000)
+  return g
+}
+
+export type ImportResult = { kind: 'project'; project: Project; glass: GlassSheet[] } | { kind: 'backup'; projects: Project[]; library: GlassSheet[] }
+
+/** Parse a file's text. Accepts project files, backups, and a bare project object. */
+export function parseImport(text: string): ImportResult {
+  let data: unknown
+  try {
+    data = JSON.parse(text)
+  } catch {
+    throw new ImportError("This file isn't a Glass Studio file (it isn't valid JSON).")
+  }
+  if (!isObj(data)) throw new ImportError("This file isn't a Glass Studio file.")
+  if (data.app === FILE_APP && typeof data.version === 'number' && data.version > FILE_VERSION) throw new ImportError('This file was made by a newer version of Glass Studio.')
+  const glassList = (v: unknown) => (Array.isArray(v) ? v.map(readGlass).filter((g): g is GlassSheet => !!g) : [])
+  if (data.kind === 'backup') {
+    if (!Array.isArray(data.projects)) throw new ImportError('The backup has no projects list.')
+    const projects: Project[] = []
+    for (const p of data.projects) {
+      try {
+        projects.push(readProject(p))
+      } catch {
+        /* skip broken entries */
+      }
+    }
+    return { kind: 'backup', projects, library: glassList(data.library) }
+  }
+  if (data.kind === 'project') return { kind: 'project', project: readProject(data.project), glass: glassList(data.glass) }
+  if (Array.isArray(data.lines)) return { kind: 'project', project: readProject(data), glass: [] }
+  throw new ImportError("This file isn't a Glass Studio project or backup.")
+}
+
+/** Add glass from a project file that the library doesn't have yet (matched by id). */
+export function mergeGlass(library: GlassSheet[], glass: GlassSheet[]): GlassSheet[] {
+  const have = new Set(library.map((g) => g.id))
+  return [...library, ...glass.filter((g) => !have.has(g.id))]
+}
+
+/** An imported project keeps its id unless that id is taken, then it becomes a copy. */
+export function claimProjectId(p: Project, existingIds: Set<string>): Project {
+  if (!existingIds.has(p.id)) return p
+  return { ...p, id: uid('prj_'), name: `${p.name} (imported)` }
+}

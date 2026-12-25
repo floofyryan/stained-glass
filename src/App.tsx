@@ -1,5 +1,6 @@
 import { LayoutMode } from './ui/LayoutMode'
 import { PrintMode } from './ui/PrintMode'
+import { ProjectsDialog } from './ui/ProjectsDialog'
 import { useEffect, type ReactNode } from 'react'
 import { useStore, type Mode, type Tool } from './store/store'
 import { Canvas } from './ui/Canvas'
@@ -120,6 +121,8 @@ export default function App() {
   const canRedo = useStore((s) => s.future.length > 0)
   const { set, undo, redo, update } = useStore.getState()
   const [libOpen, setLibOpen] = useState(false)
+  const projectsOpen = useStore((s) => s.projectsOpen)
+  const saveState = useStore((s) => s.saveState)
   useShortcuts()
 
   return (
@@ -134,7 +137,13 @@ export default function App() {
           </svg>
           Glass Studio
         </div>
+        <button className="projects-btn" onClick={() => set({ projectsOpen: true })} title="Open, create, import or back up projects">
+          Projects
+        </button>
         <input className="project-name" value={name} onChange={(e) => update((p) => ({ ...p, name: e.target.value }), false)} />
+        <span className={`save-state ${saveState}`} title={saveState === 'error' ? 'Saving to this browser failed. Export a backup from Projects.' : 'Saved in this browser'}>
+          {saveState === 'saving' ? 'Saving…' : saveState === 'saved' ? 'Saved' : saveState === 'error' ? 'Not saved' : ''}
+        </span>
         <nav className="modes">
           {MODES.map((m) => (
             <button key={m.id} className={mode === m.id ? 'active' : ''} onClick={() => set({ mode: m.id, selectedPiece: null })}>
@@ -194,6 +203,7 @@ export default function App() {
         {mode === 'print' && <PrintMode />}
       </main>
       {libOpen && <LibraryDialog onClose={() => setLibOpen(false)} />}
+      {projectsOpen && <ProjectsDialog onClose={() => set({ projectsOpen: false })} />}
     </div>
   )
 }

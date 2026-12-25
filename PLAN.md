@@ -156,14 +156,27 @@ type Placement = { pieceId; sheetKey; x; y; rotation }   // on a physical sheet
   bridge to the outside).
 - **Sheet layout** – conservative raster nesting at 1/16 in: each orientation of a
   cutting piece is rasterised exactly (interior cells + super-cover of edges), then
-  dilated by half the cutting room; bit-row (BigInt) collision tests; largest pieces
-  first, bottom-left placement across a glass's sheets; grain fixes rotation to
-  {θ, θ+180°}. Unplaced pieces → shortfall with the number of extra sheets needed.
-  Free space → maximal empty rectangles ≥ minimum scrap size.
+  dilated by half the cutting room; bit-row (Uint32) collision tests; scraps and
+  smaller sheets first, then lowest/left-most placement across a glass's open
+  sheets; three piece orderings (area, longest side, bounding-rectangle area) are
+  tried and the best kept; grain fixes rotation to {θ, θ+180°}, otherwise 45° steps
+  plus the min-area-rectangle angles. Unplaced pieces → shortfall with the number of
+  extra standard sheets needed. Free space → largest empty rectangles ≥ minimum
+  scrap size; "Record cut" takes used sheets out of the library and adds the scraps
+  (isScrap, parentId → filled first next time).
 - **Print** – letter pages (8.5 × 11, 0.5 in margins) with 0.5 in overlap, crosshair
   alignment marks in the overlap bands, page grid labels, and a 1 in test square on
-  every page. Templates: numbered cutting pieces packed onto pages. Same page model
-  renders to SVG (viewBox in inches) and to PDF (jsPDF, unit = in).
+  every page (in a footer strip, so it never hides the pattern). Letter, legal,
+  tabloid and A4. Templates: numbered cutting pieces packed by shape onto pages with
+  the sheet nester (no rotation, so grain arrows stay true); pieces bigger than a
+  page are tiled on their own. Same page model renders to SVG (viewBox in inches)
+  and to PDF (jsPDF, unit = in); the browser print path uses @page with zero margin.
+- **Hinges** – runs of collinear straight lead crossing the panel edge to edge
+  (≥ hinge length) and four-way junctions where two straight lines cross.
+- **Projects** – IndexedDB (projects, library, meta.current); autosave 0.5 s after a
+  change; untouched blank panels aren't stored. Project files carry the glass they
+  use; backups carry everything. Imports are validated and clamped, and only
+  `data:image/` URLs are accepted for photos and trace images.
 
 ## Testing
 

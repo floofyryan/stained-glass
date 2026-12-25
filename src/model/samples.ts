@@ -288,7 +288,7 @@ export function lanternRose(): Project {
 }
 
 export const SAMPLES = [
-  { make: sunriseWindow, level: 'Beginner', blurb: 'A rising sun over hills. Straight lines and one arc, ten pieces.' },
-  { make: tulipGarden, level: 'Intermediate', blurb: 'A tulip with leaves and a curved sky. Gentle curves, about 20 pieces.' },
-  { make: lanternRose, level: 'Complex', blurb: 'A rose window of rings, petals and scallops. Many curves, about 75 pieces.' },
+  { make: sunriseWindow, level: 'Beginner', blurb: 'A rising sun over hills. Straight lines and one arc, 15 pieces.' },
+  { make: tulipGarden, level: 'Intermediate', blurb: 'A tulip with leaves and a curved sky. Gentle curves, 30 pieces.' },
+  { make: lanternRose, level: 'Complex', blurb: 'A rose window of rings, petals and scallops. Many curves, over 80 pieces.' },
 ]

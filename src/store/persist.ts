@@ -1,0 +1,115 @@
+/** Autosave the open project and the glass library to IndexedDB, and restore them on start. */
+import { newProject } from '../model/defaults'
+import { readGlass, readProject } from '../model/fileFormat'
+import type { GlassSheet, Project } from '../model/types'
+import { dbAll, dbDelete, dbGet, dbPut } from './db'
+import { useStore } from './store'
+
+const SAVE_DELAY = 500
+
+/** ids known to be in the database, so an untouched blank panel isn't saved as clutter */
+const stored = new Set<string>()
+const worthSaving = (p: Project) => stored.has(p.id) || p.lines.length > 0 || !!p.trace
+
+export async function listProjects(): Promise<Project[]> {
+  const all = await dbAll<Project>('projects')
+  for (const p of all) stored.add(p.id)
+  return all.sort((a, b) => b.updatedAt - a.updatedAt)
+}
+
+export async function saveProject(p: Project) {
+  await dbPut('projects', p.id, p)
+  stored.add(p.id)
+}
+
+export async function deleteProject(id: string) {
+  await dbDelete('projects', id)
+  stored.delete(id)
+}
+
+export async function saveLibrary(lib: GlassSheet[]) {
+  await dbPut('library', 'all', lib)
+}
+
+/** Save the open project right now (e.g. before switching to another). */
+export async function flush() {
+  const { project, library } = useStore.getState()
+  const jobs: Promise<unknown>[] = [saveLibrary(library)]
+  if (worthSaving(project)) jobs.push(saveProject(project), dbPut('meta', 'current', project.id))
+  await Promise.all(jobs)
+}
+
+let started = false
+
+export async function initPersistence() {
+  if (started) return
+  started = true
+  const { set, loadProject } = useStore.getState()
+  try {
+    const [lib, currentId] = await Promise.all([dbGet<unknown[]>('library', 'all'), dbGet<string>('meta', 'current')])
+    if (Array.isArray(lib)) {
+      const glass = lib.map(readGlass).filter((g): g is GlassSheet => !!g)
+      set({ library: glass })
+    }
+    let project: Project | undefined
+    if (currentId) {
+      const raw = await dbGet<unknown>('projects', currentId)
+      if (raw) {
+        stored.add(currentId)
+        try {
+          project = readProject(raw)
+        } catch {
+          project = undefined
+        }
+      }
+    }
+    if (!project) {
+      const all = await listProjects()
+      project = all[0]
+    }
+    if (project) loadProject(project)
+    else {
+      loadProject(newProject())
+      set({ projectsOpen: true }) // first visit: offer the samples
+    }
+    set({ loaded: true, saveState: 'saved' })
+  } catch (e) {
+    console.warn('Could not open local storage', e)
+    set({ loaded: true, saveState: 'error' })
+  }
+
+  // autosave
+  let timer: ReturnType<typeof setTimeout> | null = null
+  let last = { project: useStore.getState().project, library: useStore.getState().library }
+  const run = async () => {
+    timer = null
+    const { project, library } = useStore.getState()
+    const jobs: Promise<unknown>[] = []
+    if (project !== last.project && worthSaving(project)) jobs.push(saveProject(project), dbPut('meta', 'current', project.id))
+    if (library !== last.library) jobs.push(saveLibrary(library))
+    last = { project, library }
+    if (!jobs.length) {
+      useStore.setState({ saveState: 'idle' })
+      return
+    }
+    try {
+      await Promise.all(jobs)
+      useStore.setState({ saveState: 'saved' })
+    } catch (e) {
+      console.warn('Save failed', e)
+      useStore.setState({ saveState: 'error' })
+    }
+  }
+  useStore.subscribe((s, prev) => {
+    if (s.project === prev.project && s.library === prev.library) return
+    if (s.saveState !== 'saving') useStore.setState({ saveState: 'saving' })
+    if (timer) clearTimeout(timer)
+    timer = setTimeout(run, SAVE_DELAY)
+  })
+  window.addEventListener('beforeunload', () => {
+    if (timer) {
+      clearTimeout(timer)
+      void run()
+    }
+  })
+}
