@@ -893,3 +893,42 @@ h3 .right {
   background: #dbe7f6;
   color: #22508d;
 }
+
+/* ---- seams ---- */
+.seam-bg {
+  fill: #3a3733;
+}
+.cut-piece {
+  stroke: none;
+}
+.cut-piece.sel {
+  stroke: var(--accent);
+  stroke-width: 2px;
+  vector-effect: non-scaling-stroke;
+}
+.finished-outline {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.55);
+  stroke-width: 0.75px;
+  stroke-dasharray: 3 2;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+.seg {
+  display: flex;
+  background: var(--panel-2);
+  border-radius: 7px;
+  padding: 3px;
+  margin-bottom: 8px;
+}
+.seg button {
+  flex: 1;
+  justify-content: center;
+  border: none;
+  background: none;
+}
+.seg button.active {
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+  font-weight: 600;
+}
