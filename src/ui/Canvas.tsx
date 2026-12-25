@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { isCurve, lineToSvgPath, nearestOnLine, quadControlThrough, quadToCubic } from '../geometry/bezier'
 import { pieceAt } from '../geometry/regions'
+import { shapeFromDrag, symmetryGuides, symmetryTransforms } from '../geometry/shapes'
+import { takeFiles } from './dropIn'
 import { add, dist, sub } from '../geometry/vec'
 import type { LeadLine, Pt } from '../model/types'
 import { fmtIn } from '../model/units'
@@ -18,8 +20,10 @@ type Drag =
   | { type: 'endpoint'; refs: { id: string; end: 'p0' | 'p1' }[]; origin: Pt; moved: boolean }
   | { type: 'control'; id: string; which: 'c1' | 'c2'; anchor: Pt; partners: { id: string; which: 'c1' | 'c2'; len: number }[] }
   | { type: 'pen'; snapKind: SnapResult['kind']; closing: boolean }
-  | { type: 'line'; id: string; start: Pt; orig: LeadLine; moved: boolean }
-  | { type: 'image'; start: Pt; orig: Pt }
+  | { type: 'line'; ids: string[]; start: Pt; origs: Map<string, LeadLine>; moved: boolean }
+  | { type: 'image'; id: string; start: Pt; orig: Pt; moved: boolean }
+  | { type: 'image-resize'; id: string; anchor: Pt; aspect: number }
+  | { type: 'shape'; start: Pt; alt: boolean; shift: boolean }
   | null
 
 const SNAP_PX = 10
@@ -37,6 +41,9 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
   /** Pen tool anchors: point with incoming and outgoing handle. */
   const [pen, setPen] = useState<PenAnchor[]>([])
   const [spaceDown, setSpaceDown] = useState(false)
+  const [shapeEnd, setShapeEnd] = useState<Pt | null>(null)
+  const [dropping, setDropping] = useState(false)
+  const [toast, setToast] = useState<string | null>(null)
   const drag = useRef<Drag>(null)
 
   const project = useStore((s) => s.project)
@@ -46,6 +53,9 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
   const snapGrid = useStore((s) => s.snapGrid)
   const gridSize = useStore((s) => s.gridSize)
   const focus = useStore((s) => s.focus)
+  const symmetry = useStore((s) => s.symmetry)
+  const shape = useStore((s) => s.shape)
+  const selectedTrace = useStore((s) => s.selectedTrace)
   const { update, checkpoint, set, addLines } = useStore.getState()
   const { pieces } = usePieces()
 
@@ -138,6 +148,10 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
       if (e.key === 'Escape' || e.key === 'Enter') {
         setDraft(null)
         setPen([])
+        if (drag.current?.type === 'shape') {
+          drag.current = null
+          setShapeEnd(null)
+        }
       }
     }
     const up = (e: KeyboardEvent) => e.code === 'Space' && setSpaceDown(false)
@@ -152,7 +166,29 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
   useEffect(() => {
     setDraft(null)
     setPen([])
+    setShapeEnd(null)
   }, [tool, mode])
+
+  // paste a picture or SVG from the clipboard while drawing
+  useEffect(() => {
+    if (!drawing) return
+    const onPaste = (e: ClipboardEvent) => {
+      const t = e.target as HTMLElement
+      if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement) return
+      const files = Array.from(e.clipboardData?.files ?? [])
+      if (!files.length) return
+      e.preventDefault()
+      void takeFiles(files).then((msg) => msg && setToast(msg))
+    }
+    window.addEventListener('paste', onPaste)
+    return () => window.removeEventListener('paste', onPaste)
+  }, [drawing])
+
+  useEffect(() => {
+    if (!toast) return
+    const t = setTimeout(() => setToast(null), 6000)
+    return () => clearTimeout(t)
+  }, [toast])
 
   // ---- snapping -------------------------------------------------------------
   const doSnap = (p: Pt, exclude?: Pt[], shiftFrom?: Pt, excludeLines?: Set<string>): SnapResult => {
@@ -200,9 +236,26 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
       onPieceClick?.(pc?.id ?? null, p, { shift: e.shiftKey })
       return
     }
-    if (tool === 'image' && project.trace && !project.trace.locked) {
-      checkpoint()
-      drag.current = { type: 'image', start: p, orig: { x: project.trace.x, y: project.trace.y } }
+    if (tool === 'image') {
+      const traces = project.traces ?? []
+      const sel = traces.find((t) => t.id === selectedTrace && t.visible && !t.locked)
+      if (sel && dist(p, { x: sel.x + sel.width, y: sel.y + sel.width * sel.aspect }) < HIT_PX * px * 1.6) {
+        checkpoint()
+        drag.current = { type: 'image-resize', id: sel.id, anchor: { x: sel.x, y: sel.y }, aspect: sel.aspect }
+        return
+      }
+      const hit = [...traces].reverse().find((t) => t.visible && !t.locked && p.x >= t.x && p.x <= t.x + t.width && p.y >= t.y && p.y <= t.y + t.width * t.aspect)
+      if (hit) {
+        set({ selectedTrace: hit.id })
+        checkpoint()
+        drag.current = { type: 'image', id: hit.id, start: p, orig: { x: hit.x, y: hit.y }, moved: false }
+      } else set({ selectedTrace: null })
+      return
+    }
+    if (tool === 'shape') {
+      const s = doSnap(p)
+      drag.current = { type: 'shape', start: s.p, alt: e.altKey, shift: e.shiftKey }
+      setShapeEnd(s.p)
       return
     }
     if (tool === 'select') {
@@ -257,10 +310,14 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
       }
       const l = hitLine(p)
       if (l) {
-        if (e.shiftKey) set({ selection: selection.includes(l.id) ? selection.filter((x) => x !== l.id) : [...selection, l.id] })
-        else if (!selection.includes(l.id)) set({ selection: [l.id] })
+        let next = selection
+        if (e.shiftKey) next = selection.includes(l.id) ? selection.filter((x) => x !== l.id) : [...selection, l.id]
+        else if (!selection.includes(l.id)) next = [l.id]
+        set({ selection: next })
         checkpoint()
-        drag.current = { type: 'line', id: l.id, start: p, orig: l, moved: false }
+        // dragging a selected line moves the whole selection
+        const ids = next.includes(l.id) ? next : [l.id]
+        drag.current = { type: 'line', ids, start: p, origs: new Map(project.lines.filter((x) => ids.includes(x.id)).map((x) => [x.id, x])), moved: false }
       } else set({ selection: [] })
       return
     }
@@ -315,7 +372,22 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
     }
     if (d?.type === 'image') {
       const delta = sub(p, d.start)
-      update((pr) => (pr.trace ? { ...pr, trace: { ...pr.trace, x: d.orig.x + delta.x, y: d.orig.y + delta.y } } : pr), false)
+      d.moved = true
+      update((pr) => ({ ...pr, traces: (pr.traces ?? []).map((t) => (t.id === d.id ? { ...t, x: d.orig.x + delta.x, y: d.orig.y + delta.y } : t)) }), false)
+      return
+    }
+    if (d?.type === 'image-resize') {
+      // keep the aspect ratio; the larger of the two drag directions wins
+      const w = Math.max(0.25, Math.max(p.x - d.anchor.x, (p.y - d.anchor.y) / d.aspect))
+      update((pr) => ({ ...pr, traces: (pr.traces ?? []).map((t) => (t.id === d.id ? { ...t, width: w } : t)) }), false)
+      return
+    }
+    if (d?.type === 'shape') {
+      d.alt = e.altKey
+      d.shift = e.shiftKey
+      const s = doSnap(p)
+      setSnap(s)
+      setShapeEnd(s.p)
       return
     }
     if (d?.type === 'endpoint') {
@@ -377,9 +449,23 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
       const delta = sub(p, d.start)
       if (!d.moved && Math.hypot(delta.x, delta.y) < 3 * px) return
       d.moved = true
-      const o = d.orig
       const mv = (q?: Pt) => (q ? add(q, delta) : undefined)
-      update((pr) => ({ ...pr, lines: pr.lines.map((l) => (l.id === d.id ? { ...l, p0: mv(o.p0)!, p1: mv(o.p1)!, c1: mv(o.c1), c2: mv(o.c2) } : l)) }), false)
+      update(
+        (pr) => ({
+          ...pr,
+          lines: pr.lines.map((l) => {
+            const o = d.origs.get(l.id)
+            if (!o) return l
+            const nl: LeadLine = { id: l.id, p0: mv(o.p0)!, p1: mv(o.p1)! }
+            if (o.c1 && o.c2) {
+              nl.c1 = mv(o.c1)
+              nl.c2 = mv(o.c2)
+            }
+            return nl
+          }),
+        }),
+        false,
+      )
       return
     }
     if (drawing && tool === 'pen') {
@@ -398,8 +484,16 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
       setSnap(null)
       return
     }
+    if (d?.type === 'shape') {
+      const end = shapeEnd ?? d.start
+      const lines = shapeFromDrag(shape.kind, d.start, end, { sides: shape.sides, innerRatio: shape.innerRatio, fromCenter: d.alt, constrain: d.shift }, newLineId)
+      if (lines.length && dist(d.start, end) > 2 * px) addLines(lines)
+      setShapeEnd(null)
+      setSnap(null)
+      return
+    }
     // drop no-op history entries
-    if (d && (d.type === 'endpoint' || d.type === 'line') && !d.moved) {
+    if (d && (d.type === 'endpoint' || d.type === 'line' || d.type === 'image') && !d.moved) {
       const st = useStore.getState()
       if (st.past[st.past.length - 1]) set({ past: st.past.slice(0, -1) })
     }
@@ -427,7 +521,7 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
       ? 'grab'
       : !drawing
         ? 'pointer'
-        : tool === 'line' || tool === 'curve' || tool === 'pen'
+        : tool === 'line' || tool === 'curve' || tool === 'pen' || tool === 'shape'
           ? 'crosshair'
           : tool === 'image'
             ? 'move'
@@ -469,6 +563,24 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
     preview = <>{parts}</>
   }
 
+  if (drawing && tool === 'shape' && drag.current?.type === 'shape' && shapeEnd) {
+    const d = drag.current
+    const ls = shapeFromDrag(shape.kind, d.start, shapeEnd, { sides: shape.sides, innerRatio: shape.innerRatio, fromCenter: d.alt, constrain: d.shift }, () => '')
+    preview = (
+      <>
+        {ls.map((l, i) => (
+          <path key={i} className="draft" d={lineToSvgPath(l)} />
+        ))}
+      </>
+    )
+  }
+
+  // symmetry: guides, and ghost copies of whatever is being drawn
+  const symOn = drawing && symmetry.mode !== 'off'
+  const center = { x: W / 2, y: H / 2 }
+  const ghostTransforms = symOn ? symmetryTransforms(symmetry, center).slice(1) : []
+  const guides = symOn ? symmetryGuides(symmetry, center, Math.hypot(W, H)) : []
+
   const grid: ReactNode[] = []
   if (snapGrid && drawing && gridSize * zoom >= 6) {
     for (let x = gridSize; x < W; x += gridSize) grid.push(<line key={'x' + x} x1={x} y1={0} x2={x} y2={H} />)
@@ -479,7 +591,30 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
   const handleR = 5 * px
 
   return (
-    <div className="canvas-wrap" ref={wrapRef}>
+    <div
+      className={`canvas-wrap ${dropping ? 'dropping' : ''}`}
+      ref={wrapRef}
+      onDragOver={(e) => {
+        if (!drawing || !e.dataTransfer.types.includes('Files')) return
+        e.preventDefault()
+        e.dataTransfer.dropEffect = 'copy'
+        setDropping(true)
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget.contains(e.relatedTarget as Node)) return
+        setDropping(false)
+      }}
+      onDrop={(e) => {
+        if (!drawing) return
+        e.preventDefault()
+        setDropping(false)
+        const files = Array.from(e.dataTransfer.files)
+        if (!files.length) return
+        const at = toWorld(e)
+        set({ tool: 'image' })
+        void takeFiles(files, at).then((msg) => msg && setToast(msg))
+      }}
+    >
       <svg
         ref={svgRef}
         className="canvas"
@@ -506,17 +641,24 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
           <g transform={`translate(${pan.x} ${pan.y}) scale(${zoom})`}>
             <rect className="panel-shadow" x={0.08} y={0.08} width={W} height={H} />
             <rect className="panel-bg" x={0} y={0} width={W} height={H} />
-            {project.trace?.visible && (
-              <image
-                href={project.trace.dataUrl}
-                x={project.trace.x}
-                y={project.trace.y}
-                width={project.trace.width}
-                height={project.trace.width * project.trace.aspect}
-                opacity={project.trace.opacity}
-                preserveAspectRatio="none"
-                style={{ pointerEvents: 'none' }}
-              />
+            {(project.traces ?? []).map(
+              (t) =>
+                t.visible && (
+                  <image key={t.id} href={t.dataUrl} x={t.x} y={t.y} width={t.width} height={t.width * t.aspect} opacity={t.opacity} preserveAspectRatio="none" style={{ pointerEvents: 'none' }} />
+                ),
+            )}
+            {symOn && (
+              <g className="sym-guides">
+                <clipPath id="panel-clip">
+                  <rect x={0} y={0} width={W} height={H} />
+                </clipPath>
+                <g clipPath="url(#panel-clip)">
+                  {guides.map(([a, b], i) => (
+                    <line key={i} x1={a.x} y1={a.y} x2={b.x} y2={b.y} />
+                  ))}
+                </g>
+                <circle cx={center.x} cy={center.y} r={3 * px} />
+              </g>
             )}
             {grid.length > 0 && <g className="grid">{grid}</g>}
             {children}
@@ -543,6 +685,21 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
                   </g>
                 ))}
                 {preview}
+                {preview &&
+                  ghostTransforms.map((m, i) => (
+                    <g key={i} className="ghost" transform={`matrix(${m.join(' ')})`}>
+                      {preview}
+                    </g>
+                  ))}
+                {tool === 'image' &&
+                  (project.traces ?? [])
+                    .filter((t) => t.visible)
+                    .map((t) => (
+                      <g key={t.id} className={`trace-frame ${t.id === selectedTrace ? 'sel' : ''} ${t.locked ? 'locked' : ''}`}>
+                        <rect x={t.x} y={t.y} width={t.width} height={t.width * t.aspect} />
+                        {t.id === selectedTrace && !t.locked && <rect className="handle" x={t.x + t.width - handleR} y={t.y + t.width * t.aspect - handleR} width={handleR * 2} height={handleR * 2} />}
+                      </g>
+                    ))}
                 {draft && <circle cx={draft.p0.x} cy={draft.p0.y} r={3 * px} className="draft-pt" />}
                 {draft?.p1 && <circle cx={draft.p1.x} cy={draft.p1.y} r={3 * px} className="draft-pt" />}
                 {snap && snap.kind !== 'none' && (
@@ -557,9 +714,23 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
         {cursor ? `x ${fmtIn(cursor.x)}  y ${fmtIn(cursor.y)}` : ' '}
         <span>{Math.round((zoom / 96) * 100)}%</span>
       </div>
-      {drawing && (tool === 'line' || tool === 'curve' || tool === 'pen') && (
+      {dropping && <div className="drop-hint">Drop a picture to trace over, or an SVG drawing to turn into lead lines</div>}
+      {toast && (
+        <div className="canvas-toast" onClick={() => setToast(null)}>
+          {toast}
+        </div>
+      )}
+      {drawing && (tool === 'line' || tool === 'curve' || tool === 'pen' || tool === 'shape' || tool === 'image') && (
         <div className="canvas-hint">
-          {tool === 'pen'
+          {tool === 'shape'
+            ? shape.kind === 'polygon' || shape.kind === 'star'
+              ? 'Drag out from the centre · Shift = 15° steps'
+              : 'Drag corner to corner · Shift = square or circle · Alt = from the centre'
+            : tool === 'image'
+            ? (project.traces ?? []).length
+              ? 'Drag a picture to move it, or its corner to resize · drop or paste more pictures'
+              : 'Drop or paste a picture here to trace over it, or an SVG drawing to turn into lines'
+            : tool === 'pen'
             ? !pen.length
               ? 'Click for a corner, or press and drag to pull out Bézier handles'
               : 'Click or drag the next point · Alt-drag = cusp · ends on lines or the first point · Enter/Esc to stop'

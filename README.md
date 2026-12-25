@@ -23,7 +23,18 @@ Other scripts: `npm test` (geometry and print tests), `npm run typecheck`,
 
 - **Draw**: set the panel size and draw straight lines, curves, and Bézier paths
   with the Pen tool (click for a corner, drag for a smooth point). Line ends
-  snap together. Load a photo to trace over. Gaps and loose lines are highlighted.
+  snap together. Gaps and loose lines are highlighted.
+  - **Shapes** (S): rectangles, ellipses, regular polygons and stars. Shift makes
+    squares and circles; Alt draws from the centre.
+  - **Symmetry**: mirror left/right, top/bottom, four ways, or repeat around the
+    centre (with an optional kaleidoscope mirror). Every new line is copied, and
+    lines drawn to the edge reach it in every copy.
+  - **Border**: add a border band with square or mitred corners, and shrink the
+    design to fit inside, cut it off at the border, or leave it.
+  - **Pictures & drawings**: drop, paste or choose pictures to trace over (as many
+    as you like, each movable, resizable, fadeable and lockable with the
+    Pictures tool, I). Drop an SVG drawing to turn its outlines straight into
+    lead lines, sized to the panel, with nearly-touching ends joined.
 - **Glass**: keep a library of your sheets (photo, colour, type, size, quantity,
   grain). Paint glass onto pieces and preview the panel lit from behind.
 - **Check**: flags deep inside curves, thin necks, tiny pieces, sharp and inside

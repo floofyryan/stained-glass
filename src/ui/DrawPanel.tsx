@@ -5,6 +5,9 @@ import { fmtIn } from '../model/units'
 import { usePieces } from '../store/analysis'
 import { newLineId, useStore } from '../store/store'
 import { InchInput } from './InchInput'
+import { addBorder, symmetricCopies, type BorderDesign, type ShapeKind, type SymmetryMode } from '../geometry/shapes'
+import { useState } from 'react'
+import { takeFiles } from './dropIn'
 
 const lineLength = (l: LeadLine) => {
   const pts = flattenLine(l)
@@ -21,7 +24,8 @@ export function DrawPanel() {
   const showNumbers = useStore((s) => s.showNumbers)
   const { update, set, focusOn, deleteLines } = useStore.getState()
   const { pieces, gaps, looseEnds, dangling } = usePieces()
-  const trace = project.trace
+  const tool = useStore((s) => s.tool)
+  const symmetry = useStore((s) => s.symmetry)
 
   const resize = (w: number, h: number, scaleLines: boolean) => {
     update((p) => {
@@ -37,23 +41,6 @@ export function DrawPanel() {
         assignments: p.assignments.map((a) => ({ ...a, seed: f(a.seed) })),
       }
     })
-  }
-
-  const loadImage = (file: File) => {
-    const reader = new FileReader()
-    reader.onload = () => {
-      const img = new Image()
-      img.onload = () => {
-        const aspect = img.naturalHeight / img.naturalWidth
-        const width = Math.min(project.width, project.height / aspect)
-        update((p) => ({
-          ...p,
-          trace: { dataUrl: reader.result as string, x: 0, y: 0, width, aspect, opacity: 0.5, visible: true, locked: false },
-        }))
-      }
-      img.src = reader.result as string
-    }
-    reader.readAsDataURL(file)
   }
 
   const closeGap = (i: number) => {
@@ -146,55 +133,10 @@ export function DrawPanel() {
         <p className="hint">Line ends always snap to other ends, to lines and to the panel edge.</p>
       </section>
 
-      <section>
-        <h3>Trace image</h3>
-        {!trace ? (
-          <label className="button file">
-            Load image…
-            <input type="file" accept="image/*" onChange={(e) => e.target.files?.[0] && loadImage(e.target.files[0])} hidden />
-          </label>
-        ) : (
-          <>
-            <div className="row">
-              <label>Opacity</label>
-              <input
-                type="range"
-                min={0.05}
-                max={1}
-                step={0.05}
-                value={trace.opacity}
-                onChange={(e) => update((p) => ({ ...p, trace: { ...p.trace!, opacity: +e.target.value } }), false)}
-              />
-            </div>
-            <div className="row">
-              <label>Width</label>
-              <InchInput value={trace.width} min={0.5} onChange={(v) => update((p) => ({ ...p, trace: { ...p.trace!, width: v } }))} />
-            </div>
-            <div className="row">
-              <label>X / Y</label>
-              <InchInput value={trace.x} min={-500} onChange={(v) => update((p) => ({ ...p, trace: { ...p.trace!, x: v } }))} />
-              <InchInput value={trace.y} min={-500} onChange={(v) => update((p) => ({ ...p, trace: { ...p.trace!, y: v } }))} />
-            </div>
-            <div className="row small">
-              <label className="check">
-                <input type="checkbox" checked={trace.visible} onChange={(e) => update((p) => ({ ...p, trace: { ...p.trace!, visible: e.target.checked } }))} /> Visible
-              </label>
-              <label className="check">
-                <input type="checkbox" checked={trace.locked} onChange={(e) => update((p) => ({ ...p, trace: { ...p.trace!, locked: e.target.checked } }))} /> Locked
-              </label>
-            </div>
-            <div className="row small">
-              <button onClick={() => update((p) => ({ ...p, trace: { ...p.trace!, x: 0, y: 0, width: p.width } }))}>Fit width</button>
-              <button onClick={() => set({ tool: 'image' })} disabled={trace.locked}>
-                Move
-              </button>
-              <button className="danger" onClick={() => update((p) => ({ ...p, trace: undefined }))}>
-                Remove
-              </button>
-            </div>
-          </>
-        )}
-      </section>
+      {tool === 'shape' && <ShapeOptions />}
+      <SymmetrySection />
+      <PicturesSection />
+      <BorderSection />
 
       {one && (
         <section>
@@ -212,9 +154,16 @@ export function DrawPanel() {
       {sel.length > 1 && (
         <section>
           <h3>{sel.length} lines selected</h3>
+          <p className="hint">Drag any selected line to move them together. Shift-click adds or removes lines.</p>
           <button className="danger" onClick={() => deleteLines(selection)}>
             Delete
           </button>
+        </section>
+      )}
+      {sel.length > 0 && symmetry.mode !== 'off' && (
+        <section>
+          <button onClick={() => mirrorSelection(sel)}>Copy selection with symmetry</button>
+          <p className="hint">Adds the symmetric copies of the selected lines, as if you had just drawn them.</p>
         </section>
       )}
 
@@ -261,5 +210,255 @@ export function DrawPanel() {
         )}
       </section>
     </div>
+  )
+}
+
+function mirrorSelection(sel: LeadLine[]) {
+  const { update, symmetry, set } = useStore.getState()
+  let added: string[] = []
+  update((p) => {
+    const copies = symmetricCopies(sel, symmetry, p.width, p.height, p.lines, newLineId)
+    added = copies.map((c) => c.id)
+    return { ...p, lines: [...p.lines, ...copies] }
+  })
+  set({ selection: [...sel.map((l) => l.id), ...added] })
+}
+
+const SHAPES: { id: ShapeKind; label: string; icon: string }[] = [
+  { id: 'rect', label: 'Rectangle', icon: 'M4 6h16v12H4z' },
+  { id: 'ellipse', label: 'Ellipse', icon: 'M12 5c4.4 0 8 3.1 8 7s-3.6 7-8 7-8-3.1-8-7 3.6-7 8-7z' },
+  { id: 'polygon', label: 'Polygon', icon: 'M12 3l8 6-3 10H7L4 9z' },
+  { id: 'star', label: 'Star', icon: 'M12 3l2.6 6 6.4.6-4.9 4.2 1.5 6.2L12 16.8 6.4 20l1.5-6.2L3 9.6 9.4 9z' },
+]
+
+function ShapeOptions() {
+  const shape = useStore((s) => s.shape)
+  const { set } = useStore.getState()
+  const setShape = (patch: Partial<typeof shape>) => set({ shape: { ...shape, ...patch } })
+  return (
+    <section>
+      <h3>Shape</h3>
+      <div className="seg icons">
+        {SHAPES.map((k) => (
+          <button key={k.id} className={shape.kind === k.id ? 'active' : ''} title={k.label} onClick={() => setShape({ kind: k.id })}>
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round">
+              <path d={k.icon} />
+            </svg>
+          </button>
+        ))}
+      </div>
+      {(shape.kind === 'polygon' || shape.kind === 'star') && (
+        <div className="row">
+          <label>{shape.kind === 'star' ? 'Points' : 'Sides'}</label>
+          <input type="number" min={3} max={24} value={shape.sides} onChange={(e) => setShape({ sides: Math.max(3, Math.min(24, Math.round(+e.target.value) || 3)) })} />
+        </div>
+      )}
+      {shape.kind === 'star' && (
+        <div className="row">
+          <label>Point depth</label>
+          <input type="range" min={0.2} max={0.85} step={0.05} value={1.05 - shape.innerRatio} onChange={(e) => setShape({ innerRatio: 1.05 - +e.target.value })} />
+        </div>
+      )}
+      <p className="hint">Shapes join up with the lines they cross. Symmetry copies them too.</p>
+    </section>
+  )
+}
+
+const SYM_MODES: { id: SymmetryMode; label: string; title: string }[] = [
+  { id: 'off', label: 'Off', title: 'No symmetry' },
+  { id: 'mirror-x', label: '◧', title: 'Mirror left and right' },
+  { id: 'mirror-y', label: '⬒', title: 'Mirror top and bottom' },
+  { id: 'mirror-xy', label: '⊞', title: 'Mirror four ways' },
+  { id: 'radial', label: '✳', title: 'Rotate around the centre' },
+]
+
+function SymmetrySection() {
+  const symmetry = useStore((s) => s.symmetry)
+  const { set } = useStore.getState()
+  const setSym = (patch: Partial<typeof symmetry>) => set({ symmetry: { ...symmetry, ...patch } })
+  return (
+    <section>
+      <h3>Symmetry</h3>
+      <div className="seg">
+        {SYM_MODES.map((m) => (
+          <button key={m.id} className={symmetry.mode === m.id ? 'active' : ''} title={m.title} onClick={() => setSym({ mode: m.id })}>
+            {m.label}
+          </button>
+        ))}
+      </div>
+      {symmetry.mode === 'radial' && (
+        <>
+          <div className="row">
+            <label>Copies</label>
+            <input type="number" min={2} max={36} value={symmetry.count} onChange={(e) => setSym({ count: Math.max(2, Math.min(36, Math.round(+e.target.value) || 2)) })} />
+          </div>
+          <label className="check">
+            <input type="checkbox" checked={symmetry.mirror} onChange={(e) => setSym({ mirror: e.target.checked })} /> Mirror each copy (kaleidoscope)
+          </label>
+        </>
+      )}
+      <p className="hint">
+        {symmetry.mode === 'off'
+          ? 'Turn on to repeat every line you draw around the centre of the panel.'
+          : 'Every new line, curve and shape is repeated around the panel centre. Copies stop at the panel edge and lines drawn to the edge reach it in every copy.'}
+      </p>
+    </section>
+  )
+}
+
+function PicturesSection() {
+  const traces = useStore((s) => s.project.traces) ?? []
+  const selectedTrace = useStore((s) => s.selectedTrace)
+  const { update, set } = useStore.getState()
+  const [msg, setMsg] = useState<string | null>(null)
+  const patch = (id: string, ch: Partial<(typeof traces)[0]>, history = true) => update((p) => ({ ...p, traces: (p.traces ?? []).map((t) => (t.id === id ? { ...t, ...ch } : t)) }), history)
+  const move = (id: string, dir: -1 | 1) =>
+    update((p) => {
+      const list = [...(p.traces ?? [])]
+      const i = list.findIndex((t) => t.id === id)
+      const j = i + dir
+      if (i < 0 || j < 0 || j >= list.length) return p
+      ;[list[i], list[j]] = [list[j], list[i]]
+      return { ...p, traces: list }
+    })
+  return (
+    <section>
+      <h3>Pictures &amp; drawings</h3>
+      <label className="button file">
+        Add picture or drawing…
+        <input
+          type="file"
+          accept="image/*,.svg"
+          multiple
+          hidden
+          onChange={(e) => {
+            const files = Array.from(e.target.files ?? [])
+            e.target.value = ''
+            if (files.length) {
+              set({ tool: 'image' })
+              void takeFiles(files).then(setMsg)
+            }
+          }}
+        />
+      </label>
+      <p className="hint">Or drop files on the canvas, or paste. Pictures sit under your lines to trace over. An SVG drawing can be turned straight into lead lines.</p>
+      {msg && <p className="warn-text">{msg}</p>}
+      {traces.length > 0 && (
+        <ul className="layer-list">
+          {[...traces].reverse().map((t) => (
+            <li key={t.id} className={t.id === selectedTrace ? 'sel' : ''} onClick={() => set({ selectedTrace: t.id })}>
+              <div className="layer-top">
+                <img src={t.dataUrl} alt="" />
+                <span className="layer-name" title={t.name}>
+                  {t.name}
+                </span>
+                <button className="icon-btn" title={t.visible ? 'Hide' : 'Show'} onClick={() => patch(t.id, { visible: !t.visible })}>
+                  {t.visible ? '👁' : '◌'}
+                </button>
+                <button className="icon-btn" title={t.locked ? 'Unlock' : 'Lock in place'} onClick={() => patch(t.id, { locked: !t.locked })}>
+                  {t.locked ? '🔒' : '🔓'}
+                </button>
+              </div>
+              {t.id === selectedTrace && (
+                <div className="layer-body" onClick={(e) => e.stopPropagation()}>
+                  <div className="row">
+                    <label>Opacity</label>
+                    <input type="range" min={0.05} max={1} step={0.05} value={t.opacity} onChange={(e) => patch(t.id, { opacity: +e.target.value }, false)} />
+                  </div>
+                  <div className="row">
+                    <label>Width</label>
+                    <InchInput value={t.width} min={0.25} onChange={(v) => patch(t.id, { width: v })} />
+                  </div>
+                  <div className="row">
+                    <label>X / Y</label>
+                    <InchInput value={t.x} min={-500} onChange={(v) => patch(t.id, { x: v })} />
+                    <InchInput value={t.y} min={-500} onChange={(v) => patch(t.id, { y: v })} />
+                  </div>
+                  <div className="row small">
+                    <button onClick={() => update((p) => ({ ...p, traces: (p.traces ?? []).map((x) => (x.id === t.id ? fitTrace(x, p.width, p.height) : x)) }))}>Fit panel</button>
+                    <button onClick={() => move(t.id, 1)} title="Bring forward">
+                      ↑
+                    </button>
+                    <button onClick={() => move(t.id, -1)} title="Send back">
+                      ↓
+                    </button>
+                    <button onClick={() => set({ tool: 'image' })} disabled={t.locked}>
+                      Move
+                    </button>
+                    <button
+                      className="danger"
+                      onClick={() => {
+                        update((p) => ({ ...p, traces: (p.traces ?? []).filter((x) => x.id !== t.id) }))
+                        set({ selectedTrace: null })
+                      }}
+                    >
+                      Remove
+                    </button>
+                  </div>
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}
+
+function fitTrace<T extends { width: number; aspect: number; x: number; y: number }>(t: T, W: number, H: number): T {
+  const width = Math.min(W, H / t.aspect)
+  return { ...t, width, x: (W - width) / 2, y: (H - width * t.aspect) / 2 }
+}
+
+function BorderSection() {
+  const [width, setWidth] = useState(1)
+  const [corners, setCorners] = useState<'square' | 'mitre'>('square')
+  const [design, setDesign] = useState<BorderDesign>('fit')
+  const hasLines = useStore((s) => s.project.lines.length > 0)
+  const apply = () => {
+    const { update } = useStore.getState()
+    update((p) => {
+      const r = addBorder(p.width, p.height, p.lines, width, corners, design, newLineId)
+      let assignments = p.assignments
+      // glass stays with its pieces: shrink seeds with the design, or drop seeds now in the band
+      if (r.map) assignments = assignments.map((a) => ({ ...a, seed: r.map!(a.seed) }))
+      else if (design === 'clip') assignments = assignments.filter((a) => a.seed.x > r.inner.x0 && a.seed.x < r.inner.x1 && a.seed.y > r.inner.y0 && a.seed.y < r.inner.y1)
+      return { ...p, lines: r.lines, assignments }
+    })
+  }
+  return (
+    <section>
+      <h3>Border</h3>
+      <div className="row">
+        <label>Width</label>
+        <InchInput value={width} min={0.25} max={6} onChange={setWidth} />
+      </div>
+      <div className="row">
+        <label>Corners</label>
+        <div className="seg">
+          <button className={corners === 'square' ? 'active' : ''} onClick={() => setCorners('square')}>
+            Squares
+          </button>
+          <button className={corners === 'mitre' ? 'active' : ''} onClick={() => setCorners('mitre')}>
+            Mitred
+          </button>
+        </div>
+      </div>
+      {hasLines && (
+        <div className="radio-list">
+          <label>
+            <input type="radio" checked={design === 'fit'} onChange={() => setDesign('fit')} /> Shrink the design to fit inside
+          </label>
+          <label>
+            <input type="radio" checked={design === 'clip'} onChange={() => setDesign('clip')} /> Cut the design off at the border
+          </label>
+          <label>
+            <input type="radio" checked={design === 'keep'} onChange={() => setDesign('keep')} /> Leave lines crossing the border
+          </label>
+        </div>
+      )}
+      <button onClick={apply}>Add border</button>
+      <p className="hint">The panel stays the same size. Undo removes the border again.</p>
+    </section>
   )
 }

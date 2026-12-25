@@ -42,10 +42,18 @@ describe('project files', () => {
     if (back.kind !== 'project') throw new Error()
     expect(back.project.width).toBe(240)
     expect(back.project.seams.foilGap).toBe(0)
-    expect(back.project.trace).toBeUndefined()
+    expect(back.project.traces).toBeUndefined()
     expect(back.glass[0].color).toBe('#cccccc')
     expect(back.glass[0].photo).toBeUndefined()
     expect(back.glass[0].quantity).toBe(0)
+  })
+
+  it('upgrades an old single trace image to the picture list', () => {
+    const back = parseImport(JSON.stringify({ width: 10, height: 8, lines: [], trace: { dataUrl: 'data:image/png;base64,AAAA', x: 1, y: 2, width: 5, aspect: 0.5, opacity: 0.4, visible: true, locked: false } }))
+    if (back.kind !== 'project') throw new Error()
+    expect(back.project.traces).toHaveLength(1)
+    expect(back.project.traces![0]).toMatchObject({ x: 1, y: 2, width: 5, aspect: 0.5, opacity: 0.4, name: 'Picture 1' })
+    expect(back.project.traces![0].id).toBeTruthy()
   })
 
   it('refuses files that are not ours', () => {

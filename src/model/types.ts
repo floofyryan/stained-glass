@@ -11,6 +11,9 @@ export type LeadLine = {
 }
 
 export type TraceImage = {
+  id: string
+  /** file name, shown in the layer list */
+  name: string
   dataUrl: string
   x: number
   y: number
@@ -62,7 +65,8 @@ export type Project = {
   height: number
   lines: LeadLine[]
   assignments: PieceAssignment[]
-  trace?: TraceImage
+  /** pictures to trace over, bottom first */
+  traces?: TraceImage[]
   seams: SeamSettings
   layout: LayoutSettings
   checks: CheckSettings

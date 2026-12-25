@@ -98,7 +98,7 @@ type Project = {
   width: number; height: number              // finished panel size
   lines: LeadLine[]
   assignments: PieceAssignment[]
-  trace?: TraceImage
+  traces?: TraceImage[]   // pictures to trace over, bottom first
   seams: SeamSettings
   layout: LayoutSettings
   checks: CheckSettings
@@ -171,6 +171,20 @@ type Placement = { pieceId; sheetKey; x; y; rotation }   // on a physical sheet
   the sheet nester (no rotation, so grain arrows stay true); pieces bigger than a
   page are tiled on their own. Same page model renders to SVG (viewBox in inches)
   and to PDF (jsPDF, unit = in); the browser print path uses @page with zero margin.
+- **Shapes & symmetry** – shapes are plain lead lines (ellipses as four cubics,
+  κ = 0.5523). Symmetry is a set of affine maps about the panel centre (mirror
+  x, y, both; n-fold rotation, optionally with reflections). New lines get their
+  copies; straight lines drawn to the panel edge are extended to the edge in each
+  copy; copies are clipped to the panel and dropped if they lie along existing
+  lead (sampled distance < 0.002 in).
+- **Border** – an inner rectangle at the border width plus corner squares or
+  mitres; existing lines are mapped into the inner rectangle (fit), cut at it
+  (clip, cubic crossings found by bisection and split by de Casteljau), or kept.
+- **Drawings** – SVG paths, lines, polylines, polygons, rects (incl. rounded),
+  circles, ellipses and `<use>`, with transforms, viewBox and units; arcs become
+  ≤ 90° cubics. Imported outlines are scaled, ends within the join distance merged,
+  duplicates removed and lines clipped to the panel. Pictures to trace are a list
+  of layers (`Project.traces`); older single `trace` files are upgraded on read.
 - **Hinges** – runs of collinear straight lead crossing the panel edge to edge
   (≥ hinge length) and four-way junctions where two straight lines cross.
 - **Projects** – IndexedDB (projects, library, meta.current); autosave 0.5 s after a

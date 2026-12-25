@@ -4,7 +4,7 @@
  * whole glass library. Imports are checked and filled in with defaults.
  */
 import { defaultChecks, defaultLayout, defaultSeams, uid } from './defaults'
-import { GLASS_TYPES, type GlassSheet, type LeadLine, type PieceAssignment, type Project, type Pt } from './types'
+import { GLASS_TYPES, type GlassSheet, type LeadLine, type PieceAssignment, type Project, type Pt, type TraceImage } from './types'
 
 export const FILE_APP = 'glass-studio'
 export const FILE_VERSION = 1
@@ -101,20 +101,27 @@ export function readProject(v: unknown): Project {
     createdAt: num(v.createdAt, now),
     updatedAt: num(v.updatedAt, now),
   }
-  if (isObj(v.trace) && typeof v.trace.dataUrl === 'string' && v.trace.dataUrl.startsWith('data:image/')) {
-    const t = v.trace
-    p.trace = {
-      dataUrl: t.dataUrl as string,
-      x: num(t.x, 0),
-      y: num(t.y, 0),
-      width: num(t.width, width, 0.1),
-      aspect: num(t.aspect, 1, 0.01, 100),
-      opacity: num(t.opacity, 0.5, 0, 1),
-      visible: t.visible !== false,
-      locked: t.locked === true,
-    }
-  }
+  // pictures to trace over; older files had a single `trace`
+  const rawTraces = Array.isArray(v.traces) ? v.traces : isObj(v.trace) ? [v.trace] : []
+  const traces = rawTraces.map((t, i) => readTrace(t, width, i)).filter((t): t is TraceImage => !!t)
+  if (traces.length) p.traces = traces
   return p
+}
+
+function readTrace(t: unknown, panelW: number, i: number): TraceImage | null {
+  if (!isObj(t) || typeof t.dataUrl !== 'string' || !t.dataUrl.startsWith('data:image/')) return null
+  return {
+    id: str(t.id, uid('img_')),
+    name: str(t.name, `Picture ${i + 1}`).slice(0, 200),
+    dataUrl: t.dataUrl,
+    x: num(t.x, 0),
+    y: num(t.y, 0),
+    width: num(t.width, panelW, 0.1),
+    aspect: num(t.aspect, 1, 0.01, 100),
+    opacity: num(t.opacity, 0.5, 0, 1),
+    visible: t.visible !== false,
+    locked: t.locked === true,
+  }
 }
 
 export function readGlass(v: unknown): GlassSheet | null {

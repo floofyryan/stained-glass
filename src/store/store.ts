@@ -1,9 +1,13 @@
 import { create } from 'zustand'
 import { newProject, starterLibrary, uid } from '../model/defaults'
 import type { GlassSheet, LeadLine, Project } from '../model/types'
+import { symmetricCopies, type ShapeKind, type Symmetry } from '../geometry/shapes'
 
 export type Mode = 'draw' | 'glass' | 'check' | 'seams' | 'layout' | 'print'
-export type Tool = 'select' | 'line' | 'curve' | 'pen' | 'pan' | 'image'
+export type Tool = 'select' | 'line' | 'curve' | 'pen' | 'shape' | 'pan' | 'image'
+
+/** An SVG waiting in the import dialog. */
+export type PendingSvg = { name: string; text: string }
 
 type State = {
   project: Project
@@ -24,6 +28,11 @@ type State = {
   loaded: boolean
   saveState: 'idle' | 'saving' | 'saved' | 'error'
   projectsOpen: boolean
+  symmetry: Symmetry
+  shape: { kind: ShapeKind; sides: number; innerRatio: number }
+  /** picture selected for moving / resizing */
+  selectedTrace: string | null
+  pendingSvg: PendingSvg | null
 }
 
 type Actions = {
@@ -61,6 +70,10 @@ export const useStore = create<State & Actions>((set, get) => ({
   loaded: false,
   saveState: 'idle',
   projectsOpen: false,
+  symmetry: { mode: 'off', count: 8, mirror: false },
+  shape: { kind: 'rect', sides: 6, innerRatio: 0.5 },
+  selectedTrace: null,
+  pendingSvg: null,
 
   update: (fn, history = true) => {
     const { project, past } = get()
@@ -84,10 +97,16 @@ export const useStore = create<State & Actions>((set, get) => ({
     const [next, ...rest] = future
     set({ project: next, past: [...past, project], future: rest, selection: [] })
   },
-  loadProject: (p) => set({ project: p, past: [], future: [], selection: [], selectedPiece: null, activeGlass: null }),
+  loadProject: (p) => set({ project: p, past: [], future: [], selection: [], selectedPiece: null, activeGlass: null, selectedTrace: null }),
   setLibrary: (fn) => set({ library: fn(get().library) }),
   set: (partial) => set(partial),
-  addLines: (lines) => get().update((p) => ({ ...p, lines: [...p.lines, ...lines] })),
+  addLines: (lines) => {
+    const { symmetry } = get()
+    get().update((p) => {
+      const copies = symmetry.mode === 'off' ? [] : symmetricCopies(lines, symmetry, p.width, p.height, p.lines, newLineId)
+      return { ...p, lines: [...p.lines, ...lines, ...copies] }
+    })
+  },
   deleteLines: (ids) => {
     if (!ids.length) return
     const s = new Set(ids)

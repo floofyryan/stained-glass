@@ -9,10 +9,19 @@ const SAVE_DELAY = 500
 
 /** ids known to be in the database, so an untouched blank panel isn't saved as clutter */
 const stored = new Set<string>()
-const worthSaving = (p: Project) => stored.has(p.id) || p.lines.length > 0 || !!p.trace
+const worthSaving = (p: Project) => stored.has(p.id) || p.lines.length > 0 || !!p.traces?.length
 
 export async function listProjects(): Promise<Project[]> {
-  const all = await dbAll<Project>('projects')
+  const raw = await dbAll<unknown>('projects')
+  const all: Project[] = []
+  for (const r of raw) {
+    try {
+      // the same checks as a file import, which also upgrades older saves
+      all.push(readProject(r))
+    } catch {
+      /* skip anything unreadable */
+    }
+  }
   for (const p of all) stored.add(p.id)
   return all.sort((a, b) => b.updatedAt - a.updatedAt)
 }

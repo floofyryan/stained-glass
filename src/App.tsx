@@ -1,6 +1,7 @@
 import { LayoutMode } from './ui/LayoutMode'
 import { PrintMode } from './ui/PrintMode'
 import { ProjectsDialog } from './ui/ProjectsDialog'
+import { SvgImportDialog } from './ui/SvgImportDialog'
 import { useEffect, type ReactNode } from 'react'
 import { useStore, type Mode, type Tool } from './store/store'
 import { Canvas } from './ui/Canvas'
@@ -38,6 +39,29 @@ const TOOLS: { id: Tool; label: string; key: string; icon: ReactNode }[] = [
         <path d="M2 13l6 4M15 2l6 6" strokeDasharray="2 2" />
         <rect x="3" y="17" width="3" height="3" />
         <rect x="17.5" y="3.5" width="3" height="3" />
+      </>
+    ),
+  },
+  {
+    id: 'shape',
+    label: 'Shapes: rectangle, ellipse, polygon, star',
+    key: 'S',
+    icon: (
+      <>
+        <rect x="3" y="4" width="10" height="8" />
+        <circle cx="15" cy="15" r="6" />
+      </>
+    ),
+  },
+  {
+    id: 'image',
+    label: 'Pictures: move and resize what you trace over',
+    key: 'I',
+    icon: (
+      <>
+        <rect x="3" y="5" width="18" height="14" rx="1.5" />
+        <path d="M3 16l5-5 4 4 3-3 6 6" />
+        <circle cx="15.5" cy="9" r="1.5" />
       </>
     ),
   },
@@ -123,6 +147,7 @@ export default function App() {
   const [libOpen, setLibOpen] = useState(false)
   const projectsOpen = useStore((s) => s.projectsOpen)
   const saveState = useStore((s) => s.saveState)
+  const pendingSvg = useStore((s) => s.pendingSvg)
   useShortcuts()
 
   return (
@@ -204,6 +229,7 @@ export default function App() {
       </main>
       {libOpen && <LibraryDialog onClose={() => setLibOpen(false)} />}
       {projectsOpen && <ProjectsDialog onClose={() => set({ projectsOpen: false })} />}
+      {pendingSvg && <SvgImportDialog pending={pendingSvg} />}
     </div>
   )
 }

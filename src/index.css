@@ -1267,3 +1267,160 @@ button.danger-btn {
   background: var(--bad);
   border-color: var(--bad);
 }
+
+/* ---- shapes, symmetry, pictures ---- */
+.sym-guides line {
+  stroke: #c2334d;
+  stroke-width: 1px;
+  vector-effect: non-scaling-stroke;
+  stroke-dasharray: 6 5;
+  opacity: 0.6;
+}
+.sym-guides circle {
+  fill: #c2334d;
+  opacity: 0.7;
+}
+.ghost {
+  opacity: 0.45;
+  pointer-events: none;
+}
+.trace-frame rect:first-child {
+  fill: none;
+  stroke: var(--accent);
+  vector-effect: non-scaling-stroke;
+  stroke-width: 1;
+  stroke-dasharray: 4 4;
+}
+.trace-frame.sel rect:first-child {
+  stroke-dasharray: none;
+  stroke-width: 2;
+}
+.trace-frame.locked rect:first-child {
+  stroke: #999;
+}
+.canvas-wrap.dropping::after {
+  content: '';
+  position: absolute;
+  inset: 8px;
+  border: 3px dashed var(--accent);
+  border-radius: 12px;
+  background: rgba(47, 111, 191, 0.06);
+  pointer-events: none;
+}
+.drop-hint,
+.canvas-toast {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--ink);
+  color: #fff;
+  padding: 8px 14px;
+  border-radius: 8px;
+  font-size: 13px;
+  max-width: 80%;
+  text-align: center;
+}
+.drop-hint {
+  top: 45%;
+  pointer-events: none;
+}
+.canvas-toast {
+  bottom: 44px;
+  background: #7a2230;
+  cursor: pointer;
+}
+.seg.icons button {
+  display: grid;
+  place-items: center;
+  padding: 4px 0;
+}
+.layer-list {
+  list-style: none;
+  padding: 0;
+  margin: 10px 0 0;
+}
+.layer-list li {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 6px;
+  margin-bottom: 6px;
+  cursor: pointer;
+  background: #fff;
+}
+.layer-list li.sel {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.layer-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.layer-top img {
+  width: 34px;
+  height: 34px;
+  object-fit: contain;
+  background: #f3efe8;
+  border-radius: 4px;
+}
+.layer-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+.icon-btn {
+  padding: 2px 6px;
+  min-width: 0;
+  font-size: 13px;
+}
+.layer-body {
+  margin-top: 6px;
+  cursor: default;
+}
+.radio-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 8px 0;
+  font-size: 13px;
+}
+.radio-list label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.radio-list .indent {
+  padding-left: 22px;
+}
+.svg-import {
+  display: flex;
+  gap: 24px;
+}
+.svg-preview {
+  flex: 1;
+  min-width: 0;
+}
+.svg-preview svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+.svg-options {
+  flex: 0 0 290px;
+}
+.svg-options h3 {
+  margin: 0 0 6px;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  color: var(--ink-2);
+}
+.svg-options h3 + * {
+  margin-top: 0;
+}
+.svg-options .radio-list + h3 {
+  margin-top: 16px;
+}
