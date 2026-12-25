@@ -5,6 +5,7 @@ import { usePieces } from '../store/analysis'
 import { assignMany, assignPiece } from '../store/assign'
 import { useStore } from '../store/store'
 import { LibraryDialog, sizeLabel, Swatch } from './LibraryDialog'
+import { NextStep } from './NextStep'
 
 export function GlassPanel() {
   const library = useStore((s) => s.library)
@@ -138,6 +139,7 @@ export function GlassPanel() {
         <p className="hint">Area shown is finished piece area; the Sheets tab works out exactly what fits.</p>
       </section>
       {showLib && <LibraryDialog onClose={() => setShowLib(false)} />}
+      <NextStep mode="glass" />
     </div>
   )
 }

@@ -1755,3 +1755,183 @@ button.danger-btn {
   font-size: 12px;
   color: var(--muted, #6b655c);
 }
+
+/* ---- flow: steps, next step, folding sections, start guide ---- */
+.modes button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.step-num {
+  display: inline-grid;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  font-size: 10px;
+  font-weight: 700;
+  background: rgba(0, 0, 0, 0.07);
+  color: var(--muted, #6b655c);
+}
+.modes button.active .step-num {
+  background: var(--accent, #2f6fd6);
+  color: #fff;
+}
+.tab-badge {
+  min-width: 16px;
+  padding: 0 5px;
+  border-radius: 8px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+  color: #fff;
+  background: #b8862b;
+}
+.tab-badge.warn {
+  background: #c0392b;
+}
+.next-step {
+  position: sticky;
+  bottom: -24px;
+  margin: 12px 0 -24px;
+  padding: 10px 14px 14px;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+  box-shadow: 0 -6px 12px -10px rgba(0, 0, 0, 0.25);
+  z-index: 2;
+}
+.next-step p {
+  margin: 0 0 8px;
+  font-size: 12px;
+}
+.next-step.todo p {
+  color: #8a5a00;
+}
+.next-step-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.next-step-row button:last-child {
+  margin-left: auto;
+}
+.fold-section h3 {
+  margin: 0;
+}
+.fold-head {
+  all: unset;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  cursor: pointer;
+  font: inherit;
+  text-transform: inherit;
+  letter-spacing: inherit;
+}
+.fold-head:focus-visible {
+  outline: 2px solid var(--accent, #2f6fd6);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+.fold-caret {
+  display: inline-block;
+  transition: transform 0.15s;
+  font-size: 10px;
+}
+.fold-section.open .fold-caret {
+  transform: rotate(90deg);
+}
+.fold-body {
+  margin-top: 8px;
+}
+.fold-badge {
+  margin-left: auto;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 0 6px;
+  border-radius: 8px;
+  background: var(--panel-2);
+  text-transform: none;
+  letter-spacing: 0;
+}
+.workspace {
+  position: relative;
+}
+.empty-guide {
+  position: absolute;
+  top: 70px;
+  left: calc(48px + (100% - 48px - 300px) / 2);
+  transform: translateX(-50%);
+  width: min(420px, calc(100% - 400px));
+  min-width: 260px;
+  background: rgba(255, 255, 255, 0.96);
+  border: 1px solid #ddd6c8;
+  border-radius: 12px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.12);
+  padding: 14px 18px;
+  z-index: 5;
+  font-size: 13px;
+}
+.empty-guide h3 {
+  margin: 0 0 6px;
+  font-size: 15px;
+}
+.empty-guide ol {
+  margin: 0 0 8px;
+  padding-left: 18px;
+  display: grid;
+  gap: 6px;
+}
+.empty-guide .close {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+}
+.empty-guide kbd {
+  font: 11px ui-monospace, monospace;
+  padding: 0 4px;
+  border: 1px solid #ccc4b4;
+  border-bottom-width: 2px;
+  border-radius: 3px;
+  background: #faf8f3;
+}
+.start-choice {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.start-choice button {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  text-align: left;
+  padding: 8px 10px;
+}
+.start-choice button span {
+  display: grid;
+}
+.start-choice button span span {
+  font-size: 11px;
+  color: var(--muted, #6b655c);
+}
+.start-choice button.active {
+  border-color: var(--accent, #2f6fd6);
+  background: #eef4fd;
+  box-shadow: inset 0 0 0 1px var(--accent, #2f6fd6);
+}
+.start-choice button {
+  width: 100%;
+  box-sizing: border-box;
+  white-space: normal;
+  min-width: 0;
+}
+/* the guide never gets in the way of drawing: clicks pass through except on its links */
+.empty-guide {
+  pointer-events: none;
+}
+.empty-guide button {
+  pointer-events: auto;
+}

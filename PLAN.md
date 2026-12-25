@@ -212,6 +212,16 @@ type Placement = { pieceId; sheetKey; x; y; rotation }   // on a physical sheet
   Matching faces are those with the same side lengths in cyclic order (turns, not
   mirror images); designs and fixes are repeated through the affine map between
   them. The 3D view draws faces back to front on a 2D canvas.
+- **Custom 3D shapes** – a footprint polygon (made clockwise) scaled about its
+  area centroid at each tier's height, optionally turned. Untwisted bands give
+  flat trapezoids (homothetic rings); twisted bands are split into two triangles
+  along the shorter diagonal. Faces are wound outward from the ring edge each
+  stands on. They are laid flat greedily: each face is turned out about an edge
+  shared with a placed face (preferred neighbour first) and kept where it
+  overlaps nothing in its part; a face that fits nowhere starts a new part.
+  Three preference trees are tried (columns up, columns hanging, rows as strips)
+  and the tidiest kept; parts are packed in shelves. An outline can therefore
+  have several loops (`outlineLoops`, `panel.polys`).
 - **Custom outlines** – selected lines that join end to end into one loop
   (`loopFromLines`) become `shape.path`; the panel's box is the loop's bounds.
 - **Timeline** (`store/timeline.ts`) – a step stores a diff (lines and glass added,

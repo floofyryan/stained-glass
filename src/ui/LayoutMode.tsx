@@ -9,6 +9,7 @@ import { useStore } from '../store/store'
 import { InchInput } from './InchInput'
 import { Swatch } from './LibraryDialog'
 import { Modal } from './Modal'
+import { NextStep } from './NextStep'
 
 const SCALES = [
   { label: 'S', px: 26 },
@@ -262,6 +263,7 @@ export function LayoutMode() {
             Dashed green boxes are scraps big enough to keep. Dashed sheets are ones you would need to buy. Worked out in {Math.round(plan.ms)} ms.
           </p>
         </section>
+        <NextStep mode="layout" />
       </div>
       {confirm && (
         <Modal title="Record this cut?" onClose={() => setConfirm(false)}>

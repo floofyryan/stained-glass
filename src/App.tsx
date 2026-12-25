@@ -4,6 +4,9 @@ import { ProjectsDialog } from './ui/ProjectsDialog'
 import { SvgImportDialog } from './ui/SvgImportDialog'
 import { ObjectView } from './ui/ObjectView'
 import { Timeline } from './ui/Timeline'
+import { EmptyGuide } from './ui/EmptyGuide'
+import { CheckBadge } from './ui/NextStep'
+import { useQuickStatus } from './ui/workflow'
 import { useEffect, type ReactNode } from 'react'
 import { useStore, type Mode, type Tool } from './store/store'
 import { Canvas } from './ui/Canvas'
@@ -83,6 +86,8 @@ function useShortcuts() {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement
       if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement) return
+      // keys pressed inside a dialog (the footprint editor, say) are the dialog's own
+      if (t.closest?.('[role="dialog"], .modal') || document.querySelector('.modal-backdrop')) return
       const st = useStore.getState()
       const mod = e.ctrlKey || e.metaKey
       if (mod && e.key.toLowerCase() === 'z') {
@@ -102,6 +107,12 @@ function useShortcuts() {
         return
       }
       const k = e.key.toLowerCase()
+      // 1–6 go to the steps
+      const step = MODES[Number(k) - 1]
+      if (step && /^[1-6]$/.test(k)) {
+        st.set({ mode: step.id, selectedPiece: null })
+        return
+      }
       if (st.mode === 'draw') {
         const tool = TOOLS.find((x) => x.key.toLowerCase() === k)
         if (tool) st.set({ tool: tool.id })
@@ -168,6 +179,7 @@ export default function App() {
   const { set, undo, redo, update } = useStore.getState()
   const [libOpen, setLibOpen] = useState(false)
   const has3d = useStore((s) => !!s.project.shape?.object)
+  const quick = useQuickStatus()
   const show3d = useStore((s) => s.show3d)
   const projectsOpen = useStore((s) => s.projectsOpen)
   const saveState = useStore((s) => s.saveState)
@@ -194,9 +206,23 @@ export default function App() {
           {saveState === 'saving' ? 'Saving…' : saveState === 'saved' ? 'Saved' : saveState === 'error' ? 'Not saved' : ''}
         </span>
         <nav className="modes">
-          {MODES.map((m) => (
-            <button key={m.id} className={mode === m.id ? 'active' : ''} onClick={() => set({ mode: m.id, selectedPiece: null })}>
+          {MODES.map((m, i) => (
+            <button key={m.id} className={mode === m.id ? 'active' : ''} onClick={() => set({ mode: m.id, selectedPiece: null })} title={`Step ${i + 1}: ${m.label} (key ${i + 1})`} aria-label={m.label} aria-description={m.id === 'draw' && quick.open ? `${quick.open} open lead spots` : m.id === 'glass' && quick.unassigned && quick.pieces > 1 ? `${quick.unassigned} pieces without glass` : undefined} aria-current={mode === m.id ? 'step' : undefined}>
+              <span className="step-num" aria-hidden>
+                {i + 1}
+              </span>
               {m.label}
+              {m.id === 'draw' && quick.open > 0 && (
+                <span className="tab-badge todo" aria-label={`${quick.open} open lead spots`}>
+                  {quick.open}
+                </span>
+              )}
+              {m.id === 'glass' && quick.pieces > 1 && quick.unassigned > 0 && (
+                <span className="tab-badge todo" aria-label={`${quick.unassigned} pieces without glass`}>
+                  {quick.unassigned}
+                </span>
+              )}
+              {m.id === 'check' && mode !== 'check' && <CheckBadge />}
             </button>
           ))}
         </nav>
@@ -247,6 +273,7 @@ export default function App() {
             <Canvas>
               <DrawOverlay />
             </Canvas>
+            <EmptyGuide />
             <DrawPanel />
           </>
         )}

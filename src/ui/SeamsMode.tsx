@@ -7,6 +7,7 @@ import { useStore } from '../store/store'
 import { Canvas } from './Canvas'
 import { InchInput } from './InchInput'
 import { PieceNumbers } from './layers'
+import { NextStep } from './NextStep'
 
 function SeamsOverlay() {
   const { pieces, assigned } = usePieces()
@@ -144,6 +145,7 @@ export function SeamsMode() {
             </p>
           </section>
         )}
+        <NextStep mode="seams" />
       </div>
     </>
   )

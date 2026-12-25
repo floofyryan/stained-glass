@@ -21,6 +21,12 @@ Other scripts: `npm test` (geometry and print tests), `npm run typecheck`,
 
 ## The tabs
 
+The tabs are numbered steps (keys 1–6). Badges show what's left (open lead,
+pieces without glass, problems to check), and each side panel ends with what's
+left in that step and a button on to the next. A new panel shows a short guide
+until the first line is drawn. Draw panel sections fold away and stay as you
+left them.
+
 - **Draw**: set the panel size and draw straight lines, curves, and Bézier paths
   with the Pen tool (click for a corner, drag for a smooth point). Line ends
   snap together. Gaps and loose lines are highlighted.
@@ -30,8 +36,14 @@ Other scripts: `npm test` (geometry and print tests), `npm run typecheck`,
   - **Custom shapes**: draw any closed outline (pen, curves, shapes or an imported
     drawing), select it and choose *Use selected lines as the edge*. *Edit the
     edge* turns it back into lines to reshape.
-  - **3D objects** (Projects → *New 3D object…*): box, lantern, lampshade,
-    pyramid or terrarium. The object is designed laid flat, its faces joined by
+  - **3D objects** (Projects → *3D object*): box, lantern, lampshade,
+    pyramid, terrarium, or **Custom**: draw the footprint seen from above
+    (drag corners, add or remove them), then build the sides row by row, each
+    row a width and an optional turn. Turned rows split into triangles
+    (diamond patterns). Lampshade profiles (drum, empire, bell, dome, tulip,
+    flared, onion) make the rows for you, up to 48 panels round. Shapes that
+    can't lie flat in one piece are laid out in separate parts (a strip per
+    row for lampshades). Any template can be customised as a start. The object is designed laid flat, its faces joined by
     fold seams, so pieces, glass, checks, sheets and printing all work as for a
     panel. A floating 3D view shows it folded up in its glass colours (drag to
     turn it). Symmetry *Faces* repeats lines and fixes on every face of the same

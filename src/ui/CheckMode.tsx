@@ -9,6 +9,7 @@ import { LeadLines } from './glassLayers'
 import { InchInput } from './InchInput'
 import { PieceNumbers } from './layers'
 import { useView } from './viewContext'
+import { NextStep } from './NextStep'
 
 function CheckOverlay({ issues, selected }: { issues: Issue[]; selected: string | null }) {
   const { pieces } = usePieces()
@@ -202,6 +203,7 @@ export function CheckMode() {
             your glass library and the Sheets cutting room.
           </p>
         </section>
+        <NextStep mode="check" />
       </div>
     </>
   )

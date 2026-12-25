@@ -10,6 +10,8 @@ import { InchInput } from './InchInput'
 import { clipLinesToPanel, refitLines, type BorderDesign, type ShapeKind, type SymmetryMode } from '../geometry/shapes'
 import { copyFaceDesign, matchingFaceMaps, OBJECT_LABELS, repeatCopies } from '../geometry/object3d'
 import { ObjectDialog } from './ObjectDialog'
+import { Section } from './Section'
+import { NextStep } from './NextStep'
 import { applyBorder, applyObject, applyShape } from '../store/features'
 import { useMemo, useState } from 'react'
 import { takeFiles } from './dropIn'
@@ -112,8 +114,44 @@ export function DrawPanel() {
 
   return (
     <div className="side-panel">
+      {one && (
+        <section>
+          <h3>Selected {isCurve(one) ? 'curve' : 'line'}</h3>
+          <p className="stat">Length {fmtIn(lineLength(one))}</p>
+          <div className="row small">
+            <button onClick={() => toggleCurve(one)}>{isCurve(one) ? 'Make straight' : 'Make curve'}</button>
+            <button onClick={() => split(one)}>Split</button>
+            <button className="danger" onClick={() => deleteLines([one.id])}>
+              Delete
+            </button>
+          </div>
+        </section>
+      )}
+      {sel.length > 1 && (
+        <section>
+          <h3>{sel.length} lines selected</h3>
+          <p className="hint">Drag any selected line to move them together. Shift-click adds or removes lines.</p>
+          <button className="danger" onClick={() => deleteLines(selection)}>
+            Delete
+          </button>
+        </section>
+      )}
+      {sel.length > 0 && symmetry.mode !== 'off' && (
+        <section>
+          <button onClick={() => mirrorSelection(sel)}>Copy selection with symmetry</button>
+          <p className="hint">Adds the symmetric copies of the selected lines, as if you had just drawn them.</p>
+        </section>
+      )}
+
+      {tool === 'shape' && <ShapeOptions />}
       <section>
-        <h3>Panel shape & size</h3>
+        <h3>Pieces</h3>
+        <p className="stat big">{pieces.length}</p>
+        <p className="hint">Every closed region is a piece, numbered top to bottom, left to right.</p>
+        <OpenLead />
+      </section>
+
+      <Section id="panel" title="Panel shape & size">
         {project.shape?.object ? <ObjectSection /> : <PanelShapePicker />}
         {project.shape?.kind === 'custom' ? (
           <p className="hint">
@@ -158,10 +196,11 @@ export function DrawPanel() {
             </div>
           </>
         )}
-      </section>
-
-      <section>
-        <h3>Snapping & view</h3>
+      </Section>
+      <SymmetrySection />
+      <PicturesSection />
+      <BorderSection />
+      <Section id="snap" title="Snapping & view" defaultOpen={false}>
         <label className="check">
           <input type="checkbox" checked={snapGrid} onChange={(e) => set({ snapGrid: e.target.checked })} /> Snap to grid
         </label>
@@ -175,48 +214,8 @@ export function DrawPanel() {
           <input type="checkbox" checked={showNumbers} onChange={(e) => set({ showNumbers: e.target.checked })} /> Show piece numbers
         </label>
         <p className="hint">Line ends always snap to other ends, to lines and to the panel edge.</p>
-      </section>
-
-      {tool === 'shape' && <ShapeOptions />}
-      <SymmetrySection />
-      <PicturesSection />
-      <BorderSection />
-
-      {one && (
-        <section>
-          <h3>Selected {isCurve(one) ? 'curve' : 'line'}</h3>
-          <p className="stat">Length {fmtIn(lineLength(one))}</p>
-          <div className="row small">
-            <button onClick={() => toggleCurve(one)}>{isCurve(one) ? 'Make straight' : 'Make curve'}</button>
-            <button onClick={() => split(one)}>Split</button>
-            <button className="danger" onClick={() => deleteLines([one.id])}>
-              Delete
-            </button>
-          </div>
-        </section>
-      )}
-      {sel.length > 1 && (
-        <section>
-          <h3>{sel.length} lines selected</h3>
-          <p className="hint">Drag any selected line to move them together. Shift-click adds or removes lines.</p>
-          <button className="danger" onClick={() => deleteLines(selection)}>
-            Delete
-          </button>
-        </section>
-      )}
-      {sel.length > 0 && symmetry.mode !== 'off' && (
-        <section>
-          <button onClick={() => mirrorSelection(sel)}>Copy selection with symmetry</button>
-          <p className="hint">Adds the symmetric copies of the selected lines, as if you had just drawn them.</p>
-        </section>
-      )}
-
-      <section>
-        <h3>Pieces</h3>
-        <p className="stat big">{pieces.length}</p>
-        <p className="hint">Every closed region is a piece, numbered top to bottom, left to right.</p>
-        <OpenLead />
-      </section>
+      </Section>
+      <NextStep mode="draw" />
     </div>
   )
 }
@@ -305,8 +304,7 @@ function SymmetrySection() {
   const setSym = (patch: Partial<typeof symmetry>) => set({ symmetry: { ...symmetry, ...patch } })
   const modes = is3d ? [...SYM_MODES, { id: 'faces' as const, label: 'Faces', title: 'Repeat on every matching face of the 3D object' }] : SYM_MODES
   return (
-    <section>
-      <h3>Symmetry</h3>
+    <Section id="symmetry" title="Symmetry" badge={symmetry.mode !== 'off' ? <span className="fold-badge">On</span> : null}>
       <div className="seg">
         {modes.map((m) => (
           <button key={m.id} className={symmetry.mode === m.id ? 'active' : ''} title={m.title} onClick={() => setSym({ mode: m.id })}>
@@ -342,7 +340,7 @@ function SymmetrySection() {
             ? 'Every new line is repeated on each face the same shape as the one you draw on, in the same place. Fixes are repeated the same way.'
             : 'Every new line, curve and shape is repeated around the panel centre. Copies stop at the panel edge and lines drawn to the edge reach it in every copy.'}
       </p>
-    </section>
+    </Section>
   )
 }
 
@@ -369,8 +367,7 @@ function PicturesSection() {
       return { ...p, traces: list }
     })
   return (
-    <section>
-      <h3>Pictures &amp; drawings</h3>
+    <Section id="pictures" title="Pictures &amp; drawings" badge={traces.length ? <span className="fold-badge">{traces.length}</span> : null}>
       <label className="button file">
         Add picture or drawing…
         <input
@@ -460,7 +457,7 @@ function PicturesSection() {
           ))}
         </ul>
       )}
-    </section>
+    </Section>
   )
 }
 
@@ -489,8 +486,7 @@ function BorderSection() {
   }
   if (isObject) return null
   return (
-    <section>
-      <h3>Border</h3>
+    <Section id="border" title="Border" defaultOpen={false}>
       <div className="row">
         <label>Width</label>
         <InchInput value={width} min={0.25} max={6} onChange={setWidth} />
@@ -530,7 +526,7 @@ function BorderSection() {
       <button onClick={apply}>Add border</button>
       {err && <p className="warn-text">{err}</p>}
       <p className="hint">The panel stays the same size. Undo removes the border again.</p>
-    </section>
+    </Section>
   )
 }
 

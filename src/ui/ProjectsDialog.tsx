@@ -40,6 +40,7 @@ export function ProjectsDialog({ onClose }: { onClose: () => void }) {
   const library = useStore((s) => s.library)
   const { loadProject, setLibrary, set } = useStore.getState()
   const [objOpen, setObjOpen] = useState(false)
+  const [newKind, setNewKind] = useState<'flat' | '3d'>('flat')
   const [projects, setProjects] = useState<Project[] | null>(null)
   const [newW, setNewW] = useState(12)
   const [newH, setNewH] = useState(16)
@@ -159,7 +160,33 @@ export function ProjectsDialog({ onClose }: { onClose: () => void }) {
           </ul>
         </div>
         <div className="proj-col side">
-          <h3>New panel</h3>
+          <h3>Start something new</h3>
+          <div className="start-choice" role="radiogroup" aria-label="What to make">
+            <button role="radio" aria-checked={newKind === 'flat'} className={newKind === 'flat' ? 'active' : ''} onClick={() => setNewKind('flat')}>
+              <svg viewBox="0 0 32 32" width="28" height="28" aria-hidden fill="none" stroke="currentColor" strokeWidth="1.6">
+                <path d="M6 4h20v24H6zM6 14h20M16 4v10M11 14l5 14M21 14l-5 14" />
+              </svg>
+              <span>
+                <strong>Flat panel</strong>
+                <span>A window, suncatcher or panel of any shape</span>
+              </span>
+            </button>
+            <button role="radio" aria-checked={newKind === '3d'} className={newKind === '3d' ? 'active' : ''} onClick={() => setNewKind('3d')}>
+              <svg viewBox="0 0 32 32" width="28" height="28" aria-hidden fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
+                <path d="M16 3l11 6v14l-11 6-11-6V9zM16 15l11-6M16 15v14M16 15L5 9" />
+              </svg>
+              <span>
+                <strong>3D object</strong>
+                <span>Box, lantern, lampshade, terrarium, or your own shape</span>
+              </span>
+            </button>
+          </div>
+          {newKind === '3d' ? (
+            <button className="primary wide gap-top-s" onClick={() => setObjOpen(true)}>
+              Design the 3D object…
+            </button>
+          ) : (
+          <>
           <label className="row">
             <span>Name</span>
             <input value={newName} placeholder="Untitled panel" onChange={(e) => setNewName(e.target.value)} />
@@ -175,10 +202,9 @@ export function ProjectsDialog({ onClose }: { onClose: () => void }) {
           <button className="primary wide" onClick={() => start(newProject(newName.trim() || 'Untitled panel', newW, newH))}>
             Create blank panel
           </button>
-          <button className="wide gap-top-s" onClick={() => setObjOpen(true)}>
-            New 3D object…
-          </button>
-          <p className="hint">Boxes, lanterns, lampshades, pyramids and terrariums, designed flat and shown folded up.</p>
+          <p className="hint">You can change its shape (arches, circles, your own outline) and size at any time.</p>
+          </>
+          )}
 
           <h3 className="gap-top">Start from a sample</h3>
           {SAMPLES.map((s) => {
