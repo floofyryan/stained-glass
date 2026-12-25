@@ -23,7 +23,20 @@ const MODES: { id: Mode; label: string }[] = [
 const TOOLS: { id: Tool; label: string; key: string; icon: ReactNode }[] = [
   { id: 'select', label: 'Select & edit', key: 'V', icon: <path d="M5 3l14 8-6 1.5L9.5 19z" /> },
   { id: 'line', label: 'Straight line', key: 'L', icon: <path d="M4 20L20 4" /> },
-  { id: 'curve', label: 'Curve', key: 'C', icon: <path d="M4 20C6 8 18 16 20 4" /> },
+  { id: 'curve', label: 'Quick curve: start, end, bend', key: 'C', icon: <path d="M4 20C6 8 18 16 20 4" /> },
+  {
+    id: 'pen',
+    label: 'Pen: Bézier path, drag to pull handles',
+    key: 'P',
+    icon: (
+      <>
+        <path d="M4 19C7 9 14 9 19 5" />
+        <path d="M2 13l6 4M15 2l6 6" strokeDasharray="2 2" />
+        <rect x="3" y="17" width="3" height="3" />
+        <rect x="17.5" y="3.5" width="3" height="3" />
+      </>
+    ),
+  },
   { id: 'pan', label: 'Pan (or hold Space)', key: 'H', icon: <path d="M12 3v18M3 12h18M12 3l-3 3m3-3l3 3M12 21l-3-3m3 3l3-3M3 12l3-3m-3 3l3 3M21 12l-3-3m3 3l-3 3" /> },
 ]
 

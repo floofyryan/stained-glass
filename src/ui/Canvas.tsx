@@ -9,12 +9,15 @@ import { newLineId, useStore } from '../store/store'
 import { constrainAngle, snapPoint, type SnapResult } from './snap'
 import { ViewContext } from './viewContext'
 
+type PenAnchor = { p: Pt; hIn: Pt; hOut: Pt }
+
 type Draft = { kind: 'line' | 'curve'; p0: Pt; p1?: Pt } | null
 
 type Drag =
   | { type: 'pan'; start: Pt; pan: Pt }
   | { type: 'endpoint'; refs: { id: string; end: 'p0' | 'p1' }[]; origin: Pt; moved: boolean }
-  | { type: 'control'; id: string; which: 'c1' | 'c2' }
+  | { type: 'control'; id: string; which: 'c1' | 'c2'; anchor: Pt; partners: { id: string; which: 'c1' | 'c2'; len: number }[] }
+  | { type: 'pen'; snapKind: SnapResult['kind']; closing: boolean }
   | { type: 'line'; id: string; start: Pt; orig: LeadLine; moved: boolean }
   | { type: 'image'; start: Pt; orig: Pt }
   | null
@@ -31,6 +34,8 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
   const [cursor, setCursor] = useState<Pt | null>(null)
   const [snap, setSnap] = useState<SnapResult | null>(null)
   const [draft, setDraft] = useState<Draft>(null)
+  /** Pen tool anchors: point with incoming and outgoing handle. */
+  const [pen, setPen] = useState<PenAnchor[]>([])
   const [spaceDown, setSpaceDown] = useState(false)
   const drag = useRef<Drag>(null)
 
@@ -130,7 +135,10 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
         setSpaceDown(true)
         e.preventDefault()
       }
-      if (e.key === 'Escape') setDraft(null)
+      if (e.key === 'Escape' || e.key === 'Enter') {
+        setDraft(null)
+        setPen([])
+      }
     }
     const up = (e: KeyboardEvent) => e.code === 'Space' && setSpaceDown(false)
     window.addEventListener('keydown', down)
@@ -141,7 +149,10 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
     }
   }, [])
 
-  useEffect(() => setDraft(null), [tool, mode])
+  useEffect(() => {
+    setDraft(null)
+    setPen([])
+  }, [tool, mode])
 
   // ---- snapping -------------------------------------------------------------
   const doSnap = (p: Pt, exclude?: Pt[], shiftFrom?: Pt, excludeLines?: Set<string>): SnapResult => {
@@ -181,6 +192,7 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
     }
     if (e.button === 2) {
       setDraft(null)
+      setPen([])
       return
     }
     if (!drawing) {
@@ -201,7 +213,23 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
           for (const which of ['c1', 'c2'] as const)
             if (dist(l[which]!, p) < HIT_PX * px * 1.2) {
               checkpoint()
-              drag.current = { type: 'control', id, which }
+              const anchor = which === 'c1' ? l.p0 : l.p1
+              const dirMine = sub(l[which]!, anchor)
+              // handles on other curves at the same joint that are aligned (smooth) stay aligned
+              const partners: { id: string; which: 'c1' | 'c2'; len: number }[] = []
+              for (const o of project.lines) {
+                if (o.id === l.id || !isCurve(o)) continue
+                for (const [end, w] of [['p0', 'c1'], ['p1', 'c2']] as const) {
+                  if (dist(o[end], anchor) > 1e-6) continue
+                  const v = sub(o[w]!, anchor)
+                  const lm = Math.hypot(dirMine.x, dirMine.y)
+                  const lo = Math.hypot(v.x, v.y)
+                  if (lm < 1e-9 || lo < 1e-9) continue
+                  const cos = (dirMine.x * v.x + dirMine.y * v.y) / (lm * lo)
+                  if (cos < -0.995) partners.push({ id: o.id, which: w, len: lo })
+                }
+              }
+              drag.current = { type: 'control', id, which, anchor, partners }
               return
             }
       }
@@ -234,6 +262,18 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
         checkpoint()
         drag.current = { type: 'line', id: l.id, start: p, orig: l, moved: false }
       } else set({ selection: [] })
+      return
+    }
+    if (tool === 'pen') {
+      const first = pen[0]
+      if (first && pen.length >= 2 && dist(first.p, p) < SNAP_PX * px) {
+        setPen([...pen, { p: first.p, hIn: first.p, hOut: first.p }])
+        drag.current = { type: 'pen', snapKind: 'end', closing: true }
+        return
+      }
+      const s = doSnap(p)
+      setPen([...pen, { p: s.p, hIn: s.p, hOut: s.p }])
+      drag.current = { type: 'pen', snapKind: s.kind, closing: false }
       return
     }
     if (tool === 'line' || tool === 'curve') {
@@ -306,8 +346,31 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
       )
       return
     }
+    if (d?.type === 'pen') {
+      setPen((list) => {
+        if (!list.length) return list
+        const last = list[list.length - 1]
+        const h = Math.hypot(p.x - last.p.x, p.y - last.p.y) < 2 * px ? last.p : p
+        const mirrored = { x: 2 * last.p.x - h.x, y: 2 * last.p.y - h.y }
+        return [...list.slice(0, -1), { p: last.p, hOut: h, hIn: e.altKey ? last.hIn : mirrored }]
+      })
+      return
+    }
     if (d?.type === 'control') {
-      update((pr) => ({ ...pr, lines: pr.lines.map((l) => (l.id === d.id ? { ...l, [d.which]: p } : l)) }), false)
+      const v = sub(p, d.anchor)
+      const lv = Math.hypot(v.x, v.y)
+      update(
+        (pr) => ({
+          ...pr,
+          lines: pr.lines.map((l) => {
+            if (l.id === d.id) return { ...l, [d.which]: p }
+            const partner = !e.altKey && lv > 1e-9 ? d.partners.find((q) => q.id === l.id) : undefined
+            if (!partner) return l
+            return { ...l, [partner.which]: { x: d.anchor.x - (v.x / lv) * partner.len, y: d.anchor.y - (v.y / lv) * partner.len } }
+          }),
+        }),
+        false,
+      )
       return
     }
     if (d?.type === 'line') {
@@ -319,7 +382,9 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
       update((pr) => ({ ...pr, lines: pr.lines.map((l) => (l.id === d.id ? { ...l, p0: mv(o.p0)!, p1: mv(o.p1)!, c1: mv(o.c1), c2: mv(o.c2) } : l)) }), false)
       return
     }
-    if (drawing && (tool === 'line' || tool === 'curve')) {
+    if (drawing && tool === 'pen') {
+      setSnap(pen.length >= 2 && dist(pen[0].p, p) < SNAP_PX * px ? { p: pen[0].p, kind: 'end' } : doSnap(p))
+    } else if (drawing && (tool === 'line' || tool === 'curve')) {
       if (draft?.kind === 'curve' && draft.p1) setSnap(null)
       else setSnap(doSnap(p, undefined, e.shiftKey && draft ? draft.p0 : undefined))
     } else setSnap(null)
@@ -328,6 +393,11 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
   const onPointerUp = () => {
     const d = drag.current
     drag.current = null
+    if (d?.type === 'pen') {
+      finishPenPoint(d.snapKind, d.closing)
+      setSnap(null)
+      return
+    }
     // drop no-op history entries
     if (d && (d.type === 'endpoint' || d.type === 'line') && !d.moved) {
       const st = useStore.getState()
@@ -336,13 +406,28 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
     setSnap(null)
   }
 
+  /** Commit the segment ending at the anchor just placed. */
+  const finishPenPoint = (snapKind: SnapResult['kind'], closing: boolean) => {
+    if (pen.length < 2) return
+    const a = pen[pen.length - 2]
+    const b = pen[pen.length - 1]
+    if (dist(a.p, b.p) < 0.02) {
+      setPen(pen.slice(0, -1))
+      return
+    }
+    const straight = dist(a.hOut, a.p) < 1e-9 && dist(b.hIn, b.p) < 1e-9
+    addLines([straight ? { id: newLineId(), p0: a.p, p1: b.p } : { id: newLineId(), p0: a.p, c1: a.hOut, c2: b.hIn, p1: b.p }])
+    const ends = closing || snapKind === 'end' || snapKind === 'line' || snapKind === 'border'
+    setPen(ends ? [] : [b])
+  }
+
   // ---- render ----------------------------------------------------------------
   const cursorStyle =
     spaceDown || tool === 'pan' || drag.current?.type === 'pan'
       ? 'grab'
       : !drawing
         ? 'pointer'
-        : tool === 'line' || tool === 'curve'
+        : tool === 'line' || tool === 'curve' || tool === 'pen'
           ? 'crosshair'
           : tool === 'image'
             ? 'move'
@@ -357,6 +442,31 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
       const c = quadControlThrough(draft.p0, draft.p1, cursor)
       preview = <path className="draft" d={`M${draft.p0.x} ${draft.p0.y}Q${c.x} ${c.y} ${draft.p1.x} ${draft.p1.y}`} />
     }
+  }
+
+  if (drawing && tool === 'pen' && pen.length) {
+    const last = pen[pen.length - 1]
+    const dragging = drag.current?.type === 'pen'
+    const parts: ReactNode[] = []
+    if (dragging && pen.length >= 2) {
+      const a = pen[pen.length - 2]
+      parts.push(<path key="seg" className="draft" d={`M${a.p.x} ${a.p.y}C${a.hOut.x} ${a.hOut.y} ${last.hIn.x} ${last.hIn.y} ${last.p.x} ${last.p.y}`} />)
+    } else if (!dragging && cursor) {
+      const sp = snap?.p ?? cursor
+      parts.push(<path key="seg" className="draft" d={`M${last.p.x} ${last.p.y}C${last.hOut.x} ${last.hOut.y} ${sp.x} ${sp.y} ${sp.x} ${sp.y}`} />)
+    }
+    const hr = 4 * px
+    parts.push(
+      <g key="h" className="handles">
+        <line x1={last.hIn.x} y1={last.hIn.y} x2={last.hOut.x} y2={last.hOut.y} className="handle-arm" />
+        <circle cx={last.hIn.x} cy={last.hIn.y} r={hr} className="handle ctrl" />
+        <circle cx={last.hOut.x} cy={last.hOut.y} r={hr} className="handle ctrl" />
+        {pen.map((a, i) => (
+          <rect key={i} x={a.p.x - hr} y={a.p.y - hr} width={hr * 2} height={hr * 2} className="handle" />
+        ))}
+      </g>,
+    )
+    preview = <>{parts}</>
   }
 
   const grid: ReactNode[] = []
@@ -380,7 +490,10 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerLeave={() => setCursor(null)}
-        onDoubleClick={() => setDraft(null)}
+        onDoubleClick={() => {
+          setDraft(null)
+          setPen([])
+        }}
         onContextMenu={(e) => e.preventDefault()}
       >
         <defs>
@@ -444,9 +557,13 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
         {cursor ? `x ${fmtIn(cursor.x)}  y ${fmtIn(cursor.y)}` : ' '}
         <span>{Math.round((zoom / 96) * 100)}%</span>
       </div>
-      {drawing && (tool === 'line' || tool === 'curve') && (
+      {drawing && (tool === 'line' || tool === 'curve' || tool === 'pen') && (
         <div className="canvas-hint">
-          {tool === 'curve'
+          {tool === 'pen'
+            ? !pen.length
+              ? 'Click for a corner, or press and drag to pull out Bézier handles'
+              : 'Click or drag the next point · Alt-drag = cusp · ends on lines or the first point · Enter/Esc to stop'
+            : tool === 'curve'
             ? !draft
               ? 'Click to start a curve'
               : !draft.p1

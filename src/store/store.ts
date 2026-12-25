@@ -3,7 +3,7 @@ import { newProject, starterLibrary, uid } from '../model/defaults'
 import type { GlassSheet, LeadLine, Project } from '../model/types'
 
 export type Mode = 'draw' | 'glass' | 'check' | 'seams' | 'layout' | 'print'
-export type Tool = 'select' | 'line' | 'curve' | 'pan' | 'image'
+export type Tool = 'select' | 'line' | 'curve' | 'pen' | 'pan' | 'image'
 
 type State = {
   project: Project
