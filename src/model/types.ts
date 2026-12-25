@@ -1,0 +1,97 @@
+/** All lengths are in inches. y grows downward (screen convention). */
+export type Pt = { x: number; y: number }
+
+export type LeadLine = {
+  id: string
+  p0: Pt
+  p1: Pt
+  /** When both control points are present the line is a cubic Bézier curve. */
+  c1?: Pt
+  c2?: Pt
+}
+
+export type TraceImage = {
+  dataUrl: string
+  x: number
+  y: number
+  width: number
+  /** natural aspect ratio height / width */
+  aspect: number
+  opacity: number
+  visible: boolean
+  locked: boolean
+}
+
+export type PieceAssignment = {
+  id: string
+  /** A point inside the piece; the piece containing it receives this assignment. */
+  seed: Pt
+  glassId?: string
+  /** Desired grain direction in panel coordinates, degrees (0 = horizontal). */
+  grainAngle?: number
+}
+
+export type SeamMethod = 'foil' | 'came'
+
+export type SeamSettings = {
+  method: SeamMethod
+  foilGap: number
+  cameHeart: number
+  borderInset: number
+}
+
+export type LayoutSettings = {
+  cuttingRoom: number
+  edgeTrim: number
+  minScrap: number
+  allowRotation: boolean
+}
+
+export type CheckSettings = {
+  minArea: number
+  minWidth: number
+  maxCurveDepth: number
+}
+
+export type Project = {
+  id: string
+  name: string
+  width: number
+  height: number
+  lines: LeadLine[]
+  assignments: PieceAssignment[]
+  trace?: TraceImage
+  seams: SeamSettings
+  layout: LayoutSettings
+  checks: CheckSettings
+  createdAt: number
+  updatedAt: number
+}
+
+export const GLASS_TYPES = [
+  'cathedral',
+  'opalescent',
+  'streaky',
+  'wispy',
+  'textured',
+  'iridescent',
+  'mirror',
+  'other',
+] as const
+export type GlassType = (typeof GLASS_TYPES)[number]
+
+export type Grain = 'none' | 'horizontal' | 'vertical'
+
+export type GlassSheet = {
+  id: string
+  name: string
+  color: string
+  type: GlassType
+  width: number
+  height: number
+  quantity: number
+  grain: Grain
+  photo?: string
+  isScrap?: boolean
+  notes?: string
+}

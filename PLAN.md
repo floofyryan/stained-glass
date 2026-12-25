@@ -1,0 +1,178 @@
+# Glass Studio — Plan
+
+A stained glass design app that runs entirely in the browser (React + TypeScript +
+Vite). No server, no accounts. **All measurements are in inches.**
+
+## Goals
+
+Built for a hobbyist whose glass is mostly 4 × 6 in sheets in mixed colours and types.
+
+1. **Draw** – panel size, straight and curved lead lines, snapping, undo/redo,
+   zoom/pan, trace image underlay.
+2. **Pieces** – detect every closed region as a numbered piece; highlight gaps and
+   dangling lines.
+3. **Glass library** – sheets with photo, colour, type, size, quantity, grain. Assign
+   glass to pieces; preview the panel lit from behind.
+4. **Cuttability checks** – deep inside curves, thin points, tiny pieces, pieces too
+   big for any owned sheet, islands. Suggest split lines (one click to apply).
+5. **Seams** – copper foil or lead came with adjustable gaps; cutting pieces shrink
+   so the finished panel keeps its size.
+6. **Sheet layout** – nest cutting pieces on actual sheets, respecting grain and
+   cutting room. Report shortfalls; save usable scraps back to the library.
+7. **Print** – full-size numbered pattern and cut-apart templates tiled on letter
+   paper with alignment marks and a 1 in test square. Export SVG and PDF.
+8. **Projects** – saved locally (IndexedDB); export/import JSON for backup.
+
+Build order follows the list above, committing after each working feature.
+
+## Architecture
+
+```
+src/
+  geometry/      pure, framework-free, unit-tested
+    vec.ts         points & vector maths
+    bezier.ts      cubic curves: flatten, split, nearest point
+    polygon.ts     area, contains, distance, hull, min-area rect, ray cast
+    regions.ts     planar-graph piece detection, gaps, dangling lines
+    offset.ts      per-edge polygon offset (inward) with self-intersection cleanup
+    seams.ts       finished pieces → cutting pieces
+    checks.ts      cuttability analysis + split suggestions
+    nesting.ts     raster nesting on sheets, grain, cutting room, shortfall
+    scraps.ts      maximal free rectangles → reusable scraps
+  print/         tiling, SVG pages, PDF (jsPDF, vector)
+  model/         types, defaults, samples, units (fraction parsing/formatting)
+  store/         zustand store, undo/redo history, IndexedDB persistence
+  ui/            React components (canvas, panels, dialogs)
+```
+
+The geometry layer is pure functions over plain data so it can be tested
+exhaustively with Vitest; the UI derives everything (pieces, cutting pieces,
+issues, layouts) from the project document with memoisation.
+
+## Data model
+
+```ts
+type Pt = { x: number; y: number }           // inches, y grows downward
+
+type LeadLine = {
+  id: string
+  p0: Pt; p1: Pt                             // endpoints
+  c1?: Pt; c2?: Pt                           // present → cubic Bézier curve
+}
+
+type TraceImage = {
+  dataUrl: string; x: number; y: number;     // top-left in panel inches
+  width: number;                             // displayed width in inches
+  opacity: number; visible: boolean; locked: boolean
+}
+
+type PieceAssignment = {                     // survives re-detection of pieces:
+  id: string                                 // the piece containing `seed`
+  seed: Pt                                   // receives this glass / grain
+  glassId?: string
+  grainAngle?: number                        // degrees, panel coordinates
+}
+
+type SeamSettings = {
+  method: 'foil' | 'came'
+  foilGap: number                            // glass-to-glass gap, foil (1/32)
+  cameHeart: number                          // glass-to-glass gap, came (1/16)
+  borderInset: number                        // finished edge → glass edge (1/16)
+}
+
+type LayoutSettings = {
+  cuttingRoom: number                        // space between pieces on a sheet (1/8)
+  edgeTrim: number                           // keep-out at sheet edges (1/16)
+  minScrap: number                           // smallest scrap side worth keeping (1.5)
+  allowRotation: boolean                     // for sheets without grain
+}
+
+type CheckSettings = {
+  minArea: number                            // sq in (0.5)
+  minWidth: number                           // in (0.375)
+  maxCurveDepth: number                      // inside-curve depth / mouth width (0.6)
+}
+
+type Project = {
+  id: string; name: string
+  width: number; height: number              // finished panel size
+  lines: LeadLine[]
+  assignments: PieceAssignment[]
+  trace?: TraceImage
+  seams: SeamSettings
+  layout: LayoutSettings
+  checks: CheckSettings
+  createdAt: number; updatedAt: number
+}
+
+type GlassType = 'cathedral' | 'opalescent' | 'streaky' | 'wispy' |
+                 'textured' | 'iridescent' | 'mirror' | 'other'
+
+type GlassSheet = {                          // the global library ("my sheets")
+  id: string; name: string
+  color: string                              // hex, used for preview
+  type: GlassType
+  width: number; height: number              // inches (default 4 × 6)
+  quantity: number
+  grain: 'none' | 'horizontal' | 'vertical'  // relative to width × height
+  photo?: string                             // downscaled data URL
+  isScrap?: boolean; notes?: string
+}
+```
+
+Derived (never stored):
+
+```ts
+type Piece = {
+  id: string; number: number                 // reading order (top→bottom, left→right)
+  outer: Pt[]; holes: Pt[][]                 // finished outline (flattened)
+  edgeKinds: ('border' | 'interior')[]       // per outer edge
+  area: number; label: Pt                    // label = pole of inaccessibility
+  assignment?: PieceAssignment
+}
+type CuttingPiece = { pieceId: string; outline: Pt[]; holes: Pt[][] }
+type Issue = { pieceId; kind: 'inside-curve'|'thin'|'tiny'|'too-big'|'island'|'sharp';
+               severity; message; at: Pt; split?: { a: Pt; b: Pt } }
+type Placement = { pieceId; sheetKey; x; y; rotation }   // on a physical sheet
+```
+
+## Key algorithms
+
+- **Piece detection** – flatten curves; add the panel border; split segments at all
+  intersections and at endpoints lying within 0.01 in of another segment; merge
+  vertices (union-find over a spatial hash); dedupe edges; iteratively prune
+  degree-1 vertices (→ dangling lines); trace faces of the half-edge structure;
+  positive-area faces are pieces; nested components become holes (islands).
+  Free endpoints within 0.25 in of other geometry are reported as **gaps**.
+- **Seams** – each piece edge is offset inward by half the seam gap (interior edges)
+  or by the border inset (panel-edge edges); adjacent offset lines are intersected
+  and inverted edges removed iteratively. The finished panel size is unchanged.
+- **Checks** – tiny: area/min width; inside curves: convex-hull pockets whose depth
+  ÷ mouth is large (split: from the deepest point straight across the piece);
+  thin points: boundary points close in space but far apart along the outline
+  (split across the neck); too big: min-area bounding rectangle vs every sheet,
+  honouring grain (split across the long axis); islands: holes (split: shortest
+  bridge to the outside).
+- **Sheet layout** – conservative raster nesting at 1/16 in: each orientation of a
+  cutting piece is rasterised exactly (interior cells + super-cover of edges), then
+  dilated by half the cutting room; bit-row (BigInt) collision tests; largest pieces
+  first, bottom-left placement across a glass's sheets; grain fixes rotation to
+  {θ, θ+180°}. Unplaced pieces → shortfall with the number of extra sheets needed.
+  Free space → maximal empty rectangles ≥ minimum scrap size.
+- **Print** – letter pages (8.5 × 11, 0.5 in margins) with 0.5 in overlap, crosshair
+  alignment marks in the overlap bands, page grid labels, and a 1 in test square on
+  every page. Templates: numbered cutting pieces packed onto pages. Same page model
+  renders to SVG (viewBox in inches) and to PDF (jsPDF, unit = in).
+
+## Testing
+
+Vitest suites for geometry: region detection (including Euler-formula property
+tests over random chords), seam gaps (measured distances between neighbouring
+cutting pieces and to the panel edge), sheet layout (bounds, exact pairwise
+clearance, grain), scraps, units, and print scale (SVG and PDF test squares measure
+exactly 1 in / 72 pt). Each UI feature is exercised in Chromium via Playwright.
+
+## Samples
+
+Three original designs: **Sunrise Window** (beginner, straight lines + one arc),
+**Tulip Garden** (intermediate, curves), **Lantern Rose** (complex, rings and arcs).
