@@ -1424,3 +1424,19 @@ button.danger-btn {
 .svg-options .radio-list + h3 {
   margin-top: 16px;
 }
+
+.app-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  background: var(--ink);
+  color: #fff;
+  padding: 10px 16px;
+  border-radius: 8px;
+  font-size: 14px;
+  max-width: min(520px, 90vw);
+  text-align: center;
+  z-index: 100;
+  cursor: pointer;
+}

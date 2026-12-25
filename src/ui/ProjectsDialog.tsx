@@ -9,19 +9,11 @@ import { deleteProject, flush, listProjects, saveLibrary, saveProject } from '..
 import { useStore } from '../store/store'
 import { InchInput } from './InchInput'
 import { Modal } from './Modal'
+import { saveFileOrWarn } from './save'
 
 const safeName = (s: string) => s.replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-') || 'glass-project'
 
-function downloadJson(name: string, data: unknown) {
-  const url = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' }))
-  const a = document.createElement('a')
-  a.href = url
-  a.download = name
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 2000)
-}
+const downloadJson = (name: string, data: unknown) => saveFileOrWarn(name, new Blob([JSON.stringify(data)], { type: 'application/json' }))
 
 function Thumb({ p, size = 96 }: { p: Project; size?: number }) {
   const s = size / Math.max(p.width, p.height)

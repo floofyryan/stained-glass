@@ -113,6 +113,26 @@ function useShortcuts() {
   }, [])
 }
 
+/** Messages from anywhere in the app (e.g. a save that could not happen). */
+function AppToast() {
+  const [msg, setMsg] = useState<string | null>(null)
+  useEffect(() => {
+    let t = 0
+    const on = (e: Event) => {
+      setMsg((e as CustomEvent<string>).detail)
+      clearTimeout(t)
+      t = window.setTimeout(() => setMsg(null), 6000)
+    }
+    window.addEventListener('gs-toast', on)
+    return () => window.removeEventListener('gs-toast', on)
+  }, [])
+  return msg ? (
+    <div className="app-toast" role="status" onClick={() => setMsg(null)}>
+      {msg}
+    </div>
+  ) : null
+}
+
 function GlassMode() {
   const { pieces, assigned } = usePieces()
   const active = useStore((s) => s.activeGlass)
@@ -230,6 +250,7 @@ export default function App() {
       {libOpen && <LibraryDialog onClose={() => setLibOpen(false)} />}
       {projectsOpen && <ProjectsDialog onClose={() => set({ projectsOpen: false })} />}
       {pendingSvg && <SvgImportDialog pending={pendingSvg} />}
+      <AppToast />
     </div>
   )
 }

@@ -5,19 +5,11 @@ import { useCutting, usePieces } from '../store/analysis'
 import { useStore } from '../store/store'
 import { leadWidth } from './glassLayers'
 import { InchInput } from './InchInput'
+import { hosted, saveFileOrWarn } from './save'
 
 const safeName = (s: string) => s.replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-') || 'glass-pattern'
 
-function download(name: string, blob: Blob) {
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = name
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 2000)
-}
+const download = saveFileOrWarn
 
 function PageThumb({ page, index }: { page: Page; index: number }) {
   const svg = useMemo(() => toSvg(page, { background: true }), [page])
@@ -134,16 +126,19 @@ export function PrintMode() {
               {withPattern && withTemplates ? ` (${patternPages} pattern, ${pages.length - patternPages} templates)` : ''}
             </span>
           </div>
-          <button className="primary wide" disabled={!pages.length} onClick={print}>
-            Print…
-          </button>
-          <button className="wide" disabled={!pages.length || busy} onClick={pdf}>
+          {!hosted && (
+            <button className="primary wide" disabled={!pages.length} onClick={print}>
+              Print…
+            </button>
+          )}
+          <button className={hosted ? 'primary wide' : 'wide'} disabled={!pages.length || busy} onClick={pdf}>
             {busy ? 'Making PDF…' : 'Download PDF'}
           </button>
           <div className="btn-pair">
             <button onClick={svgPattern}>Pattern SVG</button>
             <button onClick={svgTemplates}>Templates SVG</button>
           </div>
+          {hosted && <p className="hint">Save the PDF, then print it from your PDF viewer.</p>}
           <p className="hint">Print at 100% or “Actual size”, not “Fit to page”. Check that the square on each page measures 1 in before you cut.</p>
           {warnings.map((w) => (
             <p key={w} className="warn-text">

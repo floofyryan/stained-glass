@@ -145,6 +145,7 @@ export function LibraryDialog({ onClose }: { onClose: () => void }) {
   const { setLibrary } = useStore.getState()
   const [editing, setEditing] = useState<GlassSheet | null>(null)
   const [filter, setFilter] = useState('')
+  const [deleting, setDeleting] = useState<string | null>(null)
 
   if (editing)
     return (
@@ -205,12 +206,20 @@ export function LibraryDialog({ onClose }: { onClose: () => void }) {
               <button className="link" onClick={() => setEditing({ ...g, id: uid('g_'), name: g.name + ' copy' })}>
                 Duplicate
               </button>
-              <button
-                className="link danger"
-                onClick={() => confirm(`Delete “${g.name}” from your library?`) && setLibrary((l) => l.filter((x) => x.id !== g.id))}
-              >
-                Delete
-              </button>
+              {deleting === g.id ? (
+                <>
+                  <button className="link danger" onClick={() => setLibrary((l) => l.filter((x) => x.id !== g.id))}>
+                    Really delete?
+                  </button>
+                  <button className="link" onClick={() => setDeleting(null)}>
+                    Keep
+                  </button>
+                </>
+              ) : (
+                <button className="link danger" onClick={() => setDeleting(g.id)}>
+                  Delete
+                </button>
+              )}
             </div>
           </div>
         ))}

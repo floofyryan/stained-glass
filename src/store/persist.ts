@@ -84,7 +84,7 @@ export async function initPersistence() {
     set({ loaded: true, saveState: 'saved' })
   } catch (e) {
     console.warn('Could not open local storage', e)
-    set({ loaded: true, saveState: 'error' })
+    set({ loaded: true, saveState: 'error', projectsOpen: true })
   }
 
   // autosave

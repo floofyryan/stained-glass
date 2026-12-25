@@ -23,6 +23,7 @@ export function DrawPanel() {
   const gridSize = useStore((s) => s.gridSize)
   const showNumbers = useStore((s) => s.showNumbers)
   const { update, set, focusOn, deleteLines } = useStore.getState()
+  const [scaleTo, setScaleTo] = useState<number | null>(null)
   const { pieces, gaps, looseEnds, dangling } = usePieces()
   const tool = useStore((s) => s.tool)
   const symmetry = useStore((s) => s.symmetry)
@@ -103,17 +104,33 @@ export function DrawPanel() {
         </div>
         <div className="row small">
           <button onClick={() => resize(project.height, project.width, false)}>Swap</button>
-          <button
-            title="Scale the drawing to a new size"
-            onClick={() => {
-              const s = prompt('Scale design to new width (inches):', String(project.width))
-              const w = s ? Number(s) : NaN
-              if (w > 0) resize(w, (project.height * w) / project.width, true)
-            }}
-          >
+          <button title="Scale the drawing to a new size" onClick={() => setScaleTo(scaleTo === null ? project.width : null)}>
             Scale design…
           </button>
         </div>
+        {scaleTo !== null && (
+          <>
+            <div className="row">
+              <label>New width</label>
+              <InchInput value={scaleTo} min={1} max={120} onChange={setScaleTo} />
+            </div>
+            <p className="hint">
+              Height becomes {fmtIn((project.height * scaleTo) / project.width)}. Lines and glass scale with it.
+            </p>
+            <div className="row small">
+              <button
+                className="primary"
+                onClick={() => {
+                  resize(scaleTo, (project.height * scaleTo) / project.width, true)
+                  setScaleTo(null)
+                }}
+              >
+                Scale
+              </button>
+              <button onClick={() => setScaleTo(null)}>Cancel</button>
+            </div>
+          </>
+        )}
       </section>
 
       <section>
