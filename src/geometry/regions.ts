@@ -1,6 +1,7 @@
 import polylabel from 'polylabel'
 import type { LeadLine, PieceAssignment, Pt } from '../model/types'
 import { flattenLine } from './bezier'
+import { flattenLoops } from './loops'
 import { area, bbox, distToPolyBoundary, pointInPolygon, pointInShape, signedArea, simplifyPoly, type Poly } from './polygon'
 import { closestOnSegment, dist, segmentIntersection } from './vec'
 
@@ -117,8 +118,7 @@ export function detectPieces(width: number, height: number, lines: LeadLine[], o
   const segs: Seg[] = []
   const outline = opts.outline && opts.outline.length ? opts.outline : null
   // the outline flattened exactly as its segments are, so border edges lie on it
-  const outlinePoly: Pt[] = []
-  if (outline) for (const l of outline) outlinePoly.push(...flattenLine(l, flatTol).slice(0, -1))
+  const outlinePolys = outline ? flattenLoops(outline, flatTol) : []
   for (const l of [...(outline ?? panelBorder(width, height)), ...lines]) {
     const pts = flattenLine(l, flatTol)
     for (let i = 0; i + 1 < pts.length; i++) {
@@ -319,7 +319,7 @@ export function detectPieces(width: number, height: number, lines: LeadLine[], o
   const outerFaces = faces.filter((f) => f.area <= eps && f.verts.length > 0)
   const borderComp = vertexOf.size ? compUf.find(vid(segPointIdx[0][0])) : -1
 
-  const inPanel = (p: Pt) => (outline ? pointInPolygon(p, outlinePoly) : p.x > -tol && p.y > -tol && p.x < width + tol && p.y < height + tol)
+  const inPanel = (p: Pt) => (outline ? outlinePolys.some((q) => pointInPolygon(p, q)) : p.x > -tol && p.y > -tol && p.x < width + tol && p.y < height + tol)
   const holesOf = new Map<Face, Poly[]>()
   for (const of of outerFaces) {
     const comp = compUf.find(of.verts[0])
@@ -345,7 +345,7 @@ export function detectPieces(width: number, height: number, lines: LeadLine[], o
     t: Math.abs(p.y) <= tol,
     b: Math.abs(p.y - height) <= tol,
   })
-  const onOutline = (p: Pt) => distToPolyBoundary(p, outlinePoly) <= tol
+  const onOutline = (p: Pt) => outlinePolys.some((q) => distToPolyBoundary(p, q) <= tol)
   const kindOf = (a: Pt, b: Pt): EdgeKind => {
     if (outline) return onOutline(a) && onOutline(b) && onOutline({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }) ? 'border' : 'interior'
     const sa = onSide(a)

@@ -309,7 +309,7 @@ export function toEdge(a: Pt, b: Pt, panel: Panel): Pt {
   let travelled = 0
   // every crossing along the ray, so a start outside a concave part still works
   for (let k = 0; k < 8; k++) {
-    const h = rayCast(from, { x: dx / len, y: dy / len }, [panel.poly], 1e-7)
+    const h = rayCast(from, { x: dx / len, y: dy / len }, panel.polys, 1e-7)
     if (!h) break
     travelled += h.t
     hits.push({ point: h.point, t: travelled })
@@ -341,7 +341,7 @@ function shapedCopies(lines: LeadLine[], ms: Affine[], panel: Panel, existing: L
  */
 export function clipLinesToPanel(lines: LeadLine[], panel: Panel, keep: 'inside' | 'outside', id: IdFn): LeadLine[] {
   if (panel.rect) return clipLinesToRect(lines, { x0: 0, y0: 0, x1: panel.width, y1: panel.height }, keep, id)
-  const inside = (p: Pt) => pointInPolygon(p, panel.poly)
+  const inside = (p: Pt) => panel.polys.some((q) => pointInPolygon(p, q))
   const out: LeadLine[] = []
   for (const l of lines) {
     const approxLen = Math.hypot(l.p1.x - l.p0.x, l.p1.y - l.p0.y) + (l.c1 ? Math.hypot(l.c1.x - l.p0.x, l.c1.y - l.p0.y) + Math.hypot(l.p1.x - l.c2!.x, l.p1.y - l.c2!.y) : 0)
@@ -580,7 +580,7 @@ export function addBorder(
 export function refitLines(lines: LeadLine[], from: Panel, to: Panel, id: IdFn): LeadLine[] {
   const onOld = (p: Pt) => edgeDist(from, p).d < 1e-4
   const onNew = (p: Pt) => edgeDist(to, p).d < 1e-4
-  const inNew = (p: Pt) => (to.rect ? p.x > 0 && p.y > 0 && p.x < to.width && p.y < to.height : pointInPolygon(p, to.poly))
+  const inNew = (p: Pt) => (to.rect ? p.x > 0 && p.y > 0 && p.x < to.width && p.y < to.height : to.polys.some((q) => pointInPolygon(p, q)))
   const stretched = lines.map((l) => {
     if (isCurve(l)) return l
     let c = l

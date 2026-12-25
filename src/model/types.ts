@@ -61,7 +61,9 @@ export type CheckSettings = {
 export type V3 = [number, number, number]
 /** One flat face of a 3D object: where it sits in the net, and in 3D (y up). Corners in the same order. */
 export type ObjectFace = { name: string; net: Pt[]; xyz: V3[] }
-export type ObjectKind = 'box' | 'lantern' | 'lampshade' | 'pyramid' | 'terrarium'
+export type ObjectKind = 'box' | 'lantern' | 'lampshade' | 'pyramid' | 'terrarium' | 'custom'
+/** custom objects: a ring of the footprint, scaled about its centre, at a height above the base */
+export type ObjectTier = { height: number; scale: number; /** degrees the ring is turned; rings turned against the one below split their sides into triangles */ twist?: number }
 export type ObjectParams = {
   kind: ObjectKind
   /** box: width; others: width of each side at the bottom (in) */
@@ -79,6 +81,10 @@ export type ObjectParams = {
   top: boolean
   /** a bottom or base face */
   bottom: boolean
+  /** custom: the shape seen from above (in, x right, y towards the front), any simple polygon */
+  footprint?: Pt[]
+  /** custom: rings above the base (which is the footprint at height 0), lowest first; roofHeight adds a point above the last */
+  tiers?: ObjectTier[]
 }
 export type Object3D = { params: ObjectParams; faces: ObjectFace[] }
 /** A piece of a custom outline: straight, or cubic with c1/c2. */

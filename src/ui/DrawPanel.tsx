@@ -61,7 +61,7 @@ export function DrawPanel() {
               object: {
                 ...p.shape.object,
                 faces: p.shape.object.faces.map((fc) => ({ ...fc, net: fc.net.map((q) => f(q)), xyz: fc.xyz.map((q) => q.map((c) => c * sx) as typeof q) })),
-                params: { ...p.shape.object.params, width: p.shape.object.params.width * sx, depth: p.shape.object.params.depth * sx, height: p.shape.object.params.height * sx, topWidth: p.shape.object.params.topWidth * sx, roofHeight: p.shape.object.params.roofHeight * sx },
+                params: { ...p.shape.object.params, ...(p.shape.object.params.footprint ? { footprint: p.shape.object.params.footprint.map((q) => ({ x: q.x * sx, y: q.y * sx })) } : {}), ...(p.shape.object.params.tiers ? { tiers: p.shape.object.params.tiers.map((t) => ({ ...t, height: t.height * sx })) } : {}), width: p.shape.object.params.width * sx, depth: p.shape.object.params.depth * sx, height: p.shape.object.params.height * sx, topWidth: p.shape.object.params.topWidth * sx, roofHeight: p.shape.object.params.roofHeight * sx },
               },
             }
           : {}),

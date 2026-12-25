@@ -7,6 +7,8 @@
 import type { LeadLine, PanelShape, Pt } from '../model/types'
 import { flattenLine, nearestOnLine } from './bezier'
 import { pointInPolygon, signedArea } from './polygon'
+import { flattenLoops, outlineLoops } from './loops'
+export { flattenLoops, outlineLoops }
 
 export type Panel = {
   width: number
@@ -16,8 +18,10 @@ export type Panel = {
   rect: boolean
   /** the outline as a closed loop of lines */
   lines: LeadLine[]
-  /** the outline flattened finely, for inside tests */
+  /** the outline flattened finely, for inside tests (the first loop) */
   poly: Pt[]
+  /** every loop of the outline flattened: one, or several for a 3D object laid out in separate parts */
+  polys: Pt[][]
   /** fixed seams inside the panel (the folds of a 3D object's net) */
   folds: LeadLine[]
 }
@@ -217,10 +221,9 @@ export function panelOf(width: number, height: number, shape?: PanelShape): Pane
   if (hit) return hit
   const rect = !shape || shape.kind === 'rect'
   const lines = outlineLines(width, height, shape).map((l, i) => ({ ...l, id: `${OUTLINE}${i}` }))
-  const poly: Pt[] = []
-  for (const l of lines) poly.push(...flattenLine(l, 2e-4).slice(0, -1))
+  const polys = flattenLoops(lines)
   const folds = (shape?.kind === 'custom' ? (shape.folds ?? []) : []).map((l, i) => ({ ...l, id: `__fold${i}` }))
-  const panel = { width, height, shape: shape ?? { kind: 'rect' as const }, rect, lines, poly, folds }
+  const panel = { width, height, shape: shape ?? { kind: 'rect' as const }, rect, lines, poly: polys[0] ?? [], polys, folds }
   if (cache.size > 50) cache.clear()
   cache.set(key, panel)
   return panel
@@ -228,7 +231,12 @@ export function panelOf(width: number, height: number, shape?: PanelShape): Pane
 
 export function insidePanel(panel: Panel, p: Pt): boolean {
   if (panel.rect) return p.x > 0 && p.y > 0 && p.x < panel.width && p.y < panel.height
-  return pointInPolygon(p, panel.poly)
+  return inLoops(p, panel.polys)
+}
+
+/** Inside any of the loops (they never overlap or nest). */
+export function inLoops(p: Pt, polys: Pt[][]): boolean {
+  return polys.some((q) => pointInPolygon(p, q))
 }
 
 /** Distance from p to the panel's edge, and the nearest point on it. */
@@ -245,9 +253,13 @@ export function nearestOnEdge(panel: Panel, p: Pt): { point: Pt; d: number } {
 export function outlinePath(lines: Omit<LeadLine, 'id'>[]): string {
   if (!lines.length) return ''
   const f = (v: number) => +v.toFixed(5)
-  let d = `M${f(lines[0].p0.x)} ${f(lines[0].p0.y)}`
-  for (const l of lines) d += l.c1 ? `C${f(l.c1.x)} ${f(l.c1.y)} ${f(l.c2!.x)} ${f(l.c2!.y)} ${f(l.p1.x)} ${f(l.p1.y)}` : `L${f(l.p1.x)} ${f(l.p1.y)}`
-  return d + 'Z'
+  let d = ''
+  for (const loop of outlineLoops(lines)) {
+    d += `M${f(loop[0].p0.x)} ${f(loop[0].p0.y)}`
+    for (const l of loop) d += l.c1 ? `C${f(l.c1.x)} ${f(l.c1.y)} ${f(l.c2!.x)} ${f(l.c2!.y)} ${f(l.p1.x)} ${f(l.p1.y)}` : `L${f(l.p1.x)} ${f(l.p1.y)}`
+    d += 'Z'
+  }
+  return d
 }
 
 // ---------------------------------------------------------------------------
@@ -259,7 +271,7 @@ function looseRing(lines: Omit<LeadLine, 'id'>[], id: () => string): Panel {
   const ls = lines.map((l) => ({ ...l, id: id() }))
   const poly: Pt[] = []
   for (const l of ls) poly.push(...flattenLine(l, 2e-4).slice(0, -1))
-  return { width: 0, height: 0, shape: { kind: 'rect' }, rect: false, lines: ls, poly, folds: [] }
+  return { width: 0, height: 0, shape: { kind: 'rect' }, rect: false, lines: ls, poly, polys: [poly], folds: [] }
 }
 
 const snapTo = (lines: LeadLine[], p: Pt) => {

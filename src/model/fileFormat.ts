@@ -132,7 +132,7 @@ function readShape(v: unknown, width: number, height: number): PanelShape | unde
   return s
 }
 
-const OBJECT_KINDS: ObjectKind[] = ['box', 'lantern', 'lampshade', 'pyramid', 'terrarium']
+const OBJECT_KINDS: ObjectKind[] = ['box', 'lantern', 'lampshade', 'pyramid', 'terrarium', 'custom']
 
 function readObject(v: unknown): Object3D | undefined {
   if (!isObj(v) || !isObj(v.params) || !Array.isArray(v.faces)) return undefined
@@ -149,6 +149,16 @@ function readObject(v: unknown): Object3D | undefined {
     top: q.top === true,
     bottom: q.bottom === true,
   }
+  if (Array.isArray(q.footprint)) {
+    const fp = q.footprint.slice(0, 64).map(pt)
+    if (fp.length >= 3 && fp.every((x) => !!x)) params.footprint = fp as Pt[]
+  }
+  if (Array.isArray(q.tiers))
+    params.tiers = q.tiers
+      .slice(0, 32)
+      .filter(isObj)
+      .map((t) => ({ height: num(t.height, 1, 0, 240), scale: num(t.scale, 1, 0.05, 20) }))
+  if (params.kind === 'custom' && !params.footprint) return undefined
   const v3 = (a: unknown): V3 | null => (Array.isArray(a) && a.length === 3 && a.every((x) => typeof x === 'number' && Number.isFinite(x)) ? [a[0], a[1], a[2]] : null)
   const faces: ObjectFace[] = []
   for (const f of v.faces) {

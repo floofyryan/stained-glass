@@ -1,16 +1,17 @@
 import { useMemo, useState } from 'react'
-import { buildObject, defaultParams, OBJECT_LABELS } from '../geometry/object3d'
+import { buildObject, defaultParams, OBJECT_LABELS, toCustom } from '../geometry/object3d'
 import { outlinePath } from '../geometry/outline'
 import { newProject } from '../model/defaults'
 import type { ObjectKind, ObjectParams, Project } from '../model/types'
 import { fmtIn } from '../model/units'
+import { CustomObjectEditor } from './CustomObjectEditor'
 import { InchInput } from './InchInput'
 import { Modal } from './Modal'
 import { Viewer3D } from './Viewer3D'
 
-const KINDS: ObjectKind[] = ['box', 'lantern', 'lampshade', 'pyramid', 'terrarium']
+const KINDS: ObjectKind[] = ['box', 'lantern', 'lampshade', 'pyramid', 'terrarium', 'custom']
 
-/** Make a new 3D object project: choose a form, set its sizes, see it folded and flat. */
+/** Make (or resize) a 3D object: choose a form or design your own, see it folded and flat. */
 export function ObjectDialog({ onCreate, onClose, initial }: { onCreate: (p: Project) => void; onClose: () => void; initial?: ObjectParams }) {
   const [p, setP] = useState<ObjectParams>(initial ?? defaultParams('lantern'))
   const [name, setName] = useState('')
@@ -30,72 +31,43 @@ export function ObjectDialog({ onCreate, onClose, initial }: { onCreate: (p: Pro
     const proj = newProject(name.trim() || OBJECT_LABELS[p.kind], b.width, b.height)
     onCreate({ ...proj, shape: b.shape })
   }
-  const pick = (k: ObjectKind) => setP(defaultParams(k))
+  const pick = (k: ObjectKind) => setP(k === 'custom' && p.kind !== 'custom' ? toCustom(p) : defaultParams(k))
+  const editing = !!initial
   return (
-    <Modal title="New 3D object" onClose={onClose} wide>
+    <Modal title={editing ? `${OBJECT_LABELS[p.kind]} sizes` : 'New 3D object'} onClose={onClose} wide>
       <div className="object-dialog">
         <div className="object-options">
-          <div className="seg object-kinds">
-            {KINDS.map((k) => (
-              <button key={k} className={p.kind === k ? 'active' : ''} onClick={() => pick(k)}>
-                {OBJECT_LABELS[k]}
-              </button>
-            ))}
-          </div>
-          <label className="row">
-            <span>Name</span>
-            <input value={name} placeholder={OBJECT_LABELS[p.kind]} onChange={(e) => setName(e.target.value)} />
-          </label>
-          {p.kind !== 'box' && (
+          {!editing && (
+            <div className="seg object-kinds">
+              {KINDS.map((k) => (
+                <button key={k} className={p.kind === k ? 'active' : ''} onClick={() => pick(k)} title={k === 'custom' ? 'Design your own: draw the footprint, then shape the sides row by row' : undefined}>
+                  {k === 'custom' ? 'Custom…' : OBJECT_LABELS[k]}
+                </button>
+              ))}
+            </div>
+          )}
+          {!editing && (
             <label className="row">
-              <span>Sides</span>
-              <input type="number" min={3} max={12} value={p.sides} onChange={(e) => set({ sides: Math.max(3, Math.min(12, Math.round(+e.target.value) || 3)) })} />
+              <span>Name</span>
+              <input value={name} placeholder={OBJECT_LABELS[p.kind]} onChange={(e) => setName(e.target.value)} />
             </label>
           )}
-          <div className="row">
-            <label>{p.kind === 'box' ? 'Width' : p.kind === 'lampshade' ? 'Side width at bottom' : 'Side width'}</label>
-            <InchInput value={p.width} min={0.5} max={40} onChange={(v) => set({ width: v })} />
-          </div>
-          {p.kind === 'box' && (
-            <div className="row">
-              <label>Depth</label>
-              <InchInput value={p.depth} min={0.5} max={40} onChange={(v) => set({ depth: v })} />
-            </div>
-          )}
-          {p.kind === 'lampshade' && (
-            <div className="row">
-              <label>Side width at top</label>
-              <InchInput value={p.topWidth} min={0.25} max={40} onChange={(v) => set({ topWidth: v })} />
-            </div>
-          )}
-          <div className="row">
-            <label>{p.kind === 'pyramid' ? 'Height to the tip' : 'Height'}</label>
-            <InchInput value={p.height} min={0.5} max={40} onChange={(v) => set({ height: v })} />
-          </div>
-          {p.kind === 'terrarium' && (
-            <div className="row">
-              <label>Roof height</label>
-              <InchInput value={p.roofHeight} min={0.25} max={40} onChange={(v) => set({ roofHeight: v })} />
-            </div>
-          )}
-          <label className="check">
-            <input type="checkbox" checked={p.bottom} onChange={(e) => set({ bottom: e.target.checked })} /> {p.kind === 'box' ? 'Bottom' : 'Base'}
-          </label>
-          {(p.kind === 'box' || p.kind === 'lantern' || p.kind === 'lampshade') && (
-            <label className="check">
-              <input type="checkbox" checked={p.top} onChange={(e) => set({ top: e.target.checked })} /> {p.kind === 'box' ? 'Lid' : 'Top'}
-            </label>
+          {p.kind === 'custom' ? (
+            <CustomObjectEditor p={p} onChange={set} />
+          ) : (
+            <TemplateFields p={p} set={set} onCustomise={() => setP(toCustom(p))} />
           )}
           {b && (
             <p className="hint">
-              {faces.length} faces, laid flat in a {fmtIn(b.width)} × {fmtIn(b.height)} panel. Fold lines are seams you solder; each face is designed in place and can be repeated on matching faces.
+              {faces.length} faces, laid flat in a {fmtIn(b.width)} × {fmtIn(b.height)} panel
+              {b.parts > 1 ? `, in ${b.parts} separate parts (it doesn't lie flat in one piece)` : ''}. Fold lines are seams you solder; each face is designed in place and can be repeated on matching faces.
             </p>
           )}
           {b?.overlaps && <p className="warn-text">Some faces overlap when laid flat. Try fewer sides or a lower height.</p>}
           {built.error && <p className="warn-text">{built.error}</p>}
           <div className="row">
             <button className="primary" disabled={!b || b.overlaps} onClick={create}>
-              Create {OBJECT_LABELS[p.kind].toLowerCase()}
+              {editing ? 'Apply' : `Create ${OBJECT_LABELS[p.kind].toLowerCase()}${p.kind === 'custom' ? ' shape' : ''}`}
             </button>
           </div>
         </div>
@@ -112,5 +84,58 @@ export function ObjectDialog({ onCreate, onClose, initial }: { onCreate: (p: Pro
         </div>
       </div>
     </Modal>
+  )
+}
+
+function TemplateFields({ p, set, onCustomise }: { p: ObjectParams; set: (patch: Partial<ObjectParams>) => void; onCustomise: () => void }) {
+  return (
+    <>
+      {p.kind !== 'box' && (
+        <label className="row">
+          <span>Sides</span>
+          <input type="number" min={3} max={12} value={p.sides} onChange={(e) => set({ sides: Math.max(3, Math.min(12, Math.round(+e.target.value) || 3)) })} />
+        </label>
+      )}
+      <div className="row">
+        <label>{p.kind === 'box' ? 'Width' : p.kind === 'lampshade' ? 'Side width at bottom' : 'Side width'}</label>
+        <InchInput value={p.width} min={0.5} max={40} onChange={(v) => set({ width: v })} />
+      </div>
+      {p.kind === 'box' && (
+        <div className="row">
+          <label>Depth</label>
+          <InchInput value={p.depth} min={0.5} max={40} onChange={(v) => set({ depth: v })} />
+        </div>
+      )}
+      {p.kind === 'lampshade' && (
+        <div className="row">
+          <label>Side width at top</label>
+          <InchInput value={p.topWidth} min={0.25} max={40} onChange={(v) => set({ topWidth: v })} />
+        </div>
+      )}
+      <div className="row">
+        <label>{p.kind === 'pyramid' ? 'Height to the tip' : 'Height'}</label>
+        <InchInput value={p.height} min={0.5} max={40} onChange={(v) => set({ height: v })} />
+      </div>
+      {p.kind === 'terrarium' && (
+        <div className="row">
+          <label>Roof height</label>
+          <InchInput value={p.roofHeight} min={0.25} max={40} onChange={(v) => set({ roofHeight: v })} />
+        </div>
+      )}
+      <label className="check">
+        <input type="checkbox" checked={p.bottom} onChange={(e) => set({ bottom: e.target.checked })} /> {p.kind === 'box' ? 'Bottom' : 'Base'}
+      </label>
+      {(p.kind === 'box' || p.kind === 'lantern' || p.kind === 'lampshade') && (
+        <label className="check">
+          <input type="checkbox" checked={p.top} onChange={(e) => set({ top: e.target.checked })} /> {p.kind === 'box' ? 'Lid' : 'Top'}
+        </label>
+      )}
+      <p className="hint">
+        Want a different footprint, more rows, a bell or a diamond pattern?{' '}
+        <button className="link" onClick={onCustomise}>
+          Customise this shape
+        </button>
+      </p>
+    </>
   )
 }

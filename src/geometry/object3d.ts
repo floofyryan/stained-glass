@@ -18,6 +18,7 @@ export const OBJECT_LABELS: Record<ObjectParams['kind'], string> = {
   lampshade: 'Lampshade',
   pyramid: 'Pyramid',
   terrarium: 'Terrarium',
+  custom: 'Custom',
 }
 
 export function defaultParams(kind: ObjectParams['kind']): ObjectParams {
@@ -32,7 +33,75 @@ export function defaultParams(kind: ObjectParams['kind']): ObjectParams {
       return { kind, width: 5, depth: 0, height: 5, sides: 4, topWidth: 0, roofHeight: 0, top: false, bottom: true }
     case 'terrarium':
       return { kind, width: 4, depth: 0, height: 5, sides: 6, topWidth: 0, roofHeight: 3, top: false, bottom: true }
+    case 'custom':
+      // a little house: a 5 × 4 footprint, walls, and a pointed roof
+      return toCustom({ kind: 'terrarium', width: 0, depth: 0, height: 4, sides: 4, topWidth: 0, roofHeight: 2.5, top: false, bottom: true, footprint: [P(0, 0), P(5, 0), P(5, 4), P(0, 4)] })
   }
+}
+
+/** Regular polygon footprint with sides of the given length, flat side at the front. */
+export function regularFootprint(n: number, side: number): Pt[] {
+  const R = side / (2 * Math.sin(Math.PI / n))
+  const off = Math.PI / 2 + Math.PI / n
+  const pts = Array.from({ length: n }, (_, k) => {
+    const a = off - (2 * Math.PI * k) / n
+    return P(R * Math.cos(a), R * Math.sin(a))
+  })
+  const mx = Math.min(...pts.map((q) => q.x))
+  const my = Math.min(...pts.map((q) => q.y))
+  return pts.map((q) => P(Math.round((q.x - mx) * 1e6) / 1e6, Math.round((q.y - my) * 1e6) / 1e6))
+}
+
+/** Any object as a custom one (footprint + tiers + roof), to start a shape of your own from. */
+export function toCustom(p: ObjectParams): ObjectParams {
+  if (p.kind === 'custom') return p
+  const n = Math.max(3, Math.min(12, Math.round(p.sides)))
+  const base = { ...p, kind: 'custom' as const, sides: n, topWidth: 0 }
+  switch (p.kind) {
+    case 'box':
+      return { ...base, footprint: [P(0, 0), P(p.width, 0), P(p.width, p.depth), P(0, p.depth)], tiers: [{ height: p.height, scale: 1 }], roofHeight: 0 }
+    case 'lantern':
+      return { ...base, footprint: regularFootprint(n, p.width), tiers: [{ height: p.height, scale: 1 }], roofHeight: 0 }
+    case 'lampshade':
+      return { ...base, footprint: regularFootprint(n, p.width), tiers: [{ height: p.height, scale: Math.max(0.05, p.topWidth / p.width) }], roofHeight: 0 }
+    case 'pyramid':
+      return { ...base, footprint: regularFootprint(n, p.width), tiers: [], roofHeight: p.height, top: false }
+    case 'terrarium':
+      return { ...base, footprint: p.footprint ?? regularFootprint(n, p.width), tiers: [{ height: p.height, scale: 1 }], roofHeight: p.roofHeight, top: false }
+  }
+}
+
+/** What's wrong with a custom shape, or null. */
+export function customProblem(p: ObjectParams): string | null {
+  const f = p.footprint ?? []
+  if (f.length < 3) return 'The footprint needs at least 3 corners.'
+  for (let i = 0; i < f.length; i++) {
+    const a = f[i]
+    const b = f[(i + 1) % f.length]
+    if (Math.hypot(b.x - a.x, b.y - a.y) < 0.1) return 'Two corners of the footprint are almost on top of each other.'
+    for (let j = i + 2; j < f.length; j++) {
+      if (i === 0 && j === f.length - 1) continue
+      if (segmentsCross(a, b, f[j], f[(j + 1) % f.length])) return 'The footprint crosses itself. Move a corner so its sides don’t cross.'
+    }
+  }
+  const t = p.tiers ?? []
+  if (!t.length && !(p.roofHeight > 0)) return 'Add a tier or a roof so the shape has some height.'
+  let h = 0
+  for (const x of t) {
+    if (!(x.height > h + 0.05)) return 'Each tier must be higher than the one below it.'
+    if (!(x.scale >= 0.05)) return 'A tier can’t shrink to nothing; use a roof for a point.'
+    h = x.height
+  }
+  return null
+}
+
+function segmentsCross(a: Pt, b: Pt, c: Pt, d: Pt): boolean {
+  const o = (p: Pt, q: Pt, r: Pt) => (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x)
+  const d1 = o(c, d, a)
+  const d2 = o(c, d, b)
+  const d3 = o(a, b, c)
+  const d4 = o(a, b, d)
+  return ((d1 > 1e-12 && d2 < -1e-12) || (d1 < -1e-12 && d2 > 1e-12)) && ((d3 > 1e-12 && d4 < -1e-12) || (d3 < -1e-12 && d4 > 1e-12))
 }
 
 // ---------------------------------------------------------------------------
@@ -62,7 +131,8 @@ export function faceNormal(ps: V3[]): V3 {
 // ---------------------------------------------------------------------------
 // solids: faces in 3D (y up) plus the tree they unfold along
 
-type Solid = { faces: { name: string; xyz: V3[] }[]; parent: number[] }
+/** faces, the tree to unfold them along, and other trees worth trying (custom shapes) */
+type Solid = { faces: { name: string; xyz: V3[] }[]; parent: number[]; alts?: number[][]; rows?: number[] }
 
 /** A ring of n points round the y axis at height y; the first side faces the viewer (+z). */
 function ring(n: number, sideWidth: number, y: number): V3[] {
@@ -79,6 +149,322 @@ function stripParents(first: number, n: number, parent: number[]) {
   const mid = Math.floor(n / 2)
   for (let k = 0; k < n; k++) parent[first + k] = k === mid ? -1 : k < mid ? first + k + 1 : first + k - 1
   return first + mid
+}
+
+/**
+ * A custom solid: the footprint at the base, each tier a copy of it scaled about
+ * its centre (and optionally turned), and an optional roof point. Between rings
+ * that aren't turned against each other every side is a flat trapezoid; between
+ * turned rings each side is split into two flat triangles. `parent` gives the
+ * preferred face to unfold each face from (the one below it in its column).
+ */
+function customSolid(p: ObjectParams): Solid {
+  const faces: Solid['faces'] = []
+  const parent: number[] = []
+  const add = (name: string, xyz: V3[], par: number) => {
+    faces.push({ name, xyz })
+    parent.push(par)
+    return faces.length - 1
+  }
+  let f = p.footprint ?? regularFootprint(6, 3)
+  // one winding for every footprint: clockwise in (x, z)
+  const area = f.reduce((s, a, i) => s + (a.x * f[(i + 1) % f.length].y - f[(i + 1) % f.length].x * a.y), 0)
+  if (area > 0) f = [...f].reverse()
+  const n = f.length
+  // centre: area centroid, so scaling keeps the shape centred
+  let cx = 0
+  let cy = 0
+  let A = 0
+  for (let i = 0; i < n; i++) {
+    const a = f[i]
+    const b = f[(i + 1) % n]
+    const c = a.x * b.y - b.x * a.y
+    A += c
+    cx += (a.x + b.x) * c
+    cy += (a.y + b.y) * c
+  }
+  cx /= 3 * A
+  cy /= 3 * A
+  const ringAt = (scale: number, y: number, deg: number) => {
+    const c = Math.cos((deg * Math.PI) / 180)
+    const sn = Math.sin((deg * Math.PI) / 180)
+    return f.map((q) => {
+      const x = (q.x - cx) * scale
+      const z = (q.y - cy) * scale
+      return v(x * c - z * sn, y, x * sn + z * c)
+    })
+  }
+  const tiers = p.tiers ?? []
+  const rings: V3[][] = [ringAt(1, 0, 0)]
+  const twist: number[] = [0]
+  for (const t of tiers) {
+    rings.push(ringAt(t.scale, t.height, t.twist ?? 0))
+    twist.push(t.twist ?? 0)
+  }
+  const bands = rings.length - 1
+  const tierName = (j: number) => (bands > 1 ? `, tier ${j + 1}` : '')
+  // for each band and side: the face on the bottom edge and the face on the top edge of that side
+  const lowFace: number[][] = []
+  const highFace: number[][] = []
+  // the faces of each side, for winding: which footprint edge they stand on
+  const sideOf = new Map<number, number>()
+  for (let j = 0; j < bands; j++) {
+    const R0 = rings[j]
+    const R1 = rings[j + 1]
+    const split = Math.abs(twist[j + 1] - twist[j]) > 1e-9
+    const lo: number[] = []
+    const hi: number[] = []
+    for (let k = 0; k < n; k++) {
+      const k1 = (k + 1) % n
+      const below = j > 0 ? highFace[j - 1][k] : -1
+      if (!split) {
+        const q = add(`Side ${k + 1}${tierName(j)}`, [R0[k], R0[k1], R1[k1], R1[k]], below)
+        lo.push(q)
+        hi.push(q)
+        sideOf.set(q, k)
+      } else {
+        // split along the shorter diagonal
+        const dA = vlen(vsub(R0[k], R1[k1]))
+        const dB = vlen(vsub(R0[k1], R1[k]))
+        let a: number
+        let b: number
+        if (dA <= dB) {
+          a = add(`Side ${k + 1}${tierName(j)} (lower)`, [R0[k], R0[k1], R1[k1]], below)
+          b = add(`Side ${k + 1}${tierName(j)} (upper)`, [R0[k], R1[k1], R1[k]], a)
+        } else {
+          a = add(`Side ${k + 1}${tierName(j)} (lower)`, [R0[k], R0[k1], R1[k]], below)
+          b = add(`Side ${k + 1}${tierName(j)} (upper)`, [R0[k1], R1[k1], R1[k]], a)
+        }
+        lo.push(a)
+        hi.push(b)
+        sideOf.set(a, k)
+        sideOf.set(b, k)
+      }
+    }
+    lowFace.push(lo)
+    highFace.push(hi)
+  }
+  const mid = Math.floor(n / 2)
+  const topRing = rings[rings.length - 1]
+  if (p.roofHeight > 0) {
+    const apex = v(0, (tiers.length ? tiers[tiers.length - 1].height : 0) + p.roofHeight, 0)
+    for (let k = 0; k < n; k++) {
+      const q = add(`Roof ${k + 1}`, [topRing[k], topRing[(k + 1) % n], apex], bands ? highFace[bands - 1][k] : -1)
+      sideOf.set(q, k)
+    }
+  } else if (p.top && bands) add('Top', [...topRing], highFace[bands - 1][mid])
+  if (p.bottom) add('Bottom', [...rings[0]], bands ? lowFace[0][mid] : faces.findIndex((x) => x.name === `Roof ${mid + 1}`))
+  // wind faces anticlockwise from outside: sides face away from the footprint, bottom down, top and roof up
+  faces.forEach((fc, i) => {
+    const nrm = faceNormal(fc.xyz)
+    let out: number
+    if (fc.name === 'Bottom') out = -nrm[1]
+    else if (fc.name === 'Top') out = nrm[1]
+    else {
+      // every side stands on (or hangs from) an edge of a ring; all rings run the same way round,
+      // so that edge, taken in ring order, says which way is out
+      const k = sideOf.get(i)!
+      const ks = fc.xyz.map((q) => q.map((x) => x.toFixed(9)).join(','))
+      const kk = (q: V3) => q.map((x) => x.toFixed(9)).join(',')
+      const ring = rings.find((r) => ks.includes(kk(r[k])) && ks.includes(kk(r[(k + 1) % n])))!
+      const a = ring[k]
+      const b = ring[(k + 1) % n]
+      out = nrm[0] * -(b[2] - a[2]) + nrm[2] * (b[0] - a[0])
+    }
+    if (out < 0) fc.xyz = [fc.xyz[0], ...fc.xyz.slice(1).reverse()]
+  })
+  // the other way up: columns hang down from the top row (or the roof), which suits shapes wider at the bottom
+  const hang = faces.map(() => -1)
+  const roofIdx = (k: number) => faces.findIndex((x) => x.name === `Roof ${k + 1}`)
+  for (let j = 0; j < bands; j++)
+    for (let k = 0; k < n; k++) {
+      const lo = lowFace[j][k]
+      const hi = highFace[j][k]
+      const above = j < bands - 1 ? lowFace[j + 1][k] : p.roofHeight > 0 ? roofIdx(k) : -1
+      hang[hi] = above
+      if (lo !== hi) hang[lo] = hi
+    }
+  faces.forEach((fc, i) => {
+    if (fc.name === 'Bottom') hang[i] = bands ? lowFace[0][mid] : roofIdx(mid)
+    if (fc.name === 'Top') hang[i] = highFace[bands - 1][mid]
+  })
+  // row by row: each row a strip round the ring, joined to the row below at its middle (lampshade patterns)
+  const rowsPref = faces.map(() => -1)
+  const chain = (order: number[], attach: number) => {
+    const m = Math.floor(order.length / 2)
+    order.forEach((f, i) => (rowsPref[f] = i === m ? attach : i < m ? order[i + 1] : order[i - 1]))
+    return order[m]
+  }
+  let below = -1
+  for (let j = 0; j < bands; j++) {
+    const order: number[] = []
+    for (let k = 0; k < n; k++) {
+      const lo = lowFace[j][k]
+      const hi = highFace[j][k]
+      // a split side runs upper, lower round the ring, so neighbours share an edge
+      if (lo === hi) order.push(lo)
+      else {
+        // put first whichever of the two shares an edge with the face before it
+        const prev = order[order.length - 1]
+        const shares = (x: number, y: number) => faces[x].xyz.filter((q) => faces[y].xyz.some((w) => vlen(vsub(q, w)) < 1e-9)).length >= 2
+        order.push(...(prev === undefined || shares(hi, prev) ? [hi, lo] : [lo, hi]))
+      }
+    }
+    const m = chain(order, below)
+    below = highFace[j][order.indexOf(m) >= 0 ? (sideOf.get(m) ?? mid) : mid]
+  }
+  if (p.roofHeight > 0) chain(Array.from({ length: n }, (_, k) => roofIdx(k)), bands ? highFace[bands - 1][mid] : -1)
+  faces.forEach((fc, i) => {
+    if (fc.name === 'Bottom') rowsPref[i] = bands ? lowFace[0][mid] : roofIdx(mid)
+    if (fc.name === 'Top') rowsPref[i] = highFace[bands - 1][mid]
+  })
+  return { faces, parent, alts: [hang], rows: rowsPref }
+}
+
+/**
+ * Lay faces flat one at a time, each turned out about an edge it shares with a
+ * face already placed, trying its preferred neighbour first and then any other,
+ * and keeping the first place where it overlaps nothing. Faces that fit nowhere
+ * go to their preferred neighbour (and the net is reported as overlapping).
+ */
+function unfoldGreedy(s: Solid, prefer: number[] = s.parent, strict = false): { net: Pt[][]; parts: number } {
+  s = { ...s, parent: prefer }
+  // which separate part of the layout each face is in
+  const part: number[] = s.faces.map(() => -1)
+  let parts = 0
+  const N = s.faces.length
+  const key = (a: V3) => a.map((x) => x.toFixed(6)).join(',')
+  const keys = s.faces.map((f) => f.xyz.map(key))
+  const edgeOwners = new Map<string, number[]>()
+  keys.forEach((ks, i) =>
+    ks.forEach((ka, j) => {
+      const kb = ks[(j + 1) % ks.length]
+      const e = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`
+      edgeOwners.set(e, [...(edgeOwners.get(e) ?? []), i])
+    }),
+  )
+  const neighbours = s.faces.map(() => new Set<number>())
+  for (const o of edgeOwners.values()) for (const a of o) for (const b of o) if (a !== b) neighbours[a].add(b)
+  const net: (Pt[] | null)[] = s.faces.map(() => null)
+  const boxes: ({ x0: number; y0: number; x1: number; y1: number } | null)[] = s.faces.map(() => null)
+  const shrink = (f: Pt[]) => {
+    const c = f.reduce((a, q) => P(a.x + q.x / f.length, a.y + q.y / f.length), P(0, 0))
+    return f.map((q) => P(c.x + (q.x - c.x) * 0.995, c.y + (q.y - c.y) * 0.995))
+  }
+  const box = (f: Pt[]) => ({ x0: Math.min(...f.map((q) => q.x)), y0: Math.min(...f.map((q) => q.y)), x1: Math.max(...f.map((q) => q.x)), y1: Math.max(...f.map((q) => q.y)) })
+  const fits = (f: Pt[], inPart: number) => {
+    const sf = shrink(f)
+    const b = box(sf)
+    for (let j = 0; j < N; j++) {
+      if (part[j] !== inPart) continue
+      const o = net[j]
+      const ob = boxes[j]
+      if (!o || !ob || ob.x1 < b.x0 || ob.x0 > b.x1 || ob.y1 < b.y0 || ob.y0 > b.y1) continue
+      if (polygonsOverlap(sf, shrink(o))) return false
+    }
+    return true
+  }
+  const placeAbout = (i: number, par: number): Pt[] | null => {
+    const pk = keys[par]
+    const cf = s.faces[i].xyz
+    const shared = cf.map((q, j) => ({ j, k: pk.indexOf(key(q)) })).filter((x) => x.k >= 0)
+    if (shared.length < 2) return null
+    const [u, w] = shared
+    const U = cf[u.j]
+    const W = cf[w.j]
+    const pu = net[par]![u.k]
+    const pw = net[par]![w.k]
+    const e3 = vnorm(vsub(W, U))
+    const ex = { x: pw.x - pu.x, y: pw.y - pu.y }
+    const el = Math.hypot(ex.x, ex.y)
+    const e2 = P(ex.x / el, ex.y / el)
+    const pf = net[par]!
+    const pc = pf.reduce((a, q) => P(a.x + q.x / pf.length, a.y + q.y / pf.length), P(0, 0))
+    let n2 = P(-e2.y, e2.x)
+    if ((pc.x - pu.x) * n2.x + (pc.y - pu.y) * n2.y > 0) n2 = P(-n2.x, -n2.y)
+    return cf.map((q) => {
+      const d = vsub(q, U)
+      const along = vdot(d, e3)
+      const h = vlen(vsub(d, vscale(e3, along)))
+      return P(pu.x + e2.x * along + n2.x * h, pu.y + e2.y * along + n2.y * h)
+    })
+  }
+  const put = (i: number, f: Pt[], inPart: number) => {
+    net[i] = f
+    part[i] = inPart
+    boxes[i] = box(shrink(f))
+  }
+  const putRoot = (i: number) => {
+    const ps = s.faces[i].xyz
+    const o = ps[0]
+    const ex = vnorm(vsub(ps[1], o))
+    const ey = vcross(ex, faceNormal(ps))
+    put(i, ps.map((q) => P(vdot(vsub(q, o), ex), vdot(vsub(q, o), ey))), parts++)
+  }
+  // root: the preferred root nearest the middle of the list
+  const roots = s.parent.map((p, i) => (p < 0 ? i : -1)).filter((i) => i >= 0)
+  const root = roots[Math.floor(roots.length / 2)] ?? 0
+  putRoot(root)
+  // breadth first from the root, preferred links first
+  let placed = 1
+  while (placed < N) {
+    let progress = false
+    for (let i = 0; i < N; i++) {
+      if (net[i]) continue
+      const pref = s.parent[i]
+      // strict: only the preferred neighbour (keeps rows whole), otherwise any placed neighbour will do
+      const options = [...(pref >= 0 && net[pref] ? [pref] : []), ...(strict ? [] : [...neighbours[i]].filter((j) => j !== pref && net[j]))]
+      if (!options.length) continue
+      let done = false
+      for (const par of options) {
+        const f = placeAbout(i, par)
+        if (f && fits(f, part[par])) {
+          put(i, f, part[par])
+          done = true
+          break
+        }
+      }
+      if (!done) continue
+      placed++
+      progress = true
+    }
+    if (!progress) {
+      // the next face fits nowhere: it starts a separate part of the layout (its preferred neighbour first in line)
+      const i = net.findIndex((x, k) => !x && net[s.parent[k]] !== undefined && s.parent[k] >= 0 && !!net[s.parent[k]])
+      const j = i >= 0 ? i : net.findIndex((x, k) => !x && [...neighbours[k]].some((q) => net[q]))
+      const k = j >= 0 ? j : net.findIndex((x) => !x)
+      putRoot(k)
+      placed++
+    }
+  }
+  return { net: packParts(net as Pt[][], part, parts), parts }
+}
+
+/** Lay the separate parts out in rows, each turned to its smallest box, a little apart. */
+function packParts(net: Pt[][], part: number[], parts: number): Pt[][] {
+  if (parts <= 1) return net
+  const GAP = 0.5
+  const groups = Array.from({ length: parts }, (_, k) => part.map((p, i) => (p === k ? i : -1)).filter((i) => i >= 0))
+  const tidied = groups.map((g) => ({ g, ...tidy(g.map((i) => net[i]), 0) }))
+  const total = tidied.reduce((a, t) => a + (t.width + GAP) * (t.height + GAP), 0)
+  const rowWidth = Math.max(Math.max(...tidied.map((t) => t.width)), Math.sqrt(total) * 1.15)
+  // tallest first, filling rows left to right
+  tidied.sort((a, b) => b.height - a.height)
+  const out: Pt[][] = net.map((f) => f)
+  let x = 0
+  let y = 0
+  let rowH = 0
+  for (const t of tidied) {
+    if (x > 0 && x + t.width > rowWidth) {
+      x = 0
+      y += rowH + GAP
+      rowH = 0
+    }
+    t.g.forEach((i, k) => (out[i] = t.net[k].map((q) => P(q.x + x, q.y + y))))
+    x += t.width + GAP
+    rowH = Math.max(rowH, t.height)
+  }
+  return out
 }
 
 function solidFor(p: ObjectParams): Solid {
@@ -228,12 +614,43 @@ function tidy(net: Pt[][], margin: number): { net: Pt[][]; width: number; height
   return { net: turned, width: r(Math.max(...xs) - mx + margin), height: r(Math.max(...ys) - my + margin) }
 }
 
-export type BuiltObject = { shape: PanelShape; width: number; height: number; overlaps: boolean }
+/** parts: how many separate pieces the layout is in (1 = all joined by folds) */
+export type BuiltObject = { shape: PanelShape; width: number; height: number; overlaps: boolean; parts: number }
+
+function tidyNoTurn(net: Pt[][]): { net: Pt[][]; width: number; height: number } {
+  const xs = net.flat().map((q) => q.x)
+  const ys = net.flat().map((q) => q.y)
+  const mx = Math.min(...xs)
+  const my = Math.min(...ys)
+  const r = (x: number) => Math.round(x * 1e9) / 1e9
+  return { net: net.map((f) => f.map((q) => P(r(q.x - mx), r(q.y - my)))), width: r(Math.max(...xs) - mx), height: r(Math.max(...ys) - my) }
+}
 
 /** Build an object's panel: the net outline, its fold lines and the 3D faces. */
 export function buildObject(p: ObjectParams): BuiltObject {
+  if (p.kind === 'custom') {
+    const err = customProblem(p)
+    if (err) throw new Error(err)
+    const solid = customSolid(p)
+    // lay it out each way; keep one without overlaps (the most compact), else the first
+    const prefs: [number[], boolean][] = [[solid.parent, false], ...(solid.alts ?? []).map((a): [number[], boolean] => [a, false])]
+    if (solid.rows) prefs.push([solid.rows, true])
+    const tries = prefs.map(([pref, strict]) => {
+      const u = unfoldGreedy(solid, pref, strict)
+      return { ...buildFrom(p, solid, u.net, u.parts > 1), parts: u.parts }
+    })
+    // one joined piece if possible; otherwise the tidiest: few parts in a small area
+    const score = (t: (typeof tries)[0]) => (t.overlaps ? 1e9 : 0) + (t.parts === 1 ? 0 : 1e6) + t.width * t.height * (1 + 0.25 * (t.parts - 1))
+    tries.sort((a, b) => score(a) - score(b))
+    return tries[0]
+  }
   const solid = solidFor(p)
-  const { net, width, height } = tidy(unfold(solid), 0)
+  return { ...buildFrom(p, solid, unfold(solid)), parts: 1 }
+}
+
+function buildFrom(p: ObjectParams, solid: Solid, flat: Pt[][], packed = false): Omit<BuiltObject, 'parts'> {
+  // a packed layout is already arranged; only move it to the origin
+  const { net, width, height } = packed ? tidyNoTurn(flat) : tidy(flat, 0)
   const faces: ObjectFace[] = solid.faces.map((f, i) => ({ name: f.name, xyz: f.xyz, net: net[i] }))
   // edges used by two faces are folds; the rest make the outline
   const ek = (a: Pt, b: Pt) => {
@@ -253,20 +670,27 @@ export function buildObject(p: ObjectParams): BuiltObject {
     }
   const folds = [...count.values()].filter((e) => e.n > 1).map((e) => ({ p0: e.a, p1: e.b }))
   const boundary = [...count.values()].filter((e) => e.n === 1)
-  // chain the boundary edges into one loop
+  // chain the boundary edges into loops (one per separate part)
   const path: { p0: Pt; p1: Pt }[] = []
   const left = [...boundary]
-  let cur = left.shift()!
-  path.push({ p0: cur.a, p1: cur.b })
   const same = (a: Pt, b: Pt) => Math.abs(a.x - b.x) < 1e-6 && Math.abs(a.y - b.y) < 1e-6
+  let broken = false
   while (left.length) {
-    const end = path[path.length - 1].p1
-    const i = left.findIndex((e) => same(e.a, end) || same(e.b, end))
-    if (i < 0) break
-    cur = left.splice(i, 1)[0]
-    path.push(same(cur.a, end) ? { p0: cur.a, p1: cur.b } : { p0: cur.b, p1: cur.a })
+    const first = left.shift()!
+    const loop = [{ p0: first.a, p1: first.b }]
+    while (!same(loop[loop.length - 1].p1, loop[0].p0)) {
+      const end = loop[loop.length - 1].p1
+      const i = left.findIndex((e) => same(e.a, end) || same(e.b, end))
+      if (i < 0) {
+        broken = true
+        break
+      }
+      const cur = left.splice(i, 1)[0]
+      loop.push(same(cur.a, end) ? { p0: cur.a, p1: cur.b } : { p0: cur.b, p1: cur.a })
+    }
+    path.push(...loop)
   }
-  let overlaps = left.length > 0
+  let overlaps = broken
   const shrink = (f: Pt[]) => {
     const c = f.reduce((a, q) => P(a.x + q.x / f.length, a.y + q.y / f.length), P(0, 0))
     return f.map((q) => P(c.x + (q.x - c.x) * 0.995, c.y + (q.y - c.y) * 0.995))
@@ -341,7 +765,7 @@ function affineFrom3(a: Pt, b: Pt, c: Pt, A: Pt, B: Pt, C: Pt): Affine {
 
 function facePanel(f: ObjectFace, id: IdFn): Panel {
   const lines: LeadLine[] = f.net.map((q, i) => ({ id: id(), p0: q, p1: f.net[(i + 1) % f.net.length] }))
-  return { width: 0, height: 0, shape: { kind: 'rect' }, rect: false, lines, poly: f.net, folds: [] }
+  return { width: 0, height: 0, shape: { kind: 'rect' }, rect: false, lines, poly: f.net, polys: [f.net], folds: [] }
 }
 
 const mapLine = (l: LeadLine, m: Affine, id: string): LeadLine => ({
@@ -458,4 +882,53 @@ export function faceRemap(old: Object3D, nu: Object3D) {
     return i >= 0 && maps[i] ? mapLine(l, maps[i]!, l.id) : null
   }
   return { point, line }
+}
+
+export type ProfileKind = 'drum' | 'empire' | 'bell' | 'dome' | 'tulip' | 'flare' | 'onion'
+export const PROFILE_LABELS: Record<ProfileKind, string> = {
+  drum: 'Drum',
+  empire: 'Empire (cone)',
+  bell: 'Bell',
+  dome: 'Dome',
+  tulip: 'Tulip',
+  flare: 'Flared',
+  onion: 'Onion',
+}
+
+/** Width at height t (0 = base, 1 = top), as a scale of the base, for each profile. */
+export function profileScale(kind: ProfileKind, t: number, top: number): number {
+  const lerp = 1 + (top - 1) * t
+  switch (kind) {
+    case 'drum':
+      return 1
+    case 'empire':
+      return lerp
+    case 'bell':
+      return top + (1 - top) * (1 - t) ** 2
+    case 'dome':
+      return top + (1 - top) * Math.cos((t * Math.PI) / 2)
+    case 'tulip':
+      return lerp + 0.35 * Math.sin(Math.PI * t)
+    case 'flare':
+      // narrow at the base, opening out towards the top (top > 1 makes the most sense)
+      return 1 + (top - 1) * t * t
+    case 'onion':
+      return lerp + 0.6 * Math.sin(Math.PI * Math.min(1, t * 1.25)) * (1 - t * 0.5)
+  }
+}
+
+/**
+ * Tiers that follow a lampshade profile: `rows` equal rows up to `height`, the
+ * top `topScale` times the base width. `diamond` turns every other ring by half
+ * a panel, so every row becomes a band of triangles.
+ */
+export function profileTiers(kind: ProfileKind, o: { rows: number; height: number; topScale: number; diamond: boolean; sides: number }): { height: number; scale: number; twist?: number }[] {
+  const rows = Math.max(1, Math.min(24, Math.round(o.rows)))
+  const top = kind === 'drum' ? 1 : Math.max(0.05, o.topScale)
+  return Array.from({ length: rows }, (_, i) => {
+    const t = (i + 1) / rows
+    const tier: { height: number; scale: number; twist?: number } = { height: Math.round(o.height * t * 1e4) / 1e4, scale: Math.max(0.05, Math.round(profileScale(kind, t, top) * 1e4) / 1e4) }
+    if (o.diamond && i % 2 === 0) tier.twist = Math.round((180 / o.sides) * 1e4) / 1e4
+    return tier
+  })
 }

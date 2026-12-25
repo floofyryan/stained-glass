@@ -1654,3 +1654,104 @@ button.danger-btn {
 .object-view {
   bottom: 62px;
 }
+
+/* ---- custom 3D shapes ---- */
+.custom-object {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.custom-object h4 {
+  margin: 4px 0;
+  font-size: 13px;
+}
+.footprint-svg {
+  display: block;
+  background: #fff;
+  border: 1px solid #ddd6c8;
+  border-radius: 8px;
+  touch-action: none;
+  max-width: 100%;
+  height: auto;
+}
+.fp-grid {
+  stroke: #eee8dc;
+  stroke-width: 1;
+}
+.fp-shape {
+  fill: #e8f1f4;
+  stroke: #2c2a28;
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+.fp-corner {
+  fill: #fff;
+  stroke: #2c2a28;
+  stroke-width: 2;
+  cursor: grab;
+}
+.fp-corner.sel,
+.fp-corner:focus {
+  fill: var(--accent, #2f6fd6);
+  outline: none;
+}
+.fp-add {
+  cursor: pointer;
+  opacity: 0.45;
+}
+.fp-add:hover {
+  opacity: 1;
+}
+.fp-add circle {
+  fill: #fff;
+  stroke: var(--accent, #2f6fd6);
+  stroke-width: 1.5;
+}
+.fp-add path {
+  stroke: var(--accent, #2f6fd6);
+  stroke-width: 1.6;
+}
+.fp-len {
+  font-size: 10px;
+  fill: #6b655c;
+  pointer-events: none;
+}
+.fp-starts {
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+}
+.fp-starts input[type='number'] {
+  width: 52px;
+}
+.tiers {
+  border-collapse: collapse;
+  font-size: 12px;
+  width: 100%;
+}
+.tiers th {
+  text-align: left;
+  font-weight: 600;
+  color: var(--muted, #6b655c);
+  padding: 2px 4px;
+}
+.tiers td {
+  padding: 2px 4px;
+}
+.tiers input {
+  width: 64px;
+}
+.profile-preview polygon {
+  fill: #e8f1f4;
+  stroke: #2c2a28;
+  stroke-width: 1.5;
+}
+.profile-preview line {
+  stroke: #2c2a28;
+  stroke-width: 0.8;
+  stroke-dasharray: 3 2;
+}
+.unit {
+  font-size: 12px;
+  color: var(--muted, #6b655c);
+}
