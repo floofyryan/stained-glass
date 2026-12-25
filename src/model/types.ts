@@ -51,6 +51,8 @@ export type CheckSettings = {
   minArea: number
   minWidth: number
   maxCurveDepth: number
+  /** straight lead runs at least this long that cross the panel edge to edge are flagged (in) */
+  hingeLength?: number
 }
 
 export type Project = {

@@ -785,3 +785,111 @@ h3 .right {
   justify-content: flex-end;
   gap: 8px;
 }
+
+/* ---- checks ---- */
+.check-fill {
+  fill: #e7f1e2;
+}
+.check-fill.warning {
+  fill: #fbe8c6;
+}
+.check-fill.error {
+  fill: #f6cfd2;
+}
+.check-fill.sel {
+  fill-opacity: 0.6;
+}
+.split-line {
+  stroke: var(--accent);
+  stroke-width: 2px;
+  stroke-dasharray: 5 4;
+  vector-effect: non-scaling-stroke;
+  opacity: 0.55;
+  pointer-events: none;
+}
+.split-line.sel {
+  opacity: 1;
+  stroke-width: 3px;
+}
+.issue-mark circle {
+  stroke: #fff;
+  stroke-width: 1.5px;
+  vector-effect: non-scaling-stroke;
+}
+.issue-mark.error circle {
+  fill: var(--bad);
+}
+.issue-mark.warning circle {
+  fill: var(--warn);
+}
+.issue-ring {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2px;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+.kind-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 8px 0;
+}
+.chip {
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 10px;
+  background: #fbe8c6;
+  color: #8a5a0c;
+}
+.chip.error {
+  background: #f6cfd2;
+  color: #93222d;
+}
+.issue-list {
+  max-height: 46vh;
+  overflow-y: auto;
+}
+.issue-card {
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--warn);
+  border-radius: 6px;
+  padding: 7px 9px;
+  margin-bottom: 6px;
+  background: #fff;
+  cursor: pointer;
+}
+.issue-card.error {
+  border-left-color: var(--bad);
+}
+.issue-card.sel {
+  border-color: var(--accent);
+  border-left-width: 3px;
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.issue-title {
+  font-weight: 600;
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.pnum {
+  background: var(--ink);
+  color: #fff;
+  border-radius: 9px;
+  font-size: 11px;
+  min-width: 20px;
+  text-align: center;
+  padding: 0 5px;
+}
+.issue-msg {
+  font-size: 12px;
+  color: var(--ink-2);
+  margin: 3px 0 4px;
+  line-height: 1.35;
+}
+.chip.structure {
+  background: #dbe7f6;
+  color: #22508d;
+}

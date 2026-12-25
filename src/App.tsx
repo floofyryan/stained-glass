@@ -9,6 +9,7 @@ import { usePieces } from './store/analysis'
 import { assignPiece } from './store/assign'
 import { LibraryDialog } from './ui/LibraryDialog'
 import { useState } from 'react'
+import { CheckMode } from './ui/CheckMode'
 
 const MODES: { id: Mode; label: string }[] = [
   { id: 'draw', label: 'Draw' },
@@ -171,7 +172,8 @@ export default function App() {
           </>
         )}
         {mode === 'glass' && <GlassMode />}
-        {mode !== 'draw' && mode !== 'glass' && <div className="placeholder">Coming up…</div>}
+        {mode === 'check' && <CheckMode />}
+        {mode !== 'draw' && mode !== 'glass' && mode !== 'check' && <div className="placeholder">Coming up…</div>}
       </main>
       {libOpen && <LibraryDialog onClose={() => setLibOpen(false)} />}
     </div>

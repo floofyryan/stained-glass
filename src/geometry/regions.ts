@@ -28,6 +28,8 @@ export type DetectResult = {
   gaps: Gap[]
   /** free line ends that are not near anything */
   looseEnds: Pt[]
+  /** the closed lead network (dangling parts removed): vertices and edges */
+  graph: { verts: Pt[]; edges: [number, number][] }
 }
 
 export type DetectOptions = {
@@ -357,7 +359,7 @@ export function detectPieces(width: number, height: number, lines: LeadLine[], o
   }
   raw.sort((p, q) => Math.floor(p.label.y) - Math.floor(q.label.y) || p.label.x - q.label.x || p.label.y - q.label.y)
   const pieces = raw.map((r, i) => ({ ...r, id: `p${i + 1}`, number: i + 1 }))
-  return { pieces, dangling, gaps, looseEnds }
+  return { pieces, dangling, gaps, looseEnds, graph: { verts, edges: liveEdges } }
 }
 
 export function labelPoint(outer: Poly, holes: Poly[] = []): Pt {

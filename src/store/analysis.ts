@@ -26,3 +26,45 @@ export function usePieces() {
   const assigned = byPiece(result.pieces, assignments)
   return useMemo(() => ({ ...result, assigned }), [result, assigned])
 }
+
+import { checkPieces, checkStructure, type Issue } from '../geometry/checks'
+import { cuttingPieces, type CuttingPiece } from '../geometry/seams'
+import { grainAngleOf } from '../model/glass'
+import type { CheckSettings, GlassSheet, LayoutSettings, LeadLine, PieceAssignment, SeamSettings } from '../model/types'
+import type { Piece } from '../geometry/regions'
+
+const cuttingMemo = memoLast((pieces: Piece[], seams: SeamSettings) => cuttingPieces(pieces, seams))
+
+export function useCutting(): CuttingPiece[] {
+  const { pieces } = usePieces()
+  const seams = useStore((s) => s.project.seams)
+  return cuttingMemo(pieces, seams)
+}
+
+export const grainFn = (assigned: Map<string, PieceAssignment>, library: GlassSheet[]) => {
+  const lib = new Map(library.map((g) => [g.id, g]))
+  return (pieceId: string) => {
+    const a = assigned.get(pieceId)
+    const g = a?.glassId ? lib.get(a.glassId) : undefined
+    return grainAngleOf(a, g)
+  }
+}
+
+const issuesMemo = memoLast(
+  (pieces: Piece[], cutting: CuttingPiece[], assigned: Map<string, PieceAssignment>, library: GlassSheet[], settings: CheckSettings, layout: LayoutSettings): Issue[] =>
+    checkPieces({ pieces, cutting, assigned, library, settings, layout, grainOf: grainFn(assigned, library) }),
+)
+const structureMemo = memoLast((w: number, h: number, lines: LeadLine[], graph: DetectResult['graph'], settings: CheckSettings) => checkStructure(w, h, lines, graph, settings))
+const allMemo = memoLast((a: Issue[], b: Issue[]) => [...b, ...a])
+
+export function useIssues(): Issue[] {
+  const { pieces, assigned } = usePieces()
+  const cutting = useCutting()
+  const library = useStore((s) => s.library)
+  const settings = useStore((s) => s.project.checks)
+  const layout = useStore((s) => s.project.layout)
+  const { graph } = usePieces()
+  const project = useStore((s) => s.project)
+  const structural = structureMemo(project.width, project.height, project.lines, graph, settings)
+  return allMemo(issuesMemo(pieces, cutting, assigned, library, settings, layout), structural)
+}
