@@ -4,6 +4,7 @@ import { readGlass, readProject } from '../model/fileFormat'
 import type { GlassSheet, Project } from '../model/types'
 import { dbAll, dbDelete, dbGet, dbPut } from './db'
 import { useStore } from './store'
+import { rebase, type Step } from './timeline'
 
 const SAVE_DELAY = 500
 
@@ -33,7 +34,39 @@ export async function saveProject(p: Project) {
 
 export async function deleteProject(id: string) {
   await dbDelete('projects', id)
+  await dbDelete('meta', timelineKey(id))
   stored.delete(id)
+}
+
+// ---- the timeline is kept beside each project, so steps can still be revisited after a reload
+
+type SavedTimeline = { v: 1; projectId: string; start: unknown; steps: Omit<Step, 'after'>[]; cursor: number }
+
+const timelineKey = (id: string) => `timeline:${id}`
+
+export async function saveTimeline() {
+  const { project, start, steps, cursor } = useStore.getState()
+  if (!worthSaving(project)) return
+  const t: SavedTimeline = { v: 1, projectId: project.id, start, steps: steps.map(({ after: _a, ...rest }) => rest), cursor }
+  await dbPut('meta', timelineKey(project.id), t)
+}
+
+/** Bring back the open project's timeline, if one was saved and it still leads to the project as saved. */
+export async function loadTimeline() {
+  const { project } = useStore.getState()
+  try {
+    const t = await dbGet<SavedTimeline>('meta', timelineKey(project.id))
+    if (!t || t.v !== 1 || t.projectId !== project.id || !Array.isArray(t.steps)) return
+    const start = readProject(t.start)
+    const steps = rebase(t.steps.map((s) => ({ ...s, after: start })), start)
+    const cursor = Math.max(0, Math.min(steps.length, Math.round(Number(t.cursor) || 0)))
+    const at = cursor ? steps[cursor - 1].after : start
+    // a project changed elsewhere (an import over it, an older version) no longer matches its timeline
+    if (JSON.stringify(at.lines) !== JSON.stringify(project.lines) || JSON.stringify(at.assignments) !== JSON.stringify(project.assignments)) return
+    if (useStore.getState().project.id === project.id) useStore.setState({ start, steps, cursor, project })
+  } catch {
+    /* an unreadable timeline is simply not restored */
+  }
 }
 
 export async function saveLibrary(lib: GlassSheet[]) {
@@ -44,7 +77,7 @@ export async function saveLibrary(lib: GlassSheet[]) {
 export async function flush() {
   const { project, library } = useStore.getState()
   const jobs: Promise<unknown>[] = [saveLibrary(library)]
-  if (worthSaving(project)) jobs.push(saveProject(project), dbPut('meta', 'current', project.id))
+  if (worthSaving(project)) jobs.push(saveProject(project), dbPut('meta', 'current', project.id), saveTimeline())
   await Promise.all(jobs)
 }
 
@@ -76,8 +109,10 @@ export async function initPersistence() {
       const all = await listProjects()
       project = all[0]
     }
-    if (project) loadProject(project)
-    else {
+    if (project) {
+      loadProject(project)
+      await loadTimeline()
+    } else {
       loadProject(newProject())
       set({ projectsOpen: true }) // first visit: offer the samples
     }
@@ -94,7 +129,7 @@ export async function initPersistence() {
     timer = null
     const { project, library } = useStore.getState()
     const jobs: Promise<unknown>[] = []
-    if (project !== last.project && worthSaving(project)) jobs.push(saveProject(project), dbPut('meta', 'current', project.id))
+    if (project !== last.project && worthSaving(project)) jobs.push(saveProject(project), dbPut('meta', 'current', project.id), saveTimeline())
     if (library !== last.library) jobs.push(saveLibrary(library))
     last = { project, library }
     if (!jobs.length) {

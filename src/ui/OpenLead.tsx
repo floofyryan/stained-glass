@@ -23,11 +23,11 @@ export function OpenLead() {
     [symOn, symmetry, project.lines, project.width, project.height, panel],
   )
 
-  const closeOne = (i: number) => update((p) => ({ ...p, lines: closeGaps(p.lines, gaps, gaps[i].at, sym, panel) }))
-  const closeAll = () => update((p) => ({ ...p, lines: gaps.reduce((ls, g) => closeGaps(ls, [g], g.at, null, panel), p.lines) }))
-  const loose = (at: { x: number; y: number }, how: 'extend' | 'trim') => update((p) => ({ ...p, lines: fixLooseEnd(p.lines, looseEnds, at, how, sym, panel, newLineId) }))
+  const closeOne = (i: number) => update((p) => ({ ...p, lines: closeGaps(p.lines, gaps, gaps[i].at, sym, panel) }), { label: 'Closed a gap', kind: 'fix' })
+  const closeAll = () => update((p) => ({ ...p, lines: gaps.reduce((ls, g) => closeGaps(ls, [g], g.at, null, panel), p.lines) }), { label: 'Closed all gaps', kind: 'fix' })
+  const loose = (at: { x: number; y: number }, how: 'extend' | 'trim') => update((p) => ({ ...p, lines: fixLooseEnd(p.lines, looseEnds, at, how, sym, panel, newLineId) }), { label: how === 'extend' ? 'Extended a loose end' : 'Trimmed a loose end', kind: 'fix' })
   const looseAll = (how: 'extend' | 'trim') =>
-    update((p) => ({ ...p, lines: looseEnds.reduce((ls, at) => fixLooseEnd(ls, looseEnds, at, how, null, panel, newLineId), p.lines) }))
+    update((p) => ({ ...p, lines: looseEnds.reduce((ls, at) => fixLooseEnd(ls, looseEnds, at, how, null, panel, newLineId), p.lines) }), { label: how === 'extend' ? 'Extended all loose ends' : 'Trimmed all loose ends', kind: 'fix' })
   // copies cut off by the panel edge have copies of their own, so repeat until nothing new appears
   const addMissing = () =>
     update((p) => {
@@ -38,7 +38,7 @@ export function OpenLead() {
         lines = [...lines, ...more]
       }
       return { ...p, lines }
-    })
+    }, { label: 'Added missing symmetric copies', kind: 'fix' })
 
   if (!project.lines.length) return null
   const clean = gaps.length === 0 && looseEnds.length === 0 && dangling.length === 0

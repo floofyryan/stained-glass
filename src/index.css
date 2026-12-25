@@ -1518,3 +1518,139 @@ button.danger-btn {
 .gap-top-s {
   margin-top: 8px;
 }
+
+/* ---- timeline ---- */
+.timeline {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+  min-height: 46px;
+}
+.timeline.collapsed {
+  min-height: 0;
+  padding: 3px 12px;
+}
+.tl-toggle {
+  border: none;
+  background: none;
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: var(--muted, #6b655c);
+  padding: 4px 2px;
+  flex: none;
+}
+.tl-count {
+  display: inline-block;
+  min-width: 18px;
+  padding: 0 5px;
+  margin-left: 4px;
+  border-radius: 9px;
+  background: var(--panel-2);
+  text-align: center;
+  font-weight: 600;
+}
+.tl-nav {
+  display: flex;
+  gap: 2px;
+  flex: none;
+}
+.tl-nav button {
+  padding: 3px 7px;
+  font-size: 11px;
+}
+.tl-strip {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  padding: 2px 0;
+  min-width: 0;
+}
+.tl-step {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  font-size: 12px;
+  border-radius: 6px;
+  max-width: 190px;
+  white-space: nowrap;
+}
+.tl-step span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tl-step.editable {
+  border-color: #b9a77e;
+  background: #fbf6ea;
+}
+.tl-step.rolled {
+  opacity: 0.42;
+  border-style: dashed;
+}
+.tl-step.open {
+  outline: 2px solid var(--accent, #2f6fd6);
+  outline-offset: 1px;
+}
+.tl-step.start {
+  font-weight: 600;
+}
+.tl-marker {
+  flex: none;
+  width: 4px;
+  height: 28px;
+  border-radius: 2px;
+  background: var(--accent, #2f6fd6);
+  margin: 0 2px;
+}
+.tl-empty {
+  font-size: 12px;
+  color: var(--muted, #6b655c);
+  padding-left: 6px;
+}
+.tl-later {
+  flex: none;
+  font-size: 12px;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  color: var(--muted, #6b655c);
+}
+.tl-pop {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(340px, calc(100vw - 24px));
+  z-index: 30;
+  background: #fff;
+  border: 1px solid #ddd6c8;
+  border-radius: 10px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.16);
+  padding: 10px 12px;
+  display: grid;
+  gap: 8px;
+}
+.tl-pop-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.tl-pop .hint {
+  margin: 0;
+}
+.tl-pop-actions {
+  justify-content: flex-start;
+}
+.object-view {
+  bottom: 62px;
+}

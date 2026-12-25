@@ -3,6 +3,7 @@ import { PrintMode } from './ui/PrintMode'
 import { ProjectsDialog } from './ui/ProjectsDialog'
 import { SvgImportDialog } from './ui/SvgImportDialog'
 import { ObjectView } from './ui/ObjectView'
+import { Timeline } from './ui/Timeline'
 import { useEffect, type ReactNode } from 'react'
 import { useStore, type Mode, type Tool } from './store/store'
 import { Canvas } from './ui/Canvas'
@@ -162,8 +163,8 @@ export default function App() {
   const mode = useStore((s) => s.mode)
   const tool = useStore((s) => s.tool)
   const name = useStore((s) => s.project.name)
-  const canUndo = useStore((s) => s.past.length > 0)
-  const canRedo = useStore((s) => s.future.length > 0)
+  const canUndo = useStore((s) => s.cursor > 0 || !!s.pendingBase)
+  const canRedo = useStore((s) => s.cursor < s.steps.length)
   const { set, undo, redo, update } = useStore.getState()
   const [libOpen, setLibOpen] = useState(false)
   const has3d = useStore((s) => !!s.project.shape?.object)
@@ -255,6 +256,7 @@ export default function App() {
         {mode === 'layout' && <LayoutMode />}
         {mode === 'print' && <PrintMode />}
       </main>
+      <Timeline />
       {libOpen && <LibraryDialog onClose={() => setLibOpen(false)} />}
       {projectsOpen && <ProjectsDialog onClose={() => set({ projectsOpen: false })} />}
       {pendingSvg && <SvgImportDialog pending={pendingSvg} />}

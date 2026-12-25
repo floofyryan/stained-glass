@@ -41,7 +41,7 @@ src/
     scraps.ts      maximal free rectangles → reusable scraps
   print/         tiling, SVG pages, PDF (jsPDF, vector)
   model/         types, defaults, samples, units (fraction parsing/formatting)
-  store/         zustand store, undo/redo history, IndexedDB persistence
+  store/         zustand store, design timeline, IndexedDB persistence
   ui/            React components (canvas, panels, dialogs)
 ```
 
@@ -200,6 +200,30 @@ type Placement = { pieceId; sheetKey; x; y; rotation }   // on a physical sheet
   change; untouched blank panels aren't stored. Project files carry the glass they
   use; backups carry everything. Imports are validated and clamped, and only
   `data:image/` URLs are accepted for photos and trace images.
+
+- **3D objects** (`geometry/object3d.ts`) – a solid is a list of faces (3D
+  corners, wound anticlockwise from outside). It is unfolded into a net by laying
+  a root face flat and placing each neighbour rigidly about the shared edge, on
+  the far side from its parent; the net is turned to its smallest bounding box
+  and checked for overlaps. The panel is the net's outline (`shape.kind =
+  'custom'`, `shape.path`) with the shared edges as fixed fold seams
+  (`shape.folds`) that take part in piece detection. Each face keeps its net and
+  3D corners, so any net point maps into 3D by the affine map of three corners.
+  Matching faces are those with the same side lengths in cyclic order (turns, not
+  mirror images); designs and fixes are repeated through the affine map between
+  them. The 3D view draws faces back to front on a 2D canvas.
+- **Custom outlines** – selected lines that join end to end into one loop
+  (`loopFromLines`) become `shape.path`; the panel's box is the loop's bounds.
+- **Timeline** (`store/timeline.ts`) – a step stores a diff (lines and glass added,
+  removed or changed by id, plus any other project fields set) and the project
+  after it. Replaying diffs on a new starting point (`rebase`) is what lets an
+  earlier step change: steps after it are re-applied, and changes to lines that
+  no longer exist are skipped. Feature steps keep their settings (`StepEdit`) and
+  are re-run as pure functions (`store/features.ts`). When a 3D object's sizes
+  change, later steps' lines and seeds are carried face to face
+  (`faceRemap`). Drags and sliders become one step when they end. The timeline is
+  stored as the start plus diffs under `meta/timeline:<project id>` and restored
+  only if it still leads to the saved project.
 
 ## Testing
 

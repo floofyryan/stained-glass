@@ -251,7 +251,7 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
       const hit = [...traces].reverse().find((t) => t.visible && !t.locked && p.x >= t.x && p.x <= t.x + t.width && p.y >= t.y && p.y <= t.y + t.width * t.aspect)
       if (hit) {
         set({ selectedTrace: hit.id })
-        checkpoint()
+        checkpoint({ label: 'Moved picture', kind: 'picture' })
         drag.current = { type: 'image', id: hit.id, start: p, orig: { x: hit.x, y: hit.y }, moved: false }
       } else set({ selectedTrace: null })
       return
@@ -269,7 +269,7 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
         if (l && isCurve(l))
           for (const which of ['c1', 'c2'] as const)
             if (dist(l[which]!, p) < HIT_PX * px * 1.2) {
-              checkpoint()
+              checkpoint({ label: 'Reshaped curve', kind: 'move' })
               const anchor = which === 'c1' ? l.p0 : l.p1
               const dirMine = sub(l[which]!, anchor)
               // handles on other curves at the same joint that are aligned (smooth) stay aligned
@@ -307,7 +307,7 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
           if (dist(l.p0, endHit) < 1e-6) refs.push({ id: l.id, end: 'p0' })
           if (dist(l.p1, endHit) < 1e-6) refs.push({ id: l.id, end: 'p1' })
         }
-        checkpoint()
+        checkpoint({ label: refs.length > 1 ? 'Moved a joint' : 'Moved a line end', kind: 'move' })
         drag.current = { type: 'endpoint', refs, origin: endHit, moved: false }
         if (!e.shiftKey) set({ selection: [...new Set(refs.map((r) => r.id))] })
         return
@@ -496,11 +496,8 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
       setSnap(null)
       return
     }
-    // drop no-op history entries
-    if (d && (d.type === 'endpoint' || d.type === 'line' || d.type === 'image') && !d.moved) {
-      const st = useStore.getState()
-      if (st.past[st.past.length - 1]) set({ past: st.past.slice(0, -1) })
-    }
+    // a drag becomes one timeline step (one that changed nothing is dropped)
+    useStore.getState().commitPending()
     setSnap(null)
   }
 

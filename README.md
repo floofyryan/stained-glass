@@ -27,6 +27,15 @@ Other scripts: `npm test` (geometry and print tests), `npm run typecheck`,
   - **Panel shapes**: rectangle, rounded corners, oval or circle, round arch,
     pointed (gothic) arch, or a polygon (4 sides = diamond, 6, 8…). Everything
     (pieces, snapping, symmetry, borders, checks, printing) follows the outline.
+  - **Custom shapes**: draw any closed outline (pen, curves, shapes or an imported
+    drawing), select it and choose *Use selected lines as the edge*. *Edit the
+    edge* turns it back into lines to reshape.
+  - **3D objects** (Projects → *New 3D object…*): box, lantern, lampshade,
+    pyramid or terrarium. The object is designed laid flat, its faces joined by
+    fold seams, so pieces, glass, checks, sheets and printing all work as for a
+    panel. A floating 3D view shows it folded up in its glass colours (drag to
+    turn it). Symmetry *Faces* repeats lines and fixes on every face of the same
+    shape, and a face's design can be copied to its matches.
   - **Fixes that respect symmetry**: gaps close, and loose ends extend or trim,
     with one click; with symmetry on, the same fix is made at every matching
     position. Lines that break the symmetry are flagged, with a button to add
@@ -42,6 +51,15 @@ Other scripts: `npm test` (geometry and print tests), `npm run typecheck`,
     as you like, each movable, resizable, fadeable and lockable with the
     Pictures tool, I). Drop an SVG drawing to turn its outlines straight into
     lead lines, sized to the panel, with nearly-touching ends joined.
+- **Timeline** (along the bottom, as in a CAD program): every change is a step.
+  Click a step to roll the design back to just after it; later steps stay,
+  greyed, until you move forward again (or discard them). A change made while
+  rolled back goes in at the marker and the later steps are replayed on top.
+  Steps with settings (panel shape, border, 3D object sizes, shown in gold) can
+  be edited, and everything after them is replayed: change an arch to an
+  octagon after drawing on it, or make a lantern taller and its side designs
+  stretch to fit. Steps can be deleted. Undo and redo step along the timeline,
+  which is saved with the project.
 - **Glass**: keep a library of your sheets (photo, colour, type, size, quantity,
   grain). Paint glass onto pieces and preview the panel lit from behind.
 - **Check**: flags deep inside curves, thin necks, tiny pieces, sharp and inside

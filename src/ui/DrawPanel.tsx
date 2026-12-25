@@ -1,4 +1,4 @@
-import { addShapedBorder, insidePanel, loopFromLines, outlineLines, outlinePath, panelOf, shapeParams, SHAPE_LABELS } from '../geometry/outline'
+import { insidePanel, loopFromLines, outlineLines, outlinePath, panelOf, shapeParams, SHAPE_LABELS } from '../geometry/outline'
 import type { PanelShape } from '../model/types'
 import { flattenLine, isCurve, quadToCubic, splitLine } from '../geometry/bezier'
 import { dist, lerp, perp, sub, norm, add, scale } from '../geometry/vec'
@@ -7,9 +7,10 @@ import { fmtIn } from '../model/units'
 import { usePieces } from '../store/analysis'
 import { newLineId, useStore } from '../store/store'
 import { InchInput } from './InchInput'
-import { addBorder, clipLinesToPanel, dedupeLines, refitLines, type BorderDesign, type ShapeKind, type SymmetryMode } from '../geometry/shapes'
+import { clipLinesToPanel, refitLines, type BorderDesign, type ShapeKind, type SymmetryMode } from '../geometry/shapes'
 import { copyFaceDesign, matchingFaceMaps, OBJECT_LABELS, repeatCopies } from '../geometry/object3d'
 import { ObjectDialog } from './ObjectDialog'
+import { applyBorder, applyObject, applyShape } from '../store/features'
 import { useMemo, useState } from 'react'
 import { takeFiles } from './dropIn'
 import { OpenLead } from './OpenLead'
@@ -481,30 +482,10 @@ function BorderSection() {
   const apply = () => {
     const { update, project } = useStore.getState()
     setErr(null)
-    const panel = panelOf(project.width, project.height, project.shape)
-    if (!panel.rect) {
-      const r = addShapedBorder(panel, project.lines, width, design, pieces ?? undefined, newLineId, (ls, inner) => clipLinesToPanel(ls, inner, 'inside', newLineId), dedupeLines)
-      if ('error' in r) return setErr(r.error)
-      update((p) => {
-        let assignments = p.assignments
-        if (r.map)
-          assignments = assignments.map((a) => ({
-            ...a,
-            seed: r.map!(a.seed),
-          }))
-        else if (design === 'clip') assignments = assignments.filter((a) => r.inside(a.seed))
-        return { ...p, lines: r.lines, assignments }
-      })
-      return
-    }
-    update((p) => {
-      const r = addBorder(p.width, p.height, p.lines, width, corners, design, newLineId)
-      let assignments = p.assignments
-      // glass stays with its pieces: shrink seeds with the design, or drop seeds now in the band
-      if (r.map) assignments = assignments.map((a) => ({ ...a, seed: r.map!(a.seed) }))
-      else if (design === 'clip') assignments = assignments.filter((a) => a.seed.x > r.inner.x0 && a.seed.x < r.inner.x1 && a.seed.y > r.inner.y0 && a.seed.y < r.inner.y1)
-      return { ...p, lines: r.lines, assignments }
-    })
+    const settings = { width, corners, design, pieces }
+    const r = applyBorder(project, settings)
+    if ('error' in r) return setErr(r.error)
+    update(() => r, { label: `Border ${fmtIn(width)}`, kind: 'border', edit: { kind: 'border', ...settings } })
   }
   if (isObject) return null
   return (
@@ -557,17 +538,7 @@ const SHAPE_KINDS: PanelShape['kind'][] = ['rect', 'rounded', 'oval', 'arch', 'g
 
 /** Change the panel's outline; lines are stretched or cut to the new edge (undo restores them). */
 function setShape(shape: PanelShape) {
-  useStore.getState().update((p) => {
-    const from = panelOf(p.width, p.height, p.shape)
-    const to = panelOf(p.width, p.height, shape)
-    const next = { ...p, shape: shape.kind === 'rect' ? undefined : shape }
-    if (from.rect && to.rect) return next
-    return {
-      ...next,
-      lines: refitLines(p.lines, from, to, newLineId),
-      assignments: p.assignments.filter((a) => insidePanel(to, a.seed)),
-    }
-  })
+  useStore.getState().update((p) => applyShape(p, shape), { label: `Shape: ${SHAPE_LABELS[shape.kind]}`, kind: 'shape', edit: { kind: 'shape', shape } })
 }
 
 function PanelShapePicker() {
@@ -774,13 +745,14 @@ function ObjectSection() {
           initial={pr}
           onClose={() => setResizing(false)}
           onCreate={(np) => {
-            // a new net: the old lines would no longer sit on the right faces, so the design starts over (Undo brings it back)
-            useStore.getState().update((p) => ({ ...p, width: np.width, height: np.height, shape: np.shape, lines: [], assignments: [] }))
+            const params = np.shape!.object!.params
+            const r = applyObject(useStore.getState().project, params)
+            if (!('error' in r)) useStore.getState().update(() => r, { label: `${OBJECT_LABELS[params.kind]} sizes`, kind: 'object', edit: { kind: 'object', params } })
             setResizing(false)
           }}
         />
       )}
-      <p className="hint">Draw on any face; with symmetry set to Faces, lines repeat on matching faces as you draw. Changing sizes starts the design over (Undo restores it).</p>
+      <p className="hint">Draw on any face; with symmetry set to Faces, lines repeat on matching faces as you draw. Changing sizes stretches each face's design to fit, and can be changed again later from the timeline.</p>
     </>
   )
 }

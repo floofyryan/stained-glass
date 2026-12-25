@@ -6,7 +6,7 @@ import { claimProjectId, exportBackup, exportProject, ImportError, mergeGlass, p
 import { SAMPLES } from '../model/samples'
 import type { Project } from '../model/types'
 import { formatFraction } from '../model/units'
-import { deleteProject, flush, listProjects, saveLibrary, saveProject } from '../store/persist'
+import { deleteProject, flush, listProjects, loadTimeline, saveLibrary, saveProject } from '../store/persist'
 import { useStore } from '../store/store'
 import { InchInput } from './InchInput'
 import { Modal } from './Modal'
@@ -60,6 +60,7 @@ export function ProjectsDialog({ onClose }: { onClose: () => void }) {
   const open = async (p: Project) => {
     await flush()
     loadProject(p)
+    await loadTimeline()
     set({ mode: 'draw', tool: 'select' })
     onClose()
   }

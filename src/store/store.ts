@@ -4,6 +4,32 @@ import { newProject, starterLibrary, uid } from '../model/defaults'
 import type { GlassSheet, LeadLine, Project } from '../model/types'
 import { type ShapeKind, type Symmetry } from '../geometry/shapes'
 import { repeatCopies } from '../geometry/object3d'
+import { describe, diffProjects, isEmpty, mapDiff, rebase, type Step, type StepEdit, type StepMeta } from './timeline'
+import { runEdit } from './features'
+import { faceRemap, OBJECT_LABELS } from '../geometry/object3d'
+import { SHAPE_LABELS } from '../geometry/outline'
+
+/** When an object's sizes change, later steps' lines and glass follow their faces. */
+function remapSteps(steps: Step[], from: Project, to: Project): Step[] {
+  const a = from.shape?.object
+  const b = to.shape?.object
+  if (!a || !b || a === b) return steps
+  const m = faceRemap(a, b)
+  const out: Step[] = []
+  for (const s of steps) {
+    out.push({ ...s, diff: mapDiff(s.diff, m.line, m.point) })
+    // a later step that changes the object again maps from its own object onwards
+    if ('shape' in s.diff.fields) return [...out, ...steps.slice(out.length)]
+  }
+  return out
+}
+
+function editLabel(e: StepEdit, old: string): string {
+  if (e.kind === 'shape') return `Shape: ${SHAPE_LABELS[e.shape?.kind ?? 'rect']}`
+  if (e.kind === 'object') return `${OBJECT_LABELS[e.params.kind]} sizes`
+  if (e.kind === 'border') return `Border ${Math.round(e.width * 100) / 100}"`
+  return old
+}
 
 export type Mode = 'draw' | 'glass' | 'check' | 'seams' | 'layout' | 'print'
 export type Tool = 'select' | 'line' | 'curve' | 'pen' | 'shape' | 'pan' | 'image'
@@ -14,8 +40,15 @@ export type PendingSvg = { name: string; text: string }
 type State = {
   project: Project
   library: GlassSheet[]
-  past: Project[]
-  future: Project[]
+  /** the timeline: the project before the first step, the steps, and how many are in effect */
+  start: Project
+  steps: Step[]
+  cursor: number
+  /** project before a history-less gesture (drag, slider) that hasn't become a step yet */
+  pendingBase: Project | null
+  pendingMeta: StepMeta | null
+  /** a feature step being edited (its settings shown in the timeline) */
+  editingStep: string | null
   mode: Mode
   tool: Tool
   selection: string[]
@@ -40,12 +73,28 @@ type State = {
 }
 
 type Actions = {
-  /** Apply a change to the project, recording an undo step unless history is false. */
-  update: (fn: (p: Project) => Project, history?: boolean) => void
-  /** Record the current project as an undo step (call before a series of history-less updates). */
-  checkpoint: () => void
+  /**
+   * Apply a change to the project as a timeline step. Pass a label/kind/edit to
+   * describe it; false makes it part of an ongoing gesture, which becomes one step
+   * when the next step starts (or the timeline is used).
+   */
+  update: (fn: (p: Project) => Project, history?: boolean | StepMeta) => void
+  /** Start a gesture: the following history-less updates become one step. */
+  checkpoint: (meta?: StepMeta) => void
+  /** Turn an ongoing gesture into a step now. */
+  commitPending: () => void
   undo: () => void
   redo: () => void
+  /** Move the timeline marker: the first n steps are in effect. */
+  rollTo: (n: number) => void
+  /** Re-run a feature step with new settings; later steps are replayed on top. */
+  editStep: (id: string, edit: StepEdit) => string | null
+  /** Re-run the starting point (a 3D object's first sizes) with new settings; every step is replayed on top. */
+  editStart: (edit: StepEdit) => string | null
+  /** Remove a step; later steps are replayed without it. */
+  deleteStep: (id: string) => void
+  /** Drop the steps after the marker. */
+  discardAfterMarker: () => void
   loadProject: (p: Project) => void
   setLibrary: (fn: (l: GlassSheet[]) => GlassSheet[]) => void
   set: (partial: Partial<State>) => void
@@ -54,13 +103,40 @@ type Actions = {
   focusOn: (x: number, y: number) => void
 }
 
-const MAX_HISTORY = 200
+const MAX_HISTORY = 300
+
+const projectAt = (start: Project, steps: Step[], n: number) => (n === 0 ? start : steps[n - 1].after)
+
+/** Insert a step made from `before` → `after` at the marker; later steps replay on top. */
+function insertStep(st: { start: Project; steps: Step[]; cursor: number }, before: Project, after: Project, meta: StepMeta) {
+  const diff = diffProjects(before, after)
+  if (isEmpty(diff)) return null
+  const d = describe(diff)
+  const step: Step = { id: uid('st_'), label: meta.label ?? d.label, kind: meta.kind ?? d.kind, edit: meta.edit, at: Date.now(), diff, after }
+  const head = st.steps.slice(0, st.cursor)
+  const tail = rebase(st.steps.slice(st.cursor), after)
+  let steps = [...head, step, ...tail]
+  let start = st.start
+  let cursor = st.cursor + 1
+  // fold the oldest steps into the start when the timeline gets long
+  if (steps.length > MAX_HISTORY) {
+    const k = steps.length - MAX_HISTORY
+    start = steps[k - 1].after
+    steps = steps.slice(k)
+    cursor = Math.max(0, cursor - k)
+  }
+  return { start, steps, cursor }
+}
 
 export const useStore = create<State & Actions>((set, get) => ({
   project: newProject(),
   library: starterLibrary(),
-  past: [],
-  future: [],
+  start: newProject(),
+  steps: [],
+  cursor: 0,
+  pendingBase: null,
+  pendingMeta: null,
+  editingStep: null,
   mode: 'draw',
   tool: 'line',
   selection: [],
@@ -81,28 +157,79 @@ export const useStore = create<State & Actions>((set, get) => ({
   show3d: true,
 
   update: (fn, history = true) => {
-    const { project, past } = get()
-    const next = { ...fn(project), updatedAt: Date.now() }
-    if (history) set({ project: next, past: [...past.slice(-MAX_HISTORY + 1), project], future: [] })
-    else set({ project: next })
+    if (history === false) {
+      const { project, pendingBase } = get()
+      const next = { ...fn(project), updatedAt: Date.now() }
+      set({ project: next, pendingBase: pendingBase ?? project })
+      return
+    }
+    get().commitPending()
+    const st = get()
+    const next = { ...fn(st.project), updatedAt: Date.now() }
+    const r = insertStep(st, st.project, next, history === true ? {} : history)
+    set(r ? { ...r, project: next } : { project: next })
   },
-  checkpoint: () => {
-    const { project, past } = get()
-    set({ past: [...past.slice(-MAX_HISTORY + 1), project], future: [] })
+  checkpoint: (meta) => {
+    get().commitPending()
+    set({ pendingBase: get().project, pendingMeta: meta ?? null })
+  },
+  commitPending: () => {
+    const st = get()
+    if (!st.pendingBase) return
+    const r = insertStep(st, st.pendingBase, st.project, st.pendingMeta ?? {})
+    set({ ...(r ?? {}), pendingBase: null, pendingMeta: null })
   },
   undo: () => {
-    const { past, project, future } = get()
-    if (!past.length) return
-    const prev = past[past.length - 1]
-    set({ project: prev, past: past.slice(0, -1), future: [project, ...future], selection: [] })
+    get().commitPending()
+    if (get().cursor > 0) get().rollTo(get().cursor - 1)
   },
   redo: () => {
-    const { past, project, future } = get()
-    if (!future.length) return
-    const [next, ...rest] = future
-    set({ project: next, past: [...past, project], future: rest, selection: [] })
+    get().commitPending()
+    if (get().cursor < get().steps.length) get().rollTo(get().cursor + 1)
   },
-  loadProject: (p) => set({ project: p, past: [], future: [], selection: [], selectedPiece: null, activeGlass: null, selectedTrace: null }),
+  rollTo: (n) => {
+    get().commitPending()
+    const { start, steps } = get()
+    const c = Math.max(0, Math.min(steps.length, n))
+    set({ cursor: c, project: projectAt(start, steps, c), selection: [], selectedPiece: null })
+  },
+  editStep: (id, edit) => {
+    get().commitPending()
+    const { start, steps, cursor } = get()
+    const i = steps.findIndex((s) => s.id === id)
+    if (i < 0) return 'That step is gone.'
+    const before = projectAt(start, steps, i)
+    const after = runEdit(before, edit)
+    if ('error' in after) return after.error
+    const next = { ...after, updatedAt: Date.now() }
+    const step: Step = { ...steps[i], edit, diff: diffProjects(before, next), after: next, label: editLabel(edit, steps[i].label) }
+    const all = [...steps.slice(0, i), step, ...rebase(remapSteps(steps.slice(i + 1), steps[i].after, next), next)]
+    set({ steps: all, project: projectAt(start, all, cursor) })
+    return null
+  },
+  editStart: (edit) => {
+    get().commitPending()
+    const { start, steps, cursor } = get()
+    const r = runEdit(start, edit)
+    if ('error' in r) return r.error
+    const all = rebase(remapSteps(steps, start, r), r)
+    set({ start: r, steps: all, project: projectAt(r, all, cursor) })
+    return null
+  },
+  deleteStep: (id) => {
+    get().commitPending()
+    const { start, steps, cursor } = get()
+    const i = steps.findIndex((s) => s.id === id)
+    if (i < 0) return
+    const all = [...steps.slice(0, i), ...rebase(steps.slice(i + 1), projectAt(start, steps, i))]
+    const c = cursor > i ? cursor - 1 : cursor
+    set({ steps: all, cursor: c, project: projectAt(start, all, c), editingStep: null, selection: [] })
+  },
+  discardAfterMarker: () => {
+    get().commitPending()
+    set({ steps: get().steps.slice(0, get().cursor) })
+  },
+  loadProject: (p) => set({ project: p, start: p, steps: [], cursor: 0, pendingBase: null, pendingMeta: null, editingStep: null, selection: [], selectedPiece: null, activeGlass: null, selectedTrace: null }),
   setLibrary: (fn) => set({ library: fn(get().library) }),
   set: (partial) => set(partial),
   addLines: (lines) => {

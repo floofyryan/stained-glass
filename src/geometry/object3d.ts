@@ -393,3 +393,69 @@ export function copyFaceDesign<A extends { seed: Pt; id: string }>(lines: LeadLi
   const newSeeds = assignments.filter((a) => inFace(from, a.seed)).flatMap((a) => targets.map(({ m }) => ({ ...a, id: `as_${id()}`, seed: applyAffine(m, a.seed) })))
   return { lines: [...keep, ...dedupeLines(added, keep)], assignments: [...keptSeeds, ...newSeeds] }
 }
+
+/**
+ * Carry a design from one version of an object to a resized one: each face's
+ * lines and glass are stretched onto the face of the same name, if it has the
+ * same number of corners, and clipped to it. Other faces start empty.
+ */
+export function carryFaceDesign<P extends { lines: LeadLine[]; assignments: { seed: Pt }[] }>(from: P, to: P, old: Object3D, nu: Object3D, id: IdFn = () => Math.random().toString(36).slice(2)): P {
+  const mid = (l: LeadLine) => P((l.p0.x + l.p1.x) / 2 + (l.c1 ? (l.c1.x + l.c2!.x - l.p0.x - l.p1.x) * 0.375 : 0), (l.p0.y + l.p1.y) / 2 + (l.c1 ? (l.c1.y + l.c2!.y - l.p0.y - l.p1.y) * 0.375 : 0))
+  const lines: LeadLine[] = []
+  const assignments: P['assignments'] = []
+  old.faces.forEach((f, i) => {
+    const g = nu.faces.find((x) => x.name === f.name && x.net.length === f.net.length)
+    if (!g) return
+    const m = affineFrom3(f.net[0], f.net[1], f.net[2], g.net[0], g.net[1], g.net[2])
+    const mine = from.lines.filter((l) => faceAt(old, mid(l)) === i)
+    if (mine.length) lines.push(...clipLinesToPanel(mine.map((l) => mapLine(l, m, id())), facePanel(g, id), 'inside', id))
+    for (const a of from.assignments) {
+      if (!pointInPolygon(a.seed, f.net)) continue
+      const s = applyAffine(m, a.seed)
+      if (pointInPolygon(s, g.net)) assignments.push({ ...a, seed: s })
+    }
+  })
+  return { ...to, lines: dedupeLines(lines, []), assignments }
+}
+
+/**
+ * Maps from one version of an object's net to a resized one, face by face (by
+ * name): a point or a line is carried by its face's mapping. Null when it isn't
+ * on a face that still exists.
+ */
+export function faceRemap(old: Object3D, nu: Object3D) {
+  const maps = old.faces.map((f) => {
+    const g = nu.faces.find((x) => x.name === f.name && x.net.length === f.net.length)
+    return g ? affineFrom3(f.net[0], f.net[1], f.net[2], g.net[0], g.net[1], g.net[2]) : null
+  })
+  // a point on a fold belongs to either face; nearest face centre decides when no face contains it
+  const faceOf = (q: Pt) => {
+    const i = faceAt(old, q)
+    if (i >= 0) return i
+    let best = -1
+    let bd = 1e-3
+    old.faces.forEach((f, k) => {
+      for (let j = 0; j < f.net.length; j++) {
+        const a = f.net[j]
+        const b = f.net[(j + 1) % f.net.length]
+        const t = Math.max(0, Math.min(1, ((q.x - a.x) * (b.x - a.x) + (q.y - a.y) * (b.y - a.y)) / ((b.x - a.x) ** 2 + (b.y - a.y) ** 2 || 1)))
+        const d = Math.hypot(a.x + t * (b.x - a.x) - q.x, a.y + t * (b.y - a.y) - q.y)
+        if (d < bd) {
+          bd = d
+          best = k
+        }
+      }
+    })
+    return best
+  }
+  const point = (q: Pt): Pt | null => {
+    const i = faceOf(q)
+    return i >= 0 && maps[i] ? applyAffine(maps[i]!, q) : null
+  }
+  const line = (l: LeadLine): LeadLine | null => {
+    const mid = P((l.p0.x + l.p1.x) / 2 + (l.c1 ? (l.c1.x + l.c2!.x - l.p0.x - l.p1.x) * 0.375 : 0), (l.p0.y + l.p1.y) / 2 + (l.c1 ? (l.c1.y + l.c2!.y - l.p0.y - l.p1.y) * 0.375 : 0))
+    const i = faceOf(mid)
+    return i >= 0 && maps[i] ? mapLine(l, maps[i]!, l.id) : null
+  }
+  return { point, line }
+}
