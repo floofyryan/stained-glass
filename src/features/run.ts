@@ -1,5 +1,5 @@
 /** Running a step: a shape and settings in, the new shape out. Nothing here touches the screen or the store. */
-import type { Mesh, MeshFace, Pt, Sketch, V3 } from '../model/types'
+import type { Frame, Mesh, MeshFace, Pt, Sketch, SketchCurve, V3 } from '../model/types'
 import { edgeEnds, edgeKey, edges, faceLabel, faceParts, faceVerts, flatness, meshBounds, weld } from '../mesh/mesh'
 import { newell, rotateAbout, vadd, vcross, vdist, vdot, vmean, vnorm, vscale, vsub } from '../mesh/v3'
 import { offsetPolygon } from '../geometry/offset'
@@ -12,13 +12,13 @@ import { faceFrame, to2, to3 } from './frame'
 import { areasOf, findRegion, inRegion, isClosedCurve, regionsOn, segmentsIn, wind, type Region } from './regions'
 import { bodyId, bodyIds, findEdge, findFace, goneFace, isHiddenBody, mapMesh, nameBody, putBody, shiftMesh, takeBody } from './refs'
 import { closeRims, halfSpace, loftSolid, outward, prism, regionLoops, regionPrism, revolveSolid } from './solids'
-import type { Feature, FeatureOf, RunContext, RunOut, RunResult, SolidOp } from './types'
+import type { Feature, FeatureOf, Pin, RunContext, RunOut, RunResult, SolidOp } from './types'
 
 const AXES: V3[] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
 const isErr = (x: unknown): x is SolidError => !!x && typeof x === 'object' && 'error' in x
 
 /** Steps that need the solid engine to be loaded. */
-export const needsSolid = (f: Feature) => !['sketch', 'imprint', 'ridge', 'move', 'border', 'open'].includes(f.kind) && !(f.kind === 'shape' && f.op === 'new')
+export const needsSolid = (f: Feature) => !['erase', 'remove', 'rename', 'sketch', 'imprint', 'ridge', 'move', 'border', 'open'].includes(f.kind) && !(f.kind === 'shape' && f.op === 'new')
 
 export function runFeature(m: Mesh, f: Feature, ctx: RunContext = {}): RunOut {
   if (needsSolid(f) && !solid()) return NOT_READY
@@ -49,6 +49,9 @@ export function runFeature(m: Mesh, f: Feature, ctx: RunContext = {}): RunOut {
       case 'border': return runBorder(m, f)
       case 'bevel': return runBevel(m, f)
       case 'open': return runOpen(m, f)
+      case 'erase': return { mesh: { ...m, sketches: (m.sketches ?? []).map((s) => (f.sketches.includes(s.id) ? { ...s, used: true } : s)) }, sel: [] }
+      case 'remove': return bodyIds(m).includes(f.body) ? { mesh: putBody(m, f.body, null), sel: [] } : { error: 'That part is already gone.' }
+      case 'rename': return bodyIds(m).includes(f.body) ? { mesh: { ...m, bodies: [...(m.bodies ?? []).filter((b) => b.id !== f.body), { id: f.body, name: f.name }] }, sel: [] } : { error: 'That part is gone.' }
     }
   } catch (e) {
     return { error: `That didn’t work here (${(e as Error).message}).` }
@@ -162,8 +165,55 @@ function runSketch(m: Mesh, f: FeatureOf<'sketch'>): RunOut {
     const face = findFace(m, f.on)
     if (!face) return goneFace(f.on, m)
     frame = faceFrame(m, face)
+    if (!f.lift) f = onRim(m, face, frame, f)
   }
-  return { mesh: { ...m, sketches: [...(m.sketches ?? []), { ...f.sketch, frame, id: f.key }] }, sel: [] }
+  if (f.lift) frame = { ...frame, o: vadd(frame.o, vscale(frame.n, f.lift)) }
+  return { mesh: { ...m, sketches: [...(m.sketches ?? []), { ...f.sketch, frame, id: f.key }] }, sel: [], feature: f }
+}
+
+/** The points of a drawing that can sit on a face's rim: a line's points, a rectangle's corners. */
+const pinned = (c: SketchCurve): Pt[] => {
+  if (c.kind === 'path') return c.pts
+  if (c.kind !== 'rect') return []
+  const x = c.w / 2, y = c.h / 2
+  return [{ x: c.x - x, y: c.y - y }, { x: c.x + x, y: c.y + y }, { x: c.x - x, y: c.y + y }, { x: c.x + x, y: c.y - y }]
+}
+/** Points on the rim keep their place along it when the face is a new size; the first time, they are noted. */
+function onRim(m: Mesh, face: MeshFace, frame: Frame, f: FeatureOf<'sketch'>): FeatureOf<'sketch'> {
+  const ring = faceVerts(m, face).map((p) => to2(frame, p))
+  const lo = { x: Math.min(...ring.map((p) => p.x)), y: Math.min(...ring.map((p) => p.y)) }
+  const size = { x: Math.max(...ring.map((p) => p.x)) - lo.x || 1, y: Math.max(...ring.map((p) => p.y)) - lo.y || 1 }
+  const part = (p: Pt) => ({ x: (p.x - lo.x) / size.x, y: (p.y - lo.y) / size.y })
+  const far = (p: Pt, q: Pt) => Math.hypot(p.x - q.x, p.y - q.y)
+  const sides = ring.map((a, i) => [a, ring[(i + 1) % ring.length]] as const)
+  const c = f.sketch.curve
+  if (!f.pins) {
+    const pins = pinned(c).map((p): Pin | null => {
+      const s = sides.find(([a, b]) => far(a, p) + far(p, b) - far(a, b) < 1e-5)
+      return s ? { a: part(s[0]), b: part(s[1]), t: far(s[0], p) / far(s[0], s[1]) } : null
+    })
+    return { ...f, pins }
+  }
+  const at = f.pins.map((k): Pt | null => {
+    if (!k) return null
+    let best: Pt | null = null
+    let bd = 0.4
+    for (const [a, b] of sides) for (const [p, q] of [[a, b], [b, a]]) {
+      const d = far(part(p), k.a) + far(part(q), k.b)
+      if (d < bd) (bd = d), (best = { x: p.x + (q.x - p.x) * k.t, y: p.y + (q.y - p.y) * k.t })
+    }
+    return best
+  })
+  let curve = c
+  if (c.kind === 'path') curve = { ...c, pts: c.pts.map((p, i) => at[i] ?? p) }
+  else if (c.kind === 'rect') {
+    const was = pinned(c)
+    const pair = at[0] && at[1] ? [at[0], at[1]] : at[2] && at[3] ? [at[2], at[3]] : null
+    const one = at.findIndex((p) => p)
+    if (pair && Math.abs(pair[0].x - pair[1].x) > 0.02 && Math.abs(pair[0].y - pair[1].y) > 0.02) curve = { ...c, x: (pair[0].x + pair[1].x) / 2, y: (pair[0].y + pair[1].y) / 2, w: Math.abs(pair[0].x - pair[1].x), h: Math.abs(pair[0].y - pair[1].y) }
+    else if (one >= 0) curve = { ...c, x: c.x + at[one]!.x - was[one].x, y: c.y + at[one]!.y - was[one].y }
+  }
+  return { ...f, sketch: { ...f.sketch, curve } }
 }
 
 // ---- push and pull ----------------------------------------------------------
@@ -211,6 +261,7 @@ function runPull(m0: Mesh, f: FeatureOf<'pull'>): RunOut {
     const n = newell(faceVerts(m, now[0]))
     const d = distance(m, f, m.verts[now[0].loop[0]], n, m.verts)
     if (isErr(d)) return d
+    const drawn = (m.sketches ?? []).filter((s) => !s.used && now.some((x) => liesOn(m, x, s))).map((s) => s.id)
     if (Math.abs(d) < 1e-6) {
       sel.push(...ids)
       continue
@@ -231,7 +282,8 @@ function runPull(m0: Mesh, f: FeatureOf<'pull'>): RunOut {
     const rename = new Map(now.map((x, i) => [`${key}.cap${i || ''}`, x]))
     const r = solidOp(m, body, tool, op, { rename: op === 'intersect' ? undefined : rename, seam: f.seam && op === 'join' })
     if (isErr(r)) return r
-    m = r.mesh
+    // what's drawn on the face goes with it
+    m = drawn.length && now.some((x) => r.mesh.faces.some((y) => y.id === x.id)) ? { ...r.mesh, sketches: r.mesh.sketches?.map((s) => (drawn.includes(s.id) ? { ...s, frame: { ...s.frame, o: vadd(s.frame.o, vscale(n, d)) } } : s)) } : r.mesh
     tools.push({ mesh: tool, body })
     sel.push(...have(m, ids))
   }
@@ -497,6 +549,14 @@ function runMove(m: Mesh, f: FeatureOf<'move'>): RunOut {
   if (!mesh.sketches) delete mesh.sketches
   return { mesh, sel: m.faces.filter((x) => f.body === null || bodyId(x) === f.body).map((x) => x.id) }
 }
+/** Is a drawing on this face (its middle, at least)? */
+function liesOn(m: Mesh, x: MeshFace, s: Sketch): boolean {
+  const fr = faceFrame(m, x)
+  if (vdot(s.frame.n, fr.n) < 1 - 1e-6 || Math.abs(vdot(vsub(s.frame.o, fr.o), fr.n)) > 2e-3) return false
+  const segs = segmentsIn(fr, s)
+  const c = segs.reduce((a, [p]) => ({ x: a.x + p.x / segs.length, y: a.y + p.y / segs.length }), { x: 0, y: 0 })
+  return pointInPolygon(c, faceVerts(m, x).map((p) => to2(fr, p)))
+}
 const onBody = (m: Mesh, s: Sketch, body: string) => m.faces.some((x) => {
   if (bodyId(x) !== body) return false
   const ps = faceVerts(m, x)
@@ -506,6 +566,7 @@ const onBody = (m: Mesh, s: Sketch, body: string) => m.faces.some((x) => {
 function runRepeat(m: Mesh, f: FeatureOf<'repeat'>, ctx: RunContext): RunOut {
   let tools: { mesh: Mesh; body: string }[]
   let op: Exclude<SolidOp, 'auto'>
+  let drawnOn: { u: V3; v: V3 } | null = null
   if (f.of !== null) {
     const src = ctx.source?.(f.of)
     if (!src) return { error: 'The step this repeats is gone.' }
@@ -513,21 +574,26 @@ function runRepeat(m: Mesh, f: FeatureOf<'repeat'>, ctx: RunContext): RunOut {
     if (isErr(r)) return r
     if (!r.tools?.length || !r.op) return { error: 'Only steps that add or cut away a shape can be repeated.' }
     tools = r.tools
+    const r0 = src.feature.kind === 'pull' ? src.feature.regions?.[0] : undefined
+    const area = r0 && findRegion(src.mesh, r0)
+    if (area && !isErr(area)) drawnOn = area.frame
     op = r.op
   } else {
     tools = live(m).map((id) => ({ mesh: takeBody(m, id), body: id }))
     op = 'join'
   }
-  const axis = AXES[f.axis]
+  if (typeof f.axis === 'string' && !drawnOn) return { error: 'This wasn’t drawn on a face, so choose one of the other directions.' }
+  const axis = typeof f.axis === 'string' ? drawnOn![f.axis] : AXES[f.axis]
+  const along = (p: V3) => vdot(p, axis)
   const n = Math.max(2, Math.min(48, Math.round(f.count)))
   const whole = f.of === null ? meshBounds(m) : null
   let out = m
   const step = (k: number, body: string, tb: ReturnType<typeof meshBounds>): { fn: (p: V3) => V3; flip: boolean } => {
     const about = whole ?? (bodyIds(m).includes(body) ? meshBounds(takeBody(m, body)) : tb)
-    if (f.how === 'row') return { fn: (p) => vadd(p, vscale(axis, k * (f.of === null ? tb.max[f.axis] - tb.min[f.axis] + f.gap : f.gap))), flip: false }
+    if (f.how === 'row') return { fn: (p) => vadd(p, vscale(axis, k * (f.of === null ? along(tb.max) - along(tb.min) + f.gap : f.gap))), flip: false }
     if (f.how === 'round') return { fn: (p) => rotateAbout(p, f.of === null ? [0, 0, 0] : about.centre, axis, (2 * Math.PI * k) / n), flip: false }
-    const c = f.of === null ? about.min[f.axis] : about.centre[f.axis]
-    return { fn: (p) => p.map((x, i) => (i === f.axis ? 2 * c - x : x)) as V3, flip: true }
+    const c = f.of === null ? along(about.min) : along(about.centre)
+    return { fn: (p) => vadd(p, vscale(axis, 2 * (c - along(p)))), flip: true }
   }
   for (let t = 0; t < tools.length; t++) {
     const { mesh: tool, body } = tools[t]

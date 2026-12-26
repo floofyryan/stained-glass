@@ -61,7 +61,10 @@ export function replay(steps: Step[], was: Project, now: Project, done: { start:
     if (e?.kind === 'feature') {
       const r = applyFeature(prev, e.feature, { source: lookup })
       next = 'error' in r ? r : r.project
-      if (!('error' in r)) step = { ...s, label: featureName(e.feature, r.result.op) }
+      if (!('error' in r)) {
+        const feature = r.result.feature ?? e.feature
+        step = { ...s, label: featureName(feature, r.result.op), edit: feature === e.feature ? e : { ...e, feature } }
+      }
     } else if (e?.kind === 'object' && e.params.kind === 'mesh' && !e.fresh) {
       const from = s.kept?.before ?? meshOf(oldBefore), to = s.kept?.after ?? meshOf(s.after), here = meshOf(prev)
       const m = from && to && here ? movePoints(from, to, here) : null

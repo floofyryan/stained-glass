@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { buildObject } from '../../geometry/object3d'
 import { checkMesh, DEFAULT_CHECK, edgeEnds, edges, faceArea, faceBox, faceLabel, faceVerts, flatness, meshBounds } from '../../mesh/mesh'
 import { moveVerts, noSel, resizeMesh, selFrom } from '../../mesh/ops'
 import { parseOBJ, parseSTL, prepareImport, toOBJ, toSTL } from '../../mesh/io'
 import { buildSurface, primitive, PRIMITIVES, PROFILE_NAMES, radiusForSide, type PrimitiveName, type ProfileName, type SurfaceSpec } from '../../mesh/shapes'
-import { vadd, vdist, vmean, vsub } from '../../mesh/v3'
+import { vadd, vdist, vmean } from '../../mesh/v3'
 import type { Mesh, V3 } from '../../model/types'
 import { fmtIn } from '../../model/units'
 import { addShape } from '../../store/addShape'
@@ -15,12 +15,15 @@ import { useStore } from '../../store/store'
 import { InchInput } from '../InchInput'
 import { NextStep } from '../NextStep'
 import { Section } from '../Section'
-import { OPERATORS, type OpGroup } from './operators'
+import { bodyId, bodyIds, bodyName } from '../../features/refs'
+import { make } from '../../store/session'
+import { combineParts, selectBody } from './formOps'
+import { opById, OPERATORS, viewKey } from './operators'
 
 const r3 = (x: number) => Math.round(x * 1000) / 1000
 
 /** The Model step's side panel. */
-export function ModelPanel({ mesh, onFrame }: { mesh: Mesh; onFrame: (face: number) => void }) {
+export function ModelPanel({ mesh }: { mesh: Mesh }) {
   const md = useModel()
   const library = useStore((s) => s.library)
   const object = useStore((s) => s.project.shape?.object)
@@ -31,10 +34,17 @@ export function ModelPanel({ mesh, onFrame }: { mesh: Mesh; onFrame: (face: numb
   }, [library])
   const mods = object?.params.kind === 'mesh' ? object.params.modifiers : undefined
   // the glass is checked as it will be made: with the live copies
-  const full = useMemo(() => evalModifiers(mesh, mods), [mesh, mods])
+  const full = useMemo(() => {
+    const m = evalModifiers(mesh, mods)
+    return m.faces.some((f) => f.open) ? { ...m, faces: m.faces.filter((f) => !f.open) } : m
+  }, [mesh, mods])
   // until you change the shape itself, picking a starting shape is the first thing to do
   const untouched = useStore((s) => s.steps.slice(0, s.cursor).every((st) => st.label.startsWith('Shape') || st.label.startsWith('New')))
-  const issues = useMemo(() => checkMesh(full, { ...DEFAULT_CHECK, sheet }), [full, sheet])
+  const picked = md.sel.verts.length > 0
+  const ids = useMemo(() => bodyIds(mesh), [mesh])
+  // the shape shows first and its check catches up
+  const checked = useDeferredValue(full)
+  const issues = useMemo(() => checkMesh(checked, { ...DEFAULT_CHECK, sheet }), [checked, sheet])
   const parts = useMemo(() => {
     if (object?.params.kind !== 'mesh') return null
     try {
@@ -47,19 +57,19 @@ export function ModelPanel({ mesh, onFrame }: { mesh: Mesh; onFrame: (face: numb
   return (
     <div className="side-panel model-panel">
       <h2>Model</h2>
-      {untouched && <p className="hint">Shape the object here, then design its glass in Draw. Every face is one flat piece of glass.</p>}
-      <Section id="model-add" title={untouched ? 'Start from a shape' : 'New shape'} openWhen={untouched && !md.edit} note={untouched ? undefined : 'replaces the model'}>
-        <AddShapes />
+      {untouched && <p className="hint">Make the shape here, then design its glass in Draw. Every face is one flat piece of glass.</p>}
+      <Section id="model-sel" title={md.edit && picked ? 'Selection' : 'Size'}>
+        {md.edit && picked ? <SelectionInfo mesh={mesh} sheet={sheet} /> : mesh.faces.length ? <SizeInfo mesh={full} /> : <p className="hint">Nothing here yet. Draw on the floor, or add a shape.</p>}
       </Section>
-      {md.edit && (
-        <Section id="model-tools2" title="All tools" defaultOpen={false} note="as in the menus">
-          <Tools />
+      {ids.length > 1 && (
+        <Section id="model-parts" title="Parts" note={String(ids.length)}>
+          <Parts mesh={mesh} ids={ids} />
         </Section>
       )}
-      <Section id="model-sel" title={md.edit ? 'Selection' : 'Size'}>
-        {md.edit ? <SelectionInfo mesh={mesh} sheet={sheet} onFrame={onFrame} /> : <SizeInfo mesh={full} />}
+      <Section id="model-add" title="Ready-made shapes" defaultOpen={false} openWhen={untouched && !!mesh.faces.length}>
+        <AddShapes start={untouched} />
       </Section>
-      <Section id="model-live" title="Live changes" openWhen={!!mods?.length} badge={mods?.some((x) => x.on) ? <span className="tab-badge">{mods.filter((x) => x.on).length}</span> : undefined}>
+      <Section id="model-live" title="Live mirror and repeats" defaultOpen={false} openWhen={!!mods?.length} badge={mods?.some((x) => x.on) ? <span className="tab-badge">{mods.filter((x) => x.on).length}</span> : undefined}>
         <LiveChanges mods={mods ?? []} />
       </Section>
       <Section id="model-check" title="Glass check" openWhen={issues.some((i) => i.severity === 'error')} note={issues.some((i) => i.severity === 'error') ? undefined : issues.length ? `${issues.length} to consider` : 'all good'} badge={issues.filter((i) => i.severity === 'error').length ? <span className="tab-badge todo">{issues.filter((i) => i.severity === 'error').length}</span> : undefined}>
@@ -70,7 +80,7 @@ export function ModelPanel({ mesh, onFrame }: { mesh: Mesh; onFrame: (face: numb
           {full.faces.length} faces · {(mesh.seams ?? []).length} marked seam{(mesh.seams ?? []).length === 1 ? '' : 's'}
           {parts !== null && <> · the flat pattern is in {parts} part{parts === 1 ? '' : 's'}</>}
         </p>
-        <p className="hint">The flat pattern is unfolded for you, folding along the longest edges. Mark seams (Edit mode, select edges, Ctrl+E) where you want it cut apart.</p>
+        <p className="hint">The flat pattern is unfolded for you, folding along the longest edges. Mark seams (pick edges, then Ctrl E) where you want it cut apart.</p>
       </Section>
       <Section id="model-file" title="Import and export" defaultOpen={false}>
         <FileTools mesh={mesh} />
@@ -80,9 +90,9 @@ export function ModelPanel({ mesh, onFrame }: { mesh: Mesh; onFrame: (face: numb
   )
 }
 
-function AddShapes() {
+function AddShapes({ start }: { start: boolean }) {
   const [surface, setSurface] = useState(false)
-  const [join, setJoin] = useState(false)
+  const [swap, setSwap] = useState(start)
   // Add › Surface from a curve… (in the menus) opens the form here
   useEffect(() => {
     const on = () => setSurface(true)
@@ -90,7 +100,7 @@ function AddShapes() {
     return () => window.removeEventListener('gs-open-surface', on)
   }, [])
   const put = (m: Mesh, label: string) => {
-    addShape(m, label, join ? 'separate' : 'replace')
+    addShape(m, label, swap ? 'replace' : 'add')
   }
   return (
     <>
@@ -105,7 +115,7 @@ function AddShapes() {
         </button>
       </div>
       <label className="chk-row">
-        <input type="checkbox" checked={join} onChange={(e) => setJoin(e.target.checked)} /> Add to the model (instead of replacing it)
+        <input type="checkbox" checked={swap} onChange={(e) => setSwap(e.target.checked)} /> Start again from it (instead of adding it)
       </label>
       {surface && <SurfaceForm onMake={(m, label) => put(m, label)} />}
     </>
@@ -207,27 +217,41 @@ function SurfaceForm({ onMake }: { onMake: (m: Mesh, label: string) => void }) {
   )
 }
 
-const GROUPS: OpGroup[] = ['Faces', 'Edges', 'Corners', 'Mesh', 'Glass', 'Select']
-
-function Tools() {
-  const sm = useModel((s) => s.selectMode)
-  const order = sm === 'face' ? GROUPS : sm === 'edge' ? ['Edges', 'Faces', 'Corners', 'Mesh', 'Glass', 'Select'] : ['Corners', 'Edges', 'Faces', 'Mesh', 'Glass', 'Select']
+/** The separate solids: pick, name, hide, join. */
+function Parts({ mesh, ids }: { mesh: Mesh; ids: string[] }) {
+  const body = useModel((s) => s.body)
+  const hidden = useModel((s) => s.hidden)
+  const facesOf = (id: string) => mesh.faces.filter((f) => bodyId(f) === id).map((f) => f.id)
   return (
-    <div className="op-groups">
-      {(order as OpGroup[]).map((g) => (
-        <div key={g} className="op-group">
-          <h4>{g}</h4>
-          <div className="op-buttons">
-            {OPERATORS.filter((o) => o.group === g).map((o) => (
-              <button key={o.id} title={`${o.hint ?? o.label}${o.key ? ` (${o.key})` : ''}`} onClick={o.run}>
-                {o.label}
-                {o.key && <kbd>{o.key}</kbd>}
+    <>
+      <ul className="part-list">
+        {ids.map((id) => {
+          const name = bodyName(mesh, id)
+          const fs = facesOf(id)
+          const off = fs.every((f) => hidden.includes(f))
+          return (
+            <li key={id} className={body === id ? 'active' : ''}>
+              <input key={name} defaultValue={name} aria-label="Name of the part" onFocus={() => selectBody(id)} onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()} onBlur={(e) => {
+                const v = e.target.value.trim()
+                if (v && v !== name && make({ kind: 'rename', body: id, name: v })) useModel.getState().set({ session: null })
+              }} />
+              <span className="muted small">{fs.length} faces</span>
+              <button className="link" onClick={() => useModel.getState().set({ hidden: off ? hidden.filter((h) => !fs.includes(h)) : [...new Set([...hidden, ...fs])] })}>
+                {off ? 'Show' : 'Hide'}
               </button>
-            ))}
-          </div>
-        </div>
-      ))}
-    </div>
+            </li>
+          )
+        })}
+      </ul>
+      <div className="op-buttons">
+        {(['join', 'cut-away', 'overlap'] as const).map((id) => (
+          <button key={id} title={opById(id).hint} onClick={opById(id).run}>
+            {opById(id).label}
+          </button>
+        ))}
+      </div>
+      <p className="hint">Pick the part to keep first. With more than two, use Join on the toolbar and click both.</p>
+    </>
   )
 }
 
@@ -292,12 +316,11 @@ function SizeInfo({ mesh }: { mesh: Mesh }) {
   )
 }
 
-function SelectionInfo({ mesh, sheet, onFrame }: { mesh: Mesh; sheet: [number, number]; onFrame: (face: number) => void }) {
+function SelectionInfo({ mesh, sheet }: { mesh: Mesh; sheet: [number, number] }) {
   const md = useModel()
   const s = md.sel
   const sm = md.selectMode
   const verts = sm === 'face' ? [...new Set(mesh.faces.filter((f) => s.faces.includes(f.id)).flatMap((f) => f.loop))] : sm === 'edge' ? [...new Set(s.edges.flatMap(edgeEnds))] : s.verts
-  if (!verts.length) return <p className="hint">Nothing selected. Click a {sm === 'vert' ? 'corner' : sm === 'edge' ? 'edge' : 'face'}, or press A for everything.</p>
   const mid = vmean(verts.map((v) => mesh.verts[v]))
   const moveTo = (axis: number, val: number) => {
     const d: V3 = [0, 0, 0]
@@ -337,12 +360,11 @@ function SelectionInfo({ mesh, sheet, onFrame }: { mesh: Mesh; sheet: [number, n
         const [L, S] = faceBox(ps)
         const fits = L <= sheet[0] + 1e-6 && S <= sheet[1] + 1e-6
         const fl = flatness(ps)
-        const i = mesh.faces.indexOf(face)
         return (
           <div className="face-info">
             <div className="face-info-head">
               <strong>{faceLabel(face)}</strong>
-              <button className="link" onClick={() => onFrame(i)}>
+              <button className="link" onClick={() => viewKey('Period')}>
                 Face on
               </button>
             </div>
@@ -364,7 +386,11 @@ function GlassCheck({ mesh, issues, sheet }: { mesh: Mesh; issues: ReturnType<ty
     if (i.faces) md.set({ edit: true, selectMode: 'face', sel: selFrom(mesh, 'face', { faces: i.faces }) })
     else if (i.edges) md.set({ edit: true, selectMode: 'edge', sel: selFrom(mesh, 'edge', { edges: i.edges }) })
   }
-  const fix = OPERATORS.filter((o) => o.group === 'Glass')
+  /** the two parts a problem is between, if it is between parts */
+  const pair = (faces?: string[]): [string, string] | null => {
+    const ids = [...new Set(mesh.faces.filter((f) => faces?.includes(f.id)).map(bodyId))]
+    return ids.length > 1 ? [ids[0], ids[1]] : null
+  }
   if (!issues.length)
     return (
       <p className="ok-text small">
@@ -372,9 +398,10 @@ function GlassCheck({ mesh, issues, sheet }: { mesh: Mesh; issues: ReturnType<ty
       </p>
     )
   return (
-    <>
-      <ul className="issue-list">
-        {issues.map((i, k) => (
+    <ul className="issue-list">
+      {issues.map((i, k) => {
+        const fix = FIXES[i.kind]
+        return (
           <li key={k} className={i.severity}>
             <span>{i.text}</span>
             {(i.faces || i.edges) && (
@@ -382,20 +409,27 @@ function GlassCheck({ mesh, issues, sheet }: { mesh: Mesh; issues: ReturnType<ty
                 Show
               </button>
             )}
+            {(i.kind === 'crossing' || i.kind === 'doubled') && pair(i.faces) && (
+              <button className="link" title="Make them one shape" onClick={() => combineParts('join', ...pair(i.faces)!)}>
+                Join them
+              </button>
+            )}
+            {fix && (
+              <button className="link" title={opById(fix[0]).hint} onClick={() => {
+                select(i)
+                opById(fix[0]).run()
+              }}>
+                {fix[1]}
+              </button>
+            )}
           </li>
-        ))}
-      </ul>
-      <div className="op-buttons">
-        {fix.map((o) => (
-          <button key={o.id} onClick={o.run} title={o.hint}>
-            {o.label}
-          </button>
-        ))}
-        {issues.some((i) => i.kind === 'flipped') && <button onClick={OPERATORS.find((o) => o.id === 'recalc')!.run}>Recalculate normals</button>}
-      </div>
-    </>
+        )
+      })}
+    </ul>
   )
 }
+/** The one command that puts each kind of problem right. */
+const FIXES: Record<string, [string, string]> = { bent: ['tri-bent', 'Split into triangles'], flipped: ['recalc', 'Turn them round'], big: ['subdivide', 'Cut smaller'], 'tiny-edge': ['merge-dist', 'Merge corners'] }
 
 function FileTools({ mesh }: { mesh: Mesh }) {
   const input = useRef<HTMLInputElement>(null)
@@ -445,8 +479,6 @@ function FileTools({ mesh }: { mesh: Mesh }) {
     </>
   )
 }
-
-export { vsub }
 
 const LIVE_HINT: Record<Modifier['kind'], string> = {
   mirror: 'Edit one side; the other side copies it. Corners on the middle line stay on it.',

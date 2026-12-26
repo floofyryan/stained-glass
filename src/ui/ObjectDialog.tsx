@@ -47,6 +47,15 @@ export function ObjectDialog({ onCreate, onClose, initial }: { onCreate: (p: Pro
             </div>
           )}
           {!editing && (
+            <button className="draw-own" onClick={() => {
+              const none = buildObject({ ...defaultParams('mesh'), mesh: { verts: [], faces: [] } })
+              onCreate({ ...newProject(name.trim() || '3D object', none.width, none.height), shape: none.shape })
+            }}>
+              <b>Draw it yourself</b>
+              <span>Start on an empty floor: draw outlines, pull them up, cut and join.</span>
+            </button>
+          )}
+          {!editing && (
             <label className="row">
               <span>Name</span>
               <input value={name} placeholder={OBJECT_LABELS[p.kind]} onChange={(e) => setName(e.target.value)} />

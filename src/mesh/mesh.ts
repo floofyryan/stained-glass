@@ -272,7 +272,7 @@ export function checkMesh(m: Mesh, o: CheckOptions = DEFAULT_CHECK): MeshIssue[]
     }
     if (dir(f) === dir(g)) flipped.push(k)
   }
-  if (flipped.length) out.push({ kind: 'flipped', severity: 'warn', text: 'Some faces point inward. Use Recalculate normals.', edges: flipped })
+  if (flipped.length) out.push({ kind: 'flipped', severity: 'warn', text: 'Some faces point inward.', edges: flipped })
   const short = [...E.entries()].filter(([, e]) => vdist(m.verts[e.a], m.verts[e.b]) < 0.05).map(([k]) => k)
   if (short.length) out.push({ kind: 'tiny-edge', severity: 'warn', text: `${short.length} edge${short.length > 1 ? 's are' : ' is'} under 1/16". Merge those corners.`, edges: short })
   const bent: string[] = [], big: string[] = [], small: string[] = [], sliver: string[] = []
@@ -296,8 +296,8 @@ export function checkMesh(m: Mesh, o: CheckOptions = DEFAULT_CHECK): MeshIssue[]
     }
   }
   const plural = (n: number, a: string, b: string) => `${n} ${n === 1 ? a : b}`
-  if (bent.length) out.push({ kind: 'bent', severity: 'error', text: `${plural(bent.length, 'face is', 'faces are')} not flat (more than ${fmtTol(o.flatTol)} off). Flatten, planarize or split into triangles.`, faces: bent })
-  if (big.length) out.push({ kind: 'big', severity: 'warn', text: `${plural(big.length, 'face is', 'faces are')} bigger than a ${o.sheet[0]}×${o.sheet[1]}" sheet. Cut them (loop cut, knife or subdivide).`, faces: big })
+  if (bent.length) out.push({ kind: 'bent', severity: 'error', text: `${plural(bent.length, 'face is', 'faces are')} not flat (more than ${fmtTol(o.flatTol)} off).`, faces: bent })
+  if (big.length) out.push({ kind: 'big', severity: 'warn', text: `${plural(big.length, 'face is', 'faces are')} bigger than a ${o.sheet[0]}×${o.sheet[1]}" sheet.`, faces: big })
   if (small.length) out.push({ kind: 'small', severity: 'warn', text: `${plural(small.length, 'face is', 'faces are')} narrower than ${o.minPiece}": hard to cut and foil.`, faces: small })
   if (sliver.length) out.push({ kind: 'sliver', severity: 'warn', text: `${plural(sliver.length, 'face has', 'faces have')} a corner sharper than ${o.minAngle}°, which tends to snap.`, faces: sliver })
   const sharp: EdgeKey[] = []

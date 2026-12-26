@@ -2,7 +2,7 @@ import polylabel from 'polylabel'
 import type { LeadLine, PieceAssignment, Pt } from '../model/types'
 import { flattenLine } from './bezier'
 import { flattenLoops } from './loops'
-import { area, bbox, distToPolyBoundary, pointInPolygon, pointInShape, signedArea, simplifyPoly, type Poly } from './polygon'
+import { area, bbox, pointInPolygon, pointInShape, signedArea, simplifyPoly, type Poly } from './polygon'
 import { closestOnSegment, dist, segmentIntersection } from './vec'
 
 export type EdgeKind = 'border' | 'interior'
@@ -345,7 +345,12 @@ export function detectPieces(width: number, height: number, lines: LeadLine[], o
     t: Math.abs(p.y) <= tol,
     b: Math.abs(p.y - height) <= tol,
   })
-  const onOutline = (p: Pt) => outlinePolys.some((q) => distToPolyBoundary(p, q) <= tol)
+  const rim = new Grid<[Pt, Pt]>(0.5)
+  for (const q of outlinePolys) q.forEach((a, i) => {
+    const b = q[(i + 1) % q.length]
+    rim.insert([a, b], Math.min(a.x, b.x) - tol, Math.min(a.y, b.y) - tol, Math.max(a.x, b.x) + tol, Math.max(a.y, b.y) + tol)
+  })
+  const onOutline = (p: Pt) => [...rim.query(p.x, p.y, p.x, p.y)].some(([a, b]) => closestOnSegment(p, a, b).d <= tol)
   const kindOf = (a: Pt, b: Pt): EdgeKind => {
     if (outline) return onOutline(a) && onOutline(b) && onOutline({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }) ? 'border' : 'interior'
     const sa = onSide(a)

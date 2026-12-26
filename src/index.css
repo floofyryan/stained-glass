@@ -2660,53 +2660,6 @@ kbd {
   font-size: 13px;
   padding: 3px 9px;
 }
-.redo-panel {
-  position: absolute;
-  left: 10px;
-  bottom: 10px;
-  z-index: 4;
-  width: 240px;
-  background: rgba(43, 42, 40, 0.92);
-  color: #eee;
-  border-radius: 8px;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
-}
-.redo-head {
-  width: 100%;
-  border: none;
-  background: none;
-  color: inherit;
-  font-weight: 600;
-  font-size: 13px;
-  padding: 6px 10px;
-  justify-content: flex-start;
-  gap: 6px;
-}
-.redo-panel .adjust-last.bare {
-  margin: 0;
-  padding: 2px 10px 10px;
-  background: none;
-  border: none;
-}
-.redo-panel .field {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 84px;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  color: #ccc;
-}
-.redo-panel input {
-  width: 84px;
-  min-width: 0;
-  background: #1f1e1c;
-  color: #fff;
-  border: 1px solid #555;
-}
-.redo-panel .hint {
-  color: #aaa;
-  margin: 2px 0 0;
-}
 .panel-reopen {
   position: absolute;
   right: 0;
@@ -2719,24 +2672,44 @@ kbd {
 .quick-start {
   position: absolute;
   right: 12px;
-  bottom: 12px;
+  top: 74px;
   z-index: 6;
-  width: min(360px, 70%);
+  width: 250px;
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 10px;
   box-shadow: 0 8px 30px rgba(0, 0, 0, 0.2);
-  padding: 12px 14px;
+  padding: 10px 12px;
   font-size: 13px;
 }
 .quick-start h4 {
   margin: 0 0 6px;
 }
-.quick-start ul {
+.quick-start ol {
   margin: 0 0 10px;
-  padding-left: 18px;
+  padding-left: 20px;
   display: grid;
-  gap: 6px;
+  gap: 5px;
+  color: var(--ink-2);
+}
+.quick-start li b {
+  font-weight: 500;
+}
+.quick-start li.now {
+  color: var(--ink);
+}
+.quick-start li.now b {
+  font-weight: 650;
+}
+.quick-start li.now span {
+  display: block;
+}
+.quick-start li.done::marker {
+  content: '✓  ';
+  color: var(--ok);
+}
+.quick-start .hint {
+  margin: 4px 0 6px;
 }
 .model-status .status-text {
   font-weight: 600;
@@ -2790,7 +2763,7 @@ kbd {
   background: #4772b3;
 }
 .tool-shelf button[data-tip]:hover::after {
-  content: attr(data-tip-title) '  ·  ' attr(data-tip-key) '\A' attr(data-tip);
+  content: attr(data-tip-title) '\A' attr(data-tip);
   white-space: pre-wrap;
   position: absolute;
   left: 46px;
@@ -3190,4 +3163,184 @@ kbd {
   overflow: hidden;
   text-overflow: ellipsis;
   padding-left: 10px;
+}
+
+.tool-shelf button[data-tip-key]:hover::after {
+  content: attr(data-tip-title) '  ·  ' attr(data-tip-key) '\A' attr(data-tip);
+}
+.tool-shelf button.more {
+  height: 24px;
+  font-size: 16px;
+}
+.tool-shelf button.more.on {
+  color: #ffc46b;
+}
+.tool-shelf .menu-list button {
+  width: 100%;
+  height: auto;
+  justify-content: flex-start;
+  color: var(--ink);
+  padding: 4px 8px;
+}
+
+/* ---- the card for a modelling step ---- */
+.op-card {
+  position: absolute;
+  z-index: 6;
+  width: 228px;
+  padding: 8px 10px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--ink-2);
+  border-radius: 8px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
+  font-size: 12px;
+}
+.op-card.live {
+  pointer-events: none;
+  width: auto;
+  min-width: 130px;
+  max-width: 228px;
+  padding: 6px 9px;
+}
+.op-card p {
+  margin: 4px 0 0;
+}
+.op-card-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+.op-note {
+  color: #a0268f;
+  font-weight: 600;
+}
+.op-live {
+  margin: 4px 0 0;
+}
+.op-live > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.op-live dt {
+  color: var(--ink-2);
+}
+.op-live dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.op-live .typing dd {
+  color: var(--accent);
+  font-weight: 700;
+}
+.op-fields {
+  display: grid;
+  gap: 4px;
+  margin-top: 6px;
+}
+.op-fields .field,
+.length-card .field,
+.op-card .adjust-last .field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 108px;
+  align-items: center;
+  gap: 6px;
+}
+.op-fields input:not([type='checkbox']),
+.op-fields select,
+.length-card input,
+.op-card .adjust-last input {
+  width: 100%;
+  min-width: 0;
+  font-size: 12px;
+  padding: 3px 5px;
+}
+.op-fields input[type='checkbox'] {
+  justify-self: start;
+}
+.op-card .adjust-last {
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: none;
+}
+.op-card-more {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+.op-card-more button {
+  font-size: 12px;
+  padding: 2px 7px;
+}
+.start-here {
+  position: absolute;
+  z-index: 3;
+  left: 50%;
+  top: 12%;
+  transform: translateX(-50%);
+  text-align: center;
+  background: rgba(250, 248, 244, 0.9);
+  padding: 8px 14px 12px;
+  border-radius: 10px;
+}
+.start-here p {
+  margin: 0 0 8px;
+}
+.start-here button {
+  margin: 0 3px;
+}
+.part-list {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+  display: grid;
+  gap: 3px;
+}
+.part-list li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px;
+  border-radius: 5px;
+}
+.part-list li.active {
+  background: var(--accent-soft);
+}
+.part-list input {
+  flex: 1 1 0;
+  width: 0;
+  min-width: 0;
+  border-color: transparent;
+  background: none;
+}
+.tl-step.problem {
+  background: #fff0d6;
+  border-color: var(--warn);
+  color: #8a5200;
+}
+.tl-pop .op-fields {
+  margin: 6px 0;
+}
+.draw-own {
+  display: grid;
+  justify-items: start;
+  gap: 2px;
+  text-align: left;
+  white-space: normal;
+  padding: 8px 12px;
+  margin-bottom: 8px;
+}
+.draw-own span {
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
+.quick-start .row label {
+  width: auto;
+  flex: 1;
+  white-space: nowrap;
 }

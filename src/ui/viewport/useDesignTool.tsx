@@ -9,8 +9,8 @@ import type { ViewTool } from './types'
 export type DesignMode = 'orbit' | DesignToolKind
 
 /** The draw / erase / paint tool for a 3D view, wired to the project. */
-export function useDesignTool(mode: DesignMode, onExit: () => void): ViewTool | null {
-  const { pieces } = usePieces()
+export function useDesignTool(mode: DesignMode, onExit: () => void, lag = false): ViewTool | null {
+  const { pieces } = usePieces(lag)
   const live = useRef({ pieces, onExit })
   live.current = { pieces, onExit }
   return useMemo(() => {

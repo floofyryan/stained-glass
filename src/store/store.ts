@@ -212,7 +212,10 @@ export const useStore = create<State & Actions>((set, get) => ({
     if (edit.kind === 'feature') {
       const r = applyFeature(before, edit.feature, { source: sourceIn(start, steps.slice(0, i)) })
       after = 'error' in r ? r : r.project
-      if (!('error' in r)) label = featureName(edit.feature, r.result.op)
+      if (!('error' in r)) {
+        label = featureName(edit.feature, r.result.op)
+        if (r.result.feature) edit = { ...edit, feature: r.result.feature }
+      }
     } else after = runEdit(before, edit)
     if ('error' in after) return after.error
     const next = { ...after, updatedAt: Date.now() }

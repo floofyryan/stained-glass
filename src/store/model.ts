@@ -8,7 +8,7 @@ import { noSel, type OpResult, type Sel } from '../mesh/ops'
 import type { Mesh, Modifier, Project, V3 } from '../model/types'
 import { evalModifiers } from '../mesh/modifiers'
 import { featureName } from '../features/describe'
-import type { Feature, RunResult } from '../features/types'
+import type { Feature, RegionRef, RunResult } from '../features/types'
 import { uid } from '../model/defaults'
 import { applyFeature, applyObject, meshOf, meshParams } from './features'
 import { sourceIn } from './replay'
@@ -18,10 +18,10 @@ import { useStore } from './store'
 
 export type SelectMode = 'vert' | 'edge' | 'face'
 /** The tool shelf, as Blender's toolbar: what a left-drag in the view does. */
-export type EditTool = 'select' | 'cursor' | 'move' | 'rotate' | 'scale' | 'extrude' | 'inset' | 'bevel' | 'loopcut' | 'knife'
+export type EditTool = 'pull' | 'line' | 'rect' | 'circle' | 'slice' | 'combine' | 'measure' | 'select' | 'cursor' | 'move' | 'rotate' | 'scale' | 'extrude' | 'inset' | 'bevel' | 'loopcut' | 'knife'
 /** Menus that open over the view: right-click, Shift+A, and the pie menus. */
-export type PopupKind = 'context' | 'add' | 'pie-view' | 'pie-snap' | 'pie-select' | 'pie-shade'
-export type Popup = { kind: PopupKind; x: number; y: number }
+export type PopupKind = 'context' | 'add' | 'pie-view' | 'pie-snap' | 'pie-select' | 'pie-shade' | 'length'
+export type Popup = { kind: PopupKind; x: number; y: number; edge?: string }
 export type Pivot = 'median' | 'cursor' | 'active'
 export type SnapMode = 'off' | 'increment' | 'vertex'
 
@@ -36,8 +36,40 @@ export type LastOp = {
   stepId: string | null
 }
 
+/** What a click may pick: whatever is under the pointer, or only one kind. */
+export type Filter = 'auto' | SelectMode | 'body'
+export type NavPreset = 'mouse' | 'trackpad'
+
+/** A step being made or changed: the card by the pointer. */
+export type Session = {
+  feature: Feature
+  /** not saved yet; the preview shows what it will do */
+  live: boolean
+  /** the timeline step, once saved */
+  stepId: string | null
+  base: Mesh
+  out: RunResult | null
+  error: string | null
+  /** which setting is being typed, and what so far */
+  typed: { field: number; text: string } | null
+  /** something the pointer is lined up with */
+  note?: string
+}
+
 type ModelState = {
+  /** shaping (true), or designing the glass on it */
   edit: boolean
+  filter: Filter
+  /** drawn areas and lines that are selected */
+  regions: RegionRef[]
+  curves: string[]
+  /** a whole part is selected */
+  body: string | null
+  session: Session | null
+  /** the corner-by-corner tools are showing */
+  points: boolean
+  nav: NavPreset
+  lastPull: number | null
   selectMode: SelectMode
   sel: Sel
   /** the mesh while an operation is in progress (shown instead of the saved one) */
@@ -76,8 +108,33 @@ type ModelState = {
   set: (p: Partial<ModelState>) => void
 }
 
+const NAV_KEY = 'gs-nav'
+function readNav(): NavPreset {
+  try {
+    return localStorage.getItem(NAV_KEY) === 'trackpad' ? 'trackpad' : 'mouse'
+  } catch {
+    return 'mouse'
+  }
+}
+export function setNav(nav: NavPreset) {
+  useModel.getState().set({ nav })
+  try {
+    localStorage.setItem(NAV_KEY, nav)
+  } catch {
+    /* only for this visit */
+  }
+}
+
 export const useModel = create<ModelState>((set) => ({
-  edit: false,
+  edit: true,
+  filter: 'auto',
+  regions: [],
+  curves: [],
+  body: null,
+  session: null,
+  points: false,
+  nav: readNav(),
+  lastPull: null,
   selectMode: 'face',
   sel: noSel(),
   preview: null,
@@ -97,14 +154,15 @@ export const useModel = create<ModelState>((set) => ({
   lastRun: null,
   hints: [],
   xMirror: false,
-  snap: 'off',
+  snap: 'increment',
   pivot: 'median',
   cursor3d: [0, 0, 0],
   lastOp: null,
   status: '',
   helpOpen: false,
   searchOpen: false,
-  set: (p) => set(p),
+  // choosing corners, edges or faces lets go of anything else that was chosen
+  set: (p) => set('sel' in p ? { ...('body' in p ? {} : { body: null }), ...('regions' in p ? {} : { regions: [] }), ...('curves' in p ? {} : { curves: [] }), ...p } : p),
 }))
 
 /** The mesh being modelled: the saved model, or the current object turned into one. */
@@ -153,7 +211,8 @@ export function commitFeature(feature: Feature): { id: string; result: RunResult
     const r = applyFeature(p, feature, { source: sourceIn(st.start, st.steps.slice(0, st.cursor)) })
     if ('error' in r) return r
     result = r.result
-    meta.label = featureName(feature, r.result.op)
+    meta.label = featureName(r.result.feature ?? feature, r.result.op)
+    if (r.result.feature) meta.edit = { kind: 'feature', feature: r.result.feature }
     return r.project
   }, meta)
   if (!id || !result) return null

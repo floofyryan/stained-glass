@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { loadSolid } from '../solid/engine'
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { buildObject, defaultParams, faceAt, faceTo3D } from '../geometry/object3d'
 import { checkMesh, meshFromObject } from '../mesh/mesh'
 import { knifeCut, loopCut, moveVerts, noSel, type OpResult } from '../mesh/ops'
@@ -46,13 +47,15 @@ const across = (name: string, id = 'd'): LeadLine => {
   return { id, p0: mid(n[0], n[1]), p1: mid(n[2], n[3]) }
 }
 
+beforeAll(async () => void (await loadSolid()))
+
 describe('no lost work in the Model step', () => {
   beforeEach(() => S().set({ symmetry: { mode: 'off', count: 8, mirror: false } }))
 
   it('B1: adding a shape to a sized object keeps the object', () => {
     open(defaultParams('box'))
     const before = currentMesh()!.faces.length
-    addShape(primitive('cube'), 'Box', 'separate')
+    addShape(primitive('cube'), 'Box', 'add')
     expect(currentMesh()!.faces.length).toBe(before + primitive('cube').faces.length)
   })
 

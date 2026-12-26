@@ -66,6 +66,10 @@ type Props = {
   tool?: ViewTool | null
   /** number keys 1, 3, 7 pick views (the numpad always does) */
   digitViews?: boolean
+  /** two-finger scrolling orbits (trackpad) or zooms (mouse) */
+  nav?: 'mouse' | 'trackpad'
+  /** everything is being fitted in the view */
+  onFit?: () => void
   /** start turning slowly until touched */
   spin?: boolean
   className?: string
@@ -127,8 +131,8 @@ export function Viewer3D(props: Props) {
   const hoverRef = useRef<number | null>(null)
   const pointers = useRef(new Map<number, { x: number; y: number }>())
   const pinch = useRef<{ d: number; zoom: number; mx: number; my: number; panX: number; panY: number } | null>(null)
-  const cbs = useRef({ onPick: props.onPick, onHover: props.onHover, tool })
-  cbs.current = { onPick: props.onPick, onHover: props.onHover, tool }
+  const cbs = useRef({ onPick: props.onPick, onHover: props.onHover, tool, nav: props.nav ?? 'mouse', onFit: props.onFit })
+  cbs.current = { onPick: props.onPick, onHover: props.onHover, tool, nav: props.nav ?? 'mouse', onFit: props.onFit }
 
   // what's shown: posed object faces with their glass, or the given faces
   const shown = useMemo(() => {
@@ -467,6 +471,17 @@ export function Viewer3D(props: Props) {
       const v = view.current
       v.spinning = false
       v.to = null
+      if (cbs.current.nav === 'trackpad' && !e.ctrlKey) {
+        // two fingers turn the view; with Shift they slide it (pinching arrives as Ctrl + wheel)
+        if (e.shiftKey) {
+          v.panX -= e.deltaX || e.deltaY
+          v.panY -= e.deltaX ? e.deltaY : 0
+        } else {
+          v.yaw -= e.deltaX * 0.006
+          v.pitch = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, v.pitch - e.deltaY * 0.006))
+        }
+        return
+      }
       const r = cv.getBoundingClientRect()
       const k = Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015))
       const zoom = Math.max(0.2, Math.min(12, v.zoom * k))
@@ -496,10 +511,19 @@ export function Viewer3D(props: Props) {
       else if (k === 'Numpad7' || (digit && k === 'Digit7')) goTo(opp ? 'bottom' : 'top')
       else if (k === 'Numpad5' || (digit && k === 'Digit5')) v.ortho = !v.ortho
       else if (k === 'Numpad9') goTo(v.pitch > 0 ? 'bottom' : 'top')
-      else if (k === 'Home' || (k === 'KeyF' && !e.ctrlKey)) goTo('home', false)
+      else if (k === 'Home' || (k === 'KeyF' && !e.ctrlKey)) {
+        cbs.current.onFit?.()
+        goTo('home', false)
+      }
       else if (k === 'NumpadDecimal' || k === 'Period') {
+        const ff = cbs.current.tool?.focusFace?.() ?? null
+        const pl = cbs.current.tool?.focusPlane?.() ?? null
         const fp = cbs.current.tool?.focus?.()
-        if (fp) frameOn(null, fp)
+        if (ff !== null) frameOn(ff)
+        else if (pl) {
+          const o = faceOnView(pl.n)
+          v.to = { yaw: shortWay(v.yaw, o.yaw), pitch: o.pitch, zoom: v.zoom, panX: 0, panY: 0 }
+        } else if (fp) frameOn(null, fp)
         else if (data.current.picked !== null) frameOn(data.current.picked)
         else goTo('home', false)
       } else if (k === 'Numpad4' || (k === 'ArrowLeft' && !cbs.current.tool)) v.to = { yaw: v.yaw - step, pitch: v.pitch, zoom: v.zoom, panX: v.panX, panY: v.panY }

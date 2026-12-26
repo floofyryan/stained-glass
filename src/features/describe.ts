@@ -32,6 +32,9 @@ export function featureName(f: Feature, op?: RunResult['op']): string {
     case 'repeat': return f.how === 'mirror' ? 'Mirror' : f.how === 'round' ? `Repeat round × ${f.count}` : `Repeat × ${f.count}`
     case 'border': return `Border ${inch(f.w)}`
     case 'bevel': return `Bevel ${inch(f.w)}`
+    case 'erase': return 'Delete drawing'
+    case 'remove': return 'Delete part'
+    case 'rename': return `Name: ${f.name}`
     case 'open': return f.open ? 'Remove glass' : 'Put glass back'
   }
 }
@@ -53,9 +56,11 @@ export function fieldsOf(f: Feature): Field[] {
     ]
     case 'sketch': {
       const c = f.sketch.curve
-      if (c.kind === 'rect') return [{ key: 'w', label: 'Width', type: 'in', value: c.w }, { key: 'h', label: 'Height', type: 'in', value: c.h }, { key: 'x', label: 'Across', type: 'in', value: c.x, min: -500 }, { key: 'y', label: 'Up', type: 'in', value: c.y, min: -500 }]
-      if (c.kind === 'poly') return [{ key: 'dia', label: 'Across corners', type: 'in', value: c.r * 2 }, { key: 'sides', label: 'Sides', type: 'num', value: c.sides, min: 3, max: 64, step: 1 }, { key: 'turn', label: 'Turned', type: 'deg', value: c.turn, min: -360, max: 360 }, { key: 'x', label: 'Across', type: 'in', value: c.x, min: -500 }, { key: 'y', label: 'Up', type: 'in', value: c.y, min: -500 }]
-      return c.pts.length > 12 ? [] : c.pts.flatMap((p, i): Field[] => [{ key: `px${i}`, label: `Point ${i + 1} across`, type: 'in', value: p.x, min: -500 }, { key: `py${i}`, label: 'up', type: 'in', value: p.y, min: -500 }])
+      const guide: Field = { key: 'guide', label: 'Only a guide', type: 'check', value: !!f.sketch.guide }
+      const lift: Field = { key: 'lift', label: f.on ? 'Off the face' : 'Above the floor', type: 'in', value: f.lift ?? 0, min: -500 }
+      if (c.kind === 'rect') return [{ key: 'w', label: 'Width', type: 'in', value: c.w }, { key: 'h', label: 'Height', type: 'in', value: c.h }, { key: 'x', label: 'Across', type: 'in', value: c.x, min: -500 }, { key: 'y', label: 'Up', type: 'in', value: c.y, min: -500 }, lift, guide]
+      if (c.kind === 'poly') return [{ key: 'dia', label: 'Across corners', type: 'in', value: c.r * 2 }, { key: 'sides', label: 'Sides', type: 'num', value: c.sides, min: 3, max: 64, step: 1 }, { key: 'turn', label: 'Turned', type: 'deg', value: c.turn, min: -360, max: 360 }, { key: 'x', label: 'Across', type: 'in', value: c.x, min: -500 }, { key: 'y', label: 'Up', type: 'in', value: c.y, min: -500 }, lift, guide]
+      return c.pts.length > 8 ? [lift, guide] : [lift, guide, ...c.pts.flatMap((p, i): Field[] => [{ key: `px${i}`, label: `Point ${i + 1} across`, type: 'in', value: p.x, min: -500 }, { key: `py${i}`, label: 'up', type: 'in', value: p.y, min: -500 }])]
     }
     case 'pull': return [
       ...(f.extent.to === 'distance' ? [{ key: 'd', label: 'Distance', type: 'in', value: f.d, min: -500 } as Field] : []),
@@ -71,7 +76,7 @@ export function fieldsOf(f: Feature): Field[] {
     case 'move': return [...(['X', 'Up', 'Z'] as const).map((l, i): Field => ({ key: `d${i}`, label: l, type: 'in', value: f.d[i], min: -500 })), ...(f.turn ? [{ key: 'angle', label: 'Turn', type: 'deg', value: f.turn.angle, min: -360, max: 360 } as Field] : []), ...(f.scale !== 1 ? [{ key: 'scale', label: 'Scale', type: 'num', value: f.scale, min: 0.01, max: 100, step: 0.05 } as Field] : [])]
     case 'repeat': return [
       { key: 'how', label: 'How', type: 'choice', value: f.how, options: [['row', 'In a row'], ['round', 'Round the middle'], ['mirror', 'Mirror']] },
-      { key: 'axis', label: f.how === 'round' ? 'Round' : 'Along', type: 'choice', value: String(f.axis), options: AXIS },
+      { key: 'axis', label: f.how === 'round' ? 'Round' : 'Along', type: 'choice', value: String(f.axis), options: f.of === null ? AXIS : [...AXIS, ['u', 'across the face'], ['v', 'up the face']] },
       ...(f.how === 'mirror' ? [] : [{ key: 'count', label: 'Total', type: 'num', value: f.count, min: 2, max: 48, step: 1 } as Field]),
       ...(f.how === 'row' ? [{ key: 'gap', label: f.of === null ? 'Gap' : 'Spacing', type: 'in', value: f.gap, min: -500 } as Field] : []),
     ]
@@ -85,6 +90,8 @@ export function fieldsOf(f: Feature): Field[] {
 export function setField(f: Feature, key: string, v: number | string | boolean): Feature {
   const n = Number(v)
   if (f.kind === 'sketch') {
+    if (key === 'lift') return { ...f, lift: n || undefined, pins: undefined }
+    if (key === 'guide') return { ...f, sketch: { ...f.sketch, guide: v === true } }
     const c = f.sketch.curve
     let curve: SketchCurve = c
     if (c.kind === 'path') {
@@ -92,7 +99,7 @@ export function setField(f: Feature, key: string, v: number | string | boolean):
       if (m) curve = { ...c, pts: c.pts.map((p, i) => (i === Number(m[2]) ? { ...p, [m[1]]: n } : p)) }
     } else if (key === 'dia' && c.kind === 'poly') curve = { ...c, r: n / 2 }
     else curve = { ...c, [key]: key === 'sides' ? Math.round(n) : n } as SketchCurve
-    return { ...f, sketch: { ...f.sketch, curve } }
+    return { ...f, sketch: { ...f.sketch, curve }, pins: undefined }
   }
   const slot = /^(at|d)([012])$/.exec(key)
   if (slot && (f.kind === 'shape' || f.kind === 'move')) {
@@ -102,7 +109,7 @@ export function setField(f: Feature, key: string, v: number | string | boolean):
   }
   if (f.kind === 'move' && key === 'angle') return { ...f, turn: { axis: f.turn?.axis ?? 1, angle: n } }
   if (f.kind === 'pull' && key === 'extent') return { ...f, extent: v === 'face' ? f.extent : { to: v as 'distance' | 'all' } }
-  if (f.kind === 'repeat' && key === 'axis') return { ...f, axis: n as 0 | 1 | 2 }
+  if (f.kind === 'repeat' && key === 'axis') return { ...f, axis: v === 'u' || v === 'v' ? v : (n as 0 | 1 | 2) }
   if (key === 'sides' || key === 'count') return { ...f, [key]: Math.round(n) } as Feature
   return { ...f, [key]: v } as Feature
 }

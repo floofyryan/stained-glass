@@ -13,10 +13,13 @@ export type SolidOp = 'auto' | 'join' | 'cut' | 'intersect' | 'new'
 export type Extent = { to: 'distance' } | { to: 'all' } | { to: 'face'; face: FaceRef }
 export type EdgeRef = { a: V3; b: V3 }
 
+/** A place on a face's rim: the edge, by where its ends are across the face (0 to 1), and how far along it. */
+export type Pin = { a: Pt; b: Pt; t: number }
+
 export type FeatureBody =
   | { kind: 'shape'; name: string; mesh: Mesh; at: V3; op: SolidOp }
   /** a drawing; on a face its frame is worked out afresh from the face each time */
-  | { kind: 'sketch'; sketch: Omit<Sketch, 'id' | 'frame'> & { frame: Sketch['frame'] }; on: FaceRef | null }
+  | { kind: 'sketch'; sketch: Omit<Sketch, 'id'>; on: FaceRef | null; /** how far off the face or floor it is drawn */ lift?: number; /** which of its points sit on the face's rim, so they stay there when the face changes size */ pins?: (Pin | null)[] }
   | { kind: 'pull'; faces?: FaceRef[]; regions?: RegionRef[]; d: number; extent: Extent; op: SolidOp; seam: boolean }
   /** drawn lines become cuts in the glass, or an opening with no glass in it */
   | { kind: 'imprint'; regions: RegionRef[]; sketches: string[]; as: 'cut' | 'opening' }
@@ -27,10 +30,13 @@ export type FeatureBody =
   | { kind: 'combine'; target: string; tools: string[]; op: 'join' | 'cut' | 'intersect'; keep: boolean }
   | { kind: 'slice'; o: V3; n: V3; keep: 'seam' | 'both' | 'above' | 'below'; open: boolean; body: string | null }
   | { kind: 'move'; body: string | null; d: V3; turn: { axis: 0 | 1 | 2; angle: number } | null; scale: number }
-  | { kind: 'repeat'; of: string | null; how: 'row' | 'round' | 'mirror'; axis: 0 | 1 | 2; count: number; gap: number }
+  | { kind: 'repeat'; of: string | null; how: 'row' | 'round' | 'mirror'; /** a direction of the model, or across / up the face it was drawn on */ axis: 0 | 1 | 2 | 'u' | 'v'; count: number; gap: number }
   | { kind: 'border'; faces: FaceRef[]; w: number }
   | { kind: 'bevel'; edges: EdgeRef[]; w: number }
   | { kind: 'open'; faces: FaceRef[]; open: boolean }
+  | { kind: 'erase'; sketches: string[] }
+  | { kind: 'remove'; body: string }
+  | { kind: 'rename'; body: string; name: string }
 
 /** key: names the step's new faces (x3.s1), the same each time it is run */
 export type Feature = FeatureBody & { key: string }
@@ -46,6 +52,8 @@ export type RunResult = {
   /** the solid that was added or taken away, for repeating it */
   tools?: { mesh: Mesh; body: string }[]
   note?: string
+  /** the settings brought up to date (a line that follows the rim gets its new length) */
+  feature?: Feature
 }
 export type RunOut = RunResult | { error: string }
 /** Finds an earlier step and the shape it was run on (for repeating it). */

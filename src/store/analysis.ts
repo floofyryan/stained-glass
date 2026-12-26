@@ -1,18 +1,18 @@
-import { useMemo } from 'react'
+import { useDeferredValue, useMemo } from 'react'
 import { assignmentsByPiece, detectPieces, type DetectResult } from '../geometry/regions'
 import { useStore } from './store'
 import { nearestOnEdge, panelOf } from '../geometry/outline'
 import type { PanelShape } from '../model/types'
 
-/** Memoise on argument identity (last call only), shared by all components. */
+/** Memoise on argument identity (the last two calls, so a view that lags a frame doesn't undo it), shared by all components. */
 export function memoLast<A extends unknown[], R>(fn: (...args: A) => R): (...args: A) => R {
-  let lastArgs: A | null = null
-  let last: R
+  let kept: { args: A; out: R }[] = []
   return (...args: A) => {
-    if (lastArgs && args.length === lastArgs.length && args.every((a, i) => a === lastArgs![i])) return last
-    lastArgs = args
-    last = fn(...args)
-    return last
+    const hit = kept.find((k) => args.length === k.args.length && args.every((a, i) => a === k.args[i]))
+    if (hit) return hit.out
+    const out = fn(...args)
+    kept = [{ args, out }, ...kept.slice(0, 1)]
+    return out
   }
 }
 
@@ -24,12 +24,11 @@ export const detect = memoLast((w: number, h: number, lines: Parameters<typeof d
 })
 const byPiece = memoLast(assignmentsByPiece)
 
-export function usePieces() {
-  const width = useStore((s) => s.project.width)
-  const height = useStore((s) => s.project.height)
-  const lines = useStore((s) => s.project.lines)
-  const assignments = useStore((s) => s.project.assignments)
-  const shape = useStore((s) => s.project.shape)
+/** The design cut into pieces. `lag`: the screen may be drawn first and the pieces caught up after (while the shape is being changed). */
+export function usePieces(lag = false) {
+  const now = useStore((s) => s.project)
+  const later = useDeferredValue(now)
+  const { width, height, lines, assignments, shape } = lag ? later : now
   const result = detect(width, height, lines, shape)
   const assigned = byPiece(result.pieces, assignments)
   return useMemo(() => ({ ...result, assigned }), [result, assigned])
