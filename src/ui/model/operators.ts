@@ -3,23 +3,57 @@
  * the F3 search. Commands run on the current selection with sensible amounts;
  * their numbers can then be changed under "Adjust last operation".
  */
-import { edgeEnds, edges, meshBounds } from '../../mesh/mesh'
+import { DEFAULT_CHECK, edgeEnds, edgeKey, edges, faceBox, faceVerts, flatness, meshBounds, weld } from '../../mesh/mesh'
 import {
   arrayRadial, bevelEdges, bevelVerts, bridgeLoops, deleteSel, dissolveEdges, dissolveFaces, dissolveVerts, duplicateFaces, edgesOfVerts, extrudeEdges, extrudeFaces, fillHole, flattenFaces,
   flipFaces, insetFaces, loopCut, markSeams, mergeByDistance, mergeVerts, mirrorMesh, noSel, planarize, recalcNormals, regionNormal, selFrom, splitFace, subdivideFaces, triangulateFaces, arrayLinear, moveVerts,
+  edgeLoop, edgeRing, growVerts, selectLinked, similarFaces, type Sel,
 } from '../../mesh/ops'
 import { triangulateBent } from '../../mesh/shapes'
-import { vadd, vscale } from '../../mesh/v3'
-import type { Mesh } from '../../model/types'
+import { vadd, vmean, vscale, vsub } from '../../mesh/v3'
+import type { Mesh, V3 } from '../../model/types'
 import { currentMesh, runOp, useModel } from '../../store/model'
 
-export type OpGroup = 'Mesh' | 'Faces' | 'Edges' | 'Corners' | 'Glass' | 'Select' | 'Shape'
+export type OpGroup = 'Mesh' | 'Faces' | 'Edges' | 'Corners' | 'Glass' | 'Select' | 'Shape' | 'Snap' | 'Transform'
 export type Operator = { id: string; label: string; key?: string; group: OpGroup; edit: boolean; hint?: string; run: () => void }
 
 const md = () => useModel.getState()
 const toast = (msg: string) => window.dispatchEvent(new CustomEvent('gs-toast', { detail: msg }))
 const faceIdx = (m: Mesh, ids: string[]) => m.faces.map((f, i) => (ids.includes(f.id) ? i : -1)).filter((i) => i >= 0)
 const IN = 'in' as const
+
+/** Press a key in the 3D view (for commands that follow the pointer, such as G). */
+export function viewKey(code: string, mods: { ctrlKey?: boolean; shiftKey?: boolean; altKey?: boolean } = {}) {
+  const cv = document.querySelector<HTMLCanvasElement>('.model-viewport .viewer3d-canvas')
+  if (!cv) return
+  cv.focus()
+  cv.dispatchEvent(new KeyboardEvent('keydown', { code, key: '', bubbles: true, cancelable: true, ...mods }))
+}
+
+/** Corners the selection covers (every corner in object mode). */
+function selectedVerts(m: Mesh): number[] {
+  const st = md()
+  if (!st.edit) return m.verts.map((_, i) => i)
+  const s = st.sel
+  if (st.selectMode === 'face') return [...new Set(m.faces.filter((f) => s.faces.includes(f.id)).flatMap((f) => f.loop))]
+  if (st.selectMode === 'edge') return [...new Set(s.edges.flatMap(edgeEnds))]
+  return s.verts
+}
+const setSelection = (m: Mesh, partial: Partial<Sel>) => md().set({ sel: selFrom(m, md().selectMode, partial) })
+/** Select by corners, whatever the select mode. */
+const selectVerts = (m: Mesh, vs: number[]) => setSelection(m, { verts: vs, edges: edgesOfVerts(m, vs), faces: m.faces.filter((f) => f.loop.every((v) => vs.includes(v))).map((f) => f.id) })
+
+/** Put another mesh into this one, its base centred on a point (the 3D cursor). */
+export function addMeshAt(old: Mesh, add: Mesh, at: V3): { mesh: Mesh; sel: Sel } {
+  const b = meshBounds(add)
+  const shift = vsub(at, [b.centre[0], b.min[1], b.centre[2]])
+  const off = old.verts.length
+  let k = old.faces.reduce((a, f) => Math.max(a, Number(f.id.replace(/\D/g, '')) || 0), 0)
+  const faces = add.faces.map((f) => ({ ...f, id: `f${++k}`, loop: f.loop.map((v) => v + off) }))
+  const mesh = weld({ verts: [...old.verts, ...add.verts.map((p) => vadd(p, shift))], faces: [...old.faces, ...faces], seams: old.seams })
+  const ids = new Set(faces.map((f) => f.id))
+  return { mesh, sel: selFrom(mesh, 'face', { faces: mesh.faces.filter((f) => ids.has(f.id)).map((f) => f.id) }) }
+}
 
 export const OPERATORS: Operator[] = [
   // faces
@@ -150,5 +184,90 @@ export const OPERATORS: Operator[] = [
     md().set({ selectMode: 'edge', sel: selFrom(m, 'edge', { edges: ks, verts: [...new Set(ks.flatMap(edgeEnds))] }) })
   } },
 ]
+
+// commands for the menus: moving (they follow the pointer), the 3D cursor, and more ways to select
+OPERATORS.push(
+  { id: 'move', label: 'Move', key: 'G', group: 'Transform', edit: false, run: () => viewKey('KeyG') },
+  { id: 'rotate', label: 'Rotate', key: 'R', group: 'Transform', edit: false, run: () => viewKey('KeyR') },
+  { id: 'scale', label: 'Scale', key: 'S', group: 'Transform', edit: false, run: () => viewKey('KeyS') },
+  {
+    id: 'cursor-to-selected', label: 'Cursor to selection', group: 'Snap', edit: false, hint: 'Put the 3D cursor at the middle of the selection',
+    run: () => {
+      const m = currentMesh()
+      if (!m) return
+      const vs = selectedVerts(m)
+      md().set({ cursor3d: vs.length ? vmean(vs.map((v) => m.verts[v])) : meshBounds(m).centre })
+    },
+  },
+  { id: 'cursor-origin', label: 'Cursor to the middle of the floor', group: 'Snap', edit: false, run: () => md().set({ cursor3d: [0, 0, 0] }) },
+  {
+    id: 'sel-to-cursor', label: 'Selection to cursor', group: 'Snap', edit: false, hint: 'Move the selection so its middle is at the 3D cursor',
+    run: () => runOp('Selection to cursor', (m, s) => {
+      const vs = selectedVerts(m)
+      if (!vs.length) return { mesh: m, sel: s, note: 'Select something first.' }
+      const d = vsub(md().cursor3d, vmean(vs.map((v) => m.verts[v])))
+      return { mesh: moveVerts(m, vs, (p) => vadd(p, d)), sel: s }
+    }),
+  },
+  {
+    id: 'sel-to-floor', label: 'Stand on the floor', group: 'Snap', edit: false, hint: 'Move the whole object so its lowest point is on the floor',
+    run: () => runOp('Stand on the floor', (m, s) => {
+      const y = meshBounds(m).min[1]
+      return { mesh: moveVerts(m, m.verts.map((_, i) => i), (p) => [p[0], p[1] - y, p[2]] as V3), sel: s }
+    }),
+  },
+  { id: 'select-invert', label: 'Invert selection', key: 'Ctrl I', group: 'Select', edit: true, run: () => viewKey('KeyI', { ctrlKey: true }) },
+  { id: 'select-more', label: 'Select more', key: 'Ctrl +', group: 'Select', edit: true, run: () => {
+    const m = currentMesh()
+    if (m) selectVerts(m, growVerts(m, selectedVerts(m), true))
+  } },
+  { id: 'select-less', label: 'Select less', key: 'Ctrl −', group: 'Select', edit: true, run: () => {
+    const m = currentMesh()
+    if (m) selectVerts(m, growVerts(m, selectedVerts(m), false))
+  } },
+  { id: 'select-linked', label: 'Select linked', key: 'Ctrl L', group: 'Select', edit: true, hint: 'Everything joined to the selection', run: () => {
+    const m = currentMesh()
+    if (m) selectVerts(m, selectLinked(m, selectedVerts(m)))
+  } },
+  { id: 'select-similar', label: 'Select similar faces', key: 'Shift G', group: 'Select', edit: true, run: () => {
+    const m = currentMesh()
+    if (!m) return
+    if (!md().sel.faces.length) return toast('Select a face first.')
+    md().set({ selectMode: 'face', sel: selFrom(m, 'face', { faces: similarFaces(m, md().sel.faces) }) })
+  } },
+  { id: 'select-loop', label: 'Select edge loops', group: 'Select', edit: true, hint: 'Run each selected edge on round its loop (or Alt-click an edge)', run: () => {
+    const m = currentMesh()
+    if (!m) return
+    const ks = md().sel.edges
+    if (!ks.length) return toast('Select an edge first, or Alt-click one.')
+    const all = [...new Set(ks.flatMap((k) => edgeLoop(m, k)))]
+    md().set({ selectMode: 'edge', sel: selFrom(m, 'edge', { edges: all }) })
+  } },
+  { id: 'select-ring', label: 'Select edge rings', group: 'Select', edit: true, hint: 'The edges across a band of four-sided faces (or Ctrl+Alt-click)', run: () => {
+    const m = currentMesh()
+    if (!m) return
+    const ks = md().sel.edges
+    if (!ks.length) return toast('Select an edge first, or Ctrl+Alt-click one.')
+    const all = [...new Set(ks.flatMap((k) => edgeRing(m, k).ring.map(([a, b]) => edgeKey(a, b))))]
+    md().set({ selectMode: 'edge', sel: selFrom(m, 'edge', { edges: all }) })
+  } },
+  { id: 'select-bent', label: 'Select bent faces', group: 'Select', edit: true, hint: 'Faces that aren’t flat enough to be one piece of glass', run: () => {
+    const m = currentMesh()
+    if (!m) return
+    const ids = m.faces.filter((f) => flatness(faceVerts(m, f)) > DEFAULT_CHECK.flatTol).map((f) => f.id)
+    if (!ids.length) return toast('Every face is flat.')
+    md().set({ selectMode: 'face', sel: selFrom(m, 'face', { faces: ids }) })
+  } },
+  { id: 'select-big', label: 'Select faces too big for a 6×4" sheet', group: 'Select', edit: true, run: () => {
+    const m = currentMesh()
+    if (!m) return
+    const ids = m.faces.filter((f) => {
+      const [L, S] = faceBox(faceVerts(m, f))
+      return L > 6 + 1e-6 || S > 4 + 1e-6
+    }).map((f) => f.id)
+    if (!ids.length) return toast('Every face fits a 6×4" sheet.')
+    md().set({ selectMode: 'face', sel: selFrom(m, 'face', { faces: ids }) })
+  } },
+)
 
 export const opById = (id: string) => OPERATORS.find((o) => o.id === id)!

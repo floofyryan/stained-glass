@@ -37,6 +37,8 @@ export type ViewTool = {
   /** a click the tool didn't take on the way down (e.g. Alt-click) */
   click?: (p: PointerInfo, ctx: ViewCtx) => boolean
   key?: (e: React.KeyboardEvent, ctx: ViewCtx) => boolean
+  /** the scroll wheel; return true to keep the view from zooming */
+  wheel?: (e: WheelEvent, ctx: ViewCtx) => boolean
   /** draw on the 2D layer over the 3D (device px: multiply by dpr) */
   draw?: (g: CanvasRenderingContext2D, ctx: ViewCtx) => void
   cursor?: () => string

@@ -13,7 +13,7 @@ import {
 } from '../../mesh/ops'
 import { rotateAbout, vadd, vdot, vlerp, vmean, vnorm, vscale, vsub } from '../../mesh/v3'
 import type { Mesh, Pt, V3 } from '../../model/types'
-import { commitMesh, currentMesh, runOp, useModel, type OpField, type SelectMode } from '../../store/model'
+import { commitMesh, currentMesh, runOp, useModel, type EditTool, type OpField, type PopupKind, type SelectMode } from '../../store/model'
 import type { PointerInfo, ViewCtx, ViewTool } from '../viewport/types'
 
 type ModalKind = 'grab' | 'rotate' | 'scale' | 'inset' | 'bevel' | 'bevelv'
@@ -38,9 +38,24 @@ type Modal = {
   amount: number
   /** for adjust-last on an extrude */
   extrude?: { faces?: string[]; edges?: EdgeKey[] }
+  /** proportional editing: how far each other corner is from the moving ones */
+  dist?: Map<number, number>
+  propUsed?: boolean
+}
+
+/** Key hints for the status bar while an operation runs. */
+const MODAL_HINTS: [string, string][] = [['Click / Enter', 'confirm'], ['Right-click / Esc', 'cancel'], ['X Y Z', 'lock axis'], ['0–9', 'type a value'], ['Ctrl', 'snap'], ['Shift', 'fine'], ['O', 'proportional'], ['Wheel', 'proportional size']]
+const KNIFE_HINTS: [string, string][] = [['Click', 'cut point'], ['Enter', 'finish'], ['Esc', 'cancel']]
+
+/** Smooth falloff: 1 at the moving corners, 0 at the edge of the circle. */
+const falloff = (d: number, size: number) => {
+  const t = Math.min(1, d / size)
+  return 1 - t * t * (3 - 2 * t)
 }
 
 const AXES: V3[] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
+/** Shelf tools that start an operation when you drag, and the key that starts it. */
+const DRAG_TOOLS: Partial<Record<EditTool, [string, boolean]>> = { move: ['KeyG', false], rotate: ['KeyR', false], scale: ['KeyS', false], extrude: ['KeyE', false], inset: ['KeyI', false], bevel: ['KeyB', true] }
 const AXIS_COL = ['#d9534f', '#5aa83a', '#3d7fd6']
 const AXIS_NAME = ['X', 'Y', 'Z']
 const SEL = '#e08a14'
@@ -76,7 +91,7 @@ const visibleFaces = (ctx: ViewCtx) => ctx.faces.map((f) => f.facing || md().xra
 export function makeEditTool(opts: { edit: boolean }): ViewTool {
   let modal: Modal | null = null
   let box: { a: Pt; b: Pt; mode: 'set' | 'add' | 'sub' } | null = null
-  let downAt: { q: Pt; shift: boolean; ctrl: boolean; arrow: number | null } | null = null
+  let downAt: { q: Pt; shift: boolean; ctrl: boolean; arrow: number | null; tweak: boolean } | null = null
   let lastQ: Pt = { x: 0, y: 0 }
   let knife: { pts: { kp: KnifePoint; pos: V3 }[]; hover: { kp: KnifePoint; pos: V3 } | null } = { pts: [], hover: null }
   let loopHover: EdgeKey | null = null
@@ -120,6 +135,35 @@ export function makeEditTool(opts: { edit: boolean }): ViewTool {
 
   // ---- modal operations -----------------------------------------------------
   const inchPerPx = (ctx: ViewCtx, p: V3) => ctx.dpr / (ctx.cam.scale * ctx.cam.depth(p).k)
+
+  /** Move the selected corners, and with proportional editing on, the ones near them part of the way. */
+  const applyMove = (M: Modal, fn: (p: V3) => V3): Mesh => {
+    const mesh = moveVerts(M.base, M.verts, fn)
+    M.propUsed = false
+    // not for an extrude or a duplicate: new geometry moves alone
+    if (!edit || !md().prop || M.base !== M.before || (M.kind !== 'grab' && M.kind !== 'rotate' && M.kind !== 'scale')) return mesh
+    if (!M.dist) {
+      const moving = M.verts.map((v) => M.base.verts[v])
+      const set = new Set(M.verts)
+      M.dist = new Map()
+      M.base.verts.forEach((p, i) => {
+        if (set.has(i)) return
+        let d = Infinity
+        for (const q of moving) d = Math.min(d, Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]))
+        M.dist!.set(i, d)
+      })
+    }
+    const size = md().propSize
+    const verts = mesh.verts.slice()
+    for (const [i, d] of M.dist) {
+      if (d >= size) continue
+      const w = falloff(d, size)
+      const p = M.base.verts[i]
+      verts[i] = vlerp(p, fn(p), w)
+      M.propUsed = true
+    }
+    return { ...mesh, verts }
+  }
 
   const startModal = (ctx: ViewCtx, kind: ModalKind, label: string, base: Mesh, verts: number[], extra: Partial<Modal> = {}) => {
     if (!verts.length && kind !== 'inset' && kind !== 'bevel' && kind !== 'bevelv') {
@@ -176,7 +220,7 @@ export function makeEditTool(opts: { edit: boolean }): ViewTool {
       M.amount = dir ? vdot(delta, dir) : 0
       const partners = md().xMirror ? mirrorPartners(M.base, meshBounds(M.base).centre[0]) : null
       const moving = new Set(M.verts)
-      let mesh = moveVerts(M.base, M.verts, (p) => vadd(p, delta))
+      let mesh = applyMove(M, (p) => vadd(p, delta))
       if (partners) {
         const mirrored: V3 = [-delta[0], delta[1], delta[2]]
         const others = M.verts.map((v) => partners[v]).filter((w) => w >= 0 && !moving.has(w))
@@ -202,7 +246,7 @@ export function makeEditTool(opts: { edit: boolean }): ViewTool {
         }
       }
       M.amount = (ang * 180) / Math.PI
-      return { mesh: moveVerts(M.base, M.verts, (p) => rotateAbout(p, M.pivot, axis, ang)), status: `${M.label}${M.axis !== null ? ` about ${AXIS_NAME[M.axis]}` : ''}: ${fmt(M.amount)}°${M.typed ? `  [${M.typed}]` : ''}` }
+      return { mesh: applyMove(M, (p) => rotateAbout(p, M.pivot, axis, ang)), status: `${M.label}${M.axis !== null ? ` about ${AXIS_NAME[M.axis]}` : ''}: ${fmt(M.amount)}°${M.typed ? `  [${M.typed}]` : ''}` }
     }
     if (M.kind === 'scale') {
       let f: number
@@ -213,7 +257,7 @@ export function makeEditTool(opts: { edit: boolean }): ViewTool {
         if (ctrl || md().snap === 'increment') f = Math.round(f / (shift ? 0.01 : 0.1)) * (shift ? 0.01 : 0.1)
       }
       M.amount = f
-      const mesh = moveVerts(M.base, M.verts, (p) => {
+      const mesh = applyMove(M, (p) => {
         const d = vsub(p, M.pivot)
         if (!dir) return vadd(M.pivot, vscale(d, f))
         return vadd(p, vscale(dir, vdot(d, dir) * (f - 1)))
@@ -233,7 +277,8 @@ export function makeEditTool(opts: { edit: boolean }): ViewTool {
   const update = (ctx: ViewCtx, q: Pt, ctrl: boolean, shift: boolean) => {
     if (!modal) return
     const r = compute(ctx, q, ctrl, shift)
-    md().set({ preview: r.mesh, status: r.status })
+    const prop = edit && md().prop && modal.base === modal.before && (modal.kind === 'grab' || modal.kind === 'rotate' || modal.kind === 'scale')
+    md().set({ preview: r.mesh, status: r.status + (prop ? `  · proportional ${fmt(md().propSize)}"` : ''), hints: MODAL_HINTS })
   }
 
   const confirm = () => {
@@ -241,7 +286,7 @@ export function makeEditTool(opts: { edit: boolean }): ViewTool {
     const M = modal
     modal = null
     const mesh = md().preview
-    md().set({ preview: null, status: '' })
+    md().set({ preview: null, status: '', hints: [] })
     if (!mesh) return
     const id = commitMesh(mesh, M.label)
     if (!id) return
@@ -289,11 +334,17 @@ export function makeEditTool(opts: { edit: boolean }): ViewTool {
       params = { width: M.amount }
       run = M.kind === 'bevel' ? (m, p) => bevelEdges(m, es, p.width) : (m, p) => bevelVerts(m, vs, p.width)
     }
+    // with proportional editing the numbers alone can't redo it
+    if (M.propUsed) run = null
     md().set({ sel, lastOp: run ? { label: M.label, before: M.before, params, fields, run, stepId: id } : null })
   }
   const cancel = () => {
     modal = null
-    md().set({ preview: null, status: '' })
+    md().set({ preview: null, status: '', hints: [] })
+  }
+  /** Back to the shelf's tool after a one-off one (Ctrl+R, K). */
+  const backToShelf = () => {
+    md().set({ tool: md().shelfTool })
   }
 
   // ---- operations started from keys -----------------------------------------
@@ -486,7 +537,7 @@ export function makeEditTool(opts: { edit: boolean }): ViewTool {
     const prev = knife.pts[knife.pts.length - 1]
     if (!prev) {
       knife.pts.push(h)
-      md().set({ status: 'Knife: now click a point on another edge of the same face' })
+      md().set({ status: 'Knife: now click a point on another edge of the same face', hints: KNIFE_HINTS })
       return
     }
     // a face that has both points on its edge
@@ -498,20 +549,36 @@ export function makeEditTool(opts: { edit: boolean }): ViewTool {
     }
     const r = knifeCut(m, face.id, prev.kp, h.kp)
     if (r.note) return toast(r.note)
-    md().set({ preview: r.mesh, status: 'Knife: click points on the edges of each face in turn · Enter to finish · Esc to cancel' })
+    md().set({ preview: r.mesh, status: 'Knife: click points on the edges of each face in turn · Enter to finish · Esc to cancel', hints: KNIFE_HINTS })
     knife.pts = [{ kp: { vert: r.verts[1] }, pos: r.mesh.verts[r.verts[1]] }]
   }
   const knifeEnd = (keep: boolean) => {
     const p = md().preview
-    md().set({ tool: 'select', preview: null, status: '' })
+    md().set({ tool: md().shelfTool === 'knife' ? 'knife' : md().shelfTool, preview: null, status: '', hints: [] })
     knife = { pts: [], hover: null }
     if (keep && p) commitMesh(p, 'Knife')
   }
 
   // ---- the tool ------------------------------------------------------------
   const tool: ViewTool = {
-    cursor: () => (modal ? (modal.kind === 'grab' ? 'move' : 'crosshair') : md().tool === 'knife' ? 'crosshair' : md().tool === 'loopcut' ? 'cell' : 'default'),
-    click: (p, ctx) => (p.alt ? altClick(p, ctx) : false),
+    cursor: () => {
+      if (modal) return modal.kind === 'grab' ? 'move' : 'crosshair'
+      const t = md().tool
+      return t === 'knife' || t === 'cursor' ? 'crosshair' : t === 'loopcut' ? 'cell' : t === 'select' ? 'default' : 'move'
+    },
+    click: (p, ctx) => {
+      if (p.button === 2) {
+        md().set({ popup: { kind: 'context', x: p.q.x, y: p.q.y } })
+        return true
+      }
+      return p.alt ? altClick(p, ctx) : false
+    },
+    wheel: (e, ctx) => {
+      if (!modal || !md().prop || !edit) return false
+      md().set({ propSize: Math.max(0.1, Math.min(200, md().propSize * Math.exp(e.deltaY * 0.002))) })
+      update(ctx, lastQ, e.ctrlKey, e.shiftKey)
+      return true
+    },
     focus: () => {
       const m = working()
       if (!m) return null
@@ -546,14 +613,53 @@ export function makeEditTool(opts: { edit: boolean }): ViewTool {
             fields: [{ key: 'cuts', label: 'Cuts', step: 1, min: 1, max: 20, unit: '' }, { key: 'slide', label: 'Slide', step: 0.05, min: 0.02, max: 0.98, unit: '' }],
             run: (mm, pr) => loopCut(mm, key, pr.cuts, pr.slide),
           })
-          md().set({ tool: 'select', selectMode: 'edge' })
+          md().set({ selectMode: 'edge' })
+          backToShelf()
         }
+        return true
+      }
+      if (t === 'cursor') {
+        const h = ctx.hit(p.q)
+        if (h) md().set({ cursor3d: h.xyz })
         return true
       }
       // the move arrows
       const arrow = arrowsAt.findIndex((a) => segDist(p.q, a.a, a.b) < 8)
-      downAt = { q: p.q, shift: p.shift, ctrl: p.ctrl, arrow: arrow >= 0 ? arrowsAt[arrow].axis : null }
-      if (!edit && arrow < 0) return false
+      // a shelf tool that acts on a drag: press on something and drag (unselected? it's selected first, as Blender's tweak)
+      let tweak = false
+      if (arrow < 0 && DRAG_TOOLS[t]) {
+        const m = working()
+        if (m && !edit) tweak = ctx.hit(p.q) !== null
+        else if (m) {
+          const sm = mode()
+          const s = md().sel
+          if (sm === 'vert') {
+            const v = pickVert(ctx, m, p.q)
+            if (v !== null) {
+              tweak = true
+              if (!s.verts.includes(v)) setSel(m, sm, { verts: p.shift ? [...s.verts, v] : [v] })
+            } else tweak = s.verts.length > 0 && ctx.hit(p.q) !== null
+          } else if (sm === 'edge') {
+            const e = pickEdge(ctx, m, p.q)
+            if (e) {
+              tweak = true
+              if (!s.edges.includes(e.key)) setSel(m, sm, { edges: p.shift ? [...s.edges, e.key] : [e.key] })
+            } else tweak = s.edges.length > 0 && ctx.hit(p.q) !== null
+          } else {
+            const f = pickFace(ctx, p.q)
+            if (f !== null) {
+              tweak = true
+              const id = m.faces[f].id
+              if (!s.faces.includes(id)) setSel(m, sm, { faces: p.shift ? [...s.faces, id] : [id] })
+            }
+          }
+        }
+      }
+      downAt = { q: p.q, shift: p.shift, ctrl: p.ctrl, arrow: arrow >= 0 ? arrowsAt[arrow].axis : null, tweak }
+      if (!edit && arrow < 0 && !tweak) {
+        downAt = null
+        return false
+      }
       return true
     },
     move: (p, ctx, dragging) => {
@@ -580,6 +686,20 @@ export function makeEditTool(opts: { edit: boolean }): ViewTool {
           startModal(ctx, 'grab', edit ? 'Move' : 'Move object', m, activeVerts(m), { drag: true, axis: ax })
           downAt = null
           update(ctx, p.q, p.ctrl, p.shift)
+        }
+        return true
+      }
+      if (downAt.tweak) {
+        if (Math.hypot(p.q.x - downAt.q.x, p.q.y - downAt.q.y) > 4) {
+          const [code, ctrl] = DRAG_TOOLS[md().tool]!
+          lastQ = downAt.q
+          downAt = null
+          opKey({ code, ctrlKey: ctrl, shiftKey: false, altKey: false, metaKey: false, preventDefault() {} } as unknown as React.KeyboardEvent, ctx)
+          const started = modal as Modal | null
+          if (started) {
+            started.drag = true
+            update(ctx, p.q, p.ctrl, p.shift)
+          }
         }
         return true
       }
@@ -640,24 +760,42 @@ export function makeEditTool(opts: { edit: boolean }): ViewTool {
         else if (k === 'Minus' || k === 'NumpadSubtract') M.typed = M.typed.startsWith('-') ? M.typed.slice(1) : '-' + M.typed
         else if (k === 'Backspace') M.typed = M.typed.slice(0, -1)
         else if (k === 'Slash') M.typed += '/'
+        else if (k === 'KeyO') md().set({ prop: !md().prop })
+        else if (k === 'PageUp' || k === 'PageDown') md().set({ propSize: Math.max(0.1, Math.min(200, md().propSize * (k === 'PageUp' ? 1.25 : 0.8))) })
         else return true
         update(ctx, lastQ, e.ctrlKey, e.shiftKey)
         return true
       }
       if (md().tool === 'knife') {
-        if (k === 'Enter' || k === 'NumpadEnter' || k === 'Space') knifeEnd(true)
-        else if (k === 'Escape') knifeEnd(false)
-        return true
+        if (k === 'Enter' || k === 'NumpadEnter' || k === 'Space') return knifeEnd(true), true
+        if (k === 'Escape') {
+          // nothing cut yet and the knife is the shelf's tool: put it down
+          if (!knife.pts.length && !md().preview && md().shelfTool === 'knife') md().set({ tool: 'select', shelfTool: 'select', status: '', hints: [] })
+          else knifeEnd(false)
+          return true
+        }
       }
       if (md().tool === 'loopcut' && k === 'Escape') {
-        md().set({ tool: 'select' })
+        // Esc leaves a one-off loop cut; a second Esc (or the first, if it's the shelf's tool) goes back to selecting
+        md().set(md().shelfTool === 'loopcut' ? { tool: 'select', shelfTool: 'select' } : { tool: md().shelfTool })
         loopHover = null
         return true
       }
-      if (k === 'Tab') {
-        md().set({ edit: !md().edit })
+      if (k === 'Tab' && !e.ctrlKey && !e.altKey) {
+        md().set({ edit: !md().edit, tool: md().shelfTool, popup: null })
         return true
       }
+      const plain = !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey
+      const open = (kind: PopupKind) => md().set({ popup: { kind, x: lastQ.x, y: lastQ.y } })
+      if (k === 'KeyA' && e.shiftKey && !e.ctrlKey) return open('add'), true
+      if (k === 'KeyS' && e.shiftKey && !e.ctrlKey) return open('pie-snap'), true
+      if (k === 'Backquote') return open('pie-view'), true
+      if (k === 'KeyZ' && plain) return open('pie-shade'), true
+      if (k === 'KeyW' && plain && edit) return open('context'), true
+      if (k === 'KeyN' && plain) return md().set({ panelOpen: !md().panelOpen }), true
+      if (k === 'KeyT' && plain) return md().set({ shelfOpen: !md().shelfOpen }), true
+      if (k === 'KeyO' && plain && edit) return md().set({ prop: !md().prop }), true
+      if (k === 'F9') return md().set({ redoOpen: true }), true
       if (selKey(e, ctx)) return true
       if (opKey(e, ctx)) return true
       if (k === 'Escape' && edit && md().sel.verts.length) {
@@ -741,7 +879,7 @@ export function makeEditTool(opts: { edit: boolean }): ViewTool {
       // the move arrows at the selection
       arrowsAt = []
       const verts = activeVerts(m)
-      if (!modal && md().tool === 'select' && verts.length && (edit || true)) {
+      if (!modal && ['select', 'move', 'rotate', 'scale'].includes(md().tool) && verts.length) {
         const pv = pivotOf(m, verts)
         const p0 = ctx.toScreen(pv)
         AXES.forEach((ax, i) => {
@@ -779,6 +917,18 @@ export function makeEditTool(opts: { edit: boolean }): ViewTool {
         g.moveTo(a.x, a.y)
         g.lineTo(b.x, b.y)
         g.stroke()
+      }
+      // proportional editing: how far the pull reaches
+      if (M && edit && md().prop && M.base === M.before && (M.kind === 'grab' || M.kind === 'rotate' || M.kind === 'scale')) {
+        const c = S(M.pivot)
+        const r = (md().propSize / inchPerPx(ctx, M.pivot)) * dpr
+        g.strokeStyle = 'rgba(40,40,40,0.55)'
+        g.lineWidth = 1.2 * dpr
+        g.setLineDash([6 * dpr, 4 * dpr])
+        g.beginPath()
+        g.arc(c.x, c.y, r, 0, Math.PI * 2)
+        g.stroke()
+        g.setLineDash([])
       }
       // box select
       if (box) {

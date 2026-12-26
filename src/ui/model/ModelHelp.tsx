@@ -13,6 +13,17 @@ const KEYS: [string, [string, string][]][] = [
     ['Home or F', 'Fit everything'],
     ['Shift + right-click', 'Put the 3D cursor on a face'],
     ['Alt+Z', 'X-ray: see and select through'],
+    ['` (backquote)', 'Views pie (no number pad needed)'],
+    ['Z', 'Shading pie'],
+    ['T / N', 'Tool shelf / side panel'],
+  ]],
+  ['Menus', [
+    ['Right-click (or W)', 'What you can do with the selection'],
+    ['Shift+A', 'Add a shape at the 3D cursor'],
+    ['Shift+S', 'Snap pie: cursor and selection'],
+    ['F3', 'Search for a command'],
+    ['F9', 'Adjust last operation'],
+    ['Hold a pie key, point, let go', 'Pick from a pie quickly'],
   ]],
   ['Modes', [
     ['Tab', 'Object mode ⇄ Edit mode'],
@@ -36,6 +47,9 @@ const KEYS: [string, [string, string][]][] = [
     ['Ctrl (hold) / Shift (hold)', 'Snap to 1/16" or 15° / move finely'],
     ['Click or Enter / right-click or Esc', 'Confirm / cancel'],
     ['Drag a coloured arrow', 'Move along that axis'],
+    ['Move / Rotate / Scale tool', 'Drag what you press on'],
+    ['O', 'Proportional editing (nearby corners follow)'],
+    ['Wheel or PageUp/Down (while moving)', 'How far proportional reaches'],
   ]],
   ['Edit', [
     ['E', 'Extrude (then move or type a distance)'],

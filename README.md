@@ -34,7 +34,17 @@ Blender. Every face is one flat piece of glass.
   (Ctrl+R), knife (K), connect (J), fill (F), merge (M), delete (X), duplicate
   (Shift+D), seams (Ctrl+E), triangulate (Ctrl+T), flip and recalculate
   normals, mirror, repeat round or in a row.
-- **Adjust last operation**: change the distance, width or count after the fact.
+- **Finding things, as in Blender**: a menu bar (View, Select, Add, Mesh/Object);
+  right-click (or W) for what fits the selection; Shift+A adds a shape at the 3D
+  cursor; pie menus for views (`), snapping (Shift+S) and shading (Z); F3 search.
+- **Tool shelf** (T): Select, 3D cursor, Move, Rotate, Scale, Extrude, Inset,
+  Bevel, Loop cut, Knife. Drag what you press on; it's selected first.
+- **Proportional editing** (O): nearby corners follow a move, rotate or scale,
+  less the further they are; scroll while moving to change how far.
+- **Adjust last operation** (F9): a floating panel to change the distance, width
+  or count after the fact.
+- Statistics in the corner, key hints in the status bar, N hides the side panel,
+  and a quick-start card the first time.
 - **Glass check**: bent faces (washed red), pieces too big for your largest
   sheet, tiny or sliver pieces, joints too sharp to solder, open rims, with
   *Make every face flat* and *Split bent faces into triangles* fixes.

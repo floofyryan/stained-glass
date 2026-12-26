@@ -12,7 +12,11 @@ import { applyObject } from './features'
 import { useStore } from './store'
 
 export type SelectMode = 'vert' | 'edge' | 'face'
-export type EditTool = 'select' | 'knife' | 'loopcut'
+/** The tool shelf, as Blender's toolbar: what a left-drag in the view does. */
+export type EditTool = 'select' | 'cursor' | 'move' | 'rotate' | 'scale' | 'extrude' | 'inset' | 'bevel' | 'loopcut' | 'knife'
+/** Menus that open over the view: right-click, Shift+A, and the pie menus. */
+export type PopupKind = 'context' | 'add' | 'pie-view' | 'pie-snap' | 'pie-select' | 'pie-shade'
+export type Popup = { kind: PopupKind; x: number; y: number }
 export type Pivot = 'median' | 'cursor' | 'active'
 export type SnapMode = 'off' | 'increment' | 'vertex'
 
@@ -34,7 +38,19 @@ type ModelState = {
   /** the mesh while an operation is in progress (shown instead of the saved one) */
   preview: Mesh | null
   tool: EditTool
+  /** the tool picked on the shelf; one-off tools (Ctrl+R, K) go back to it */
+  shelfTool: EditTool
   xray: boolean
+  /** proportional editing (O): nearby corners follow, less the further they are */
+  prop: boolean
+  propSize: number
+  popup: Popup | null
+  panelOpen: boolean
+  shelfOpen: boolean
+  redoOpen: boolean
+  statsOn: boolean
+  /** key hints for the status bar while an operation is in progress */
+  hints: [string, string][]
   xMirror: boolean
   snap: SnapMode
   pivot: Pivot
@@ -53,7 +69,16 @@ export const useModel = create<ModelState>((set) => ({
   sel: noSel(),
   preview: null,
   tool: 'select',
+  shelfTool: 'select',
   xray: false,
+  prop: false,
+  propSize: 2,
+  popup: null,
+  panelOpen: true,
+  shelfOpen: true,
+  redoOpen: true,
+  statsOn: true,
+  hints: [],
   xMirror: false,
   snap: 'off',
   pivot: 'median',

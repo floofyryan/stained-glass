@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { buildObject } from '../../geometry/object3d'
 import { checkMesh, DEFAULT_CHECK, edgeEnds, edges, faceArea, faceBox, faceLabel, faceVerts, flatness, meshBounds, weld } from '../../mesh/mesh'
 import { moveVerts, noSel, selFrom } from '../../mesh/ops'
@@ -48,7 +48,6 @@ export function ModelPanel({ mesh, onFrame }: { mesh: Mesh; onFrame: (face: numb
           <Tools />
         </Section>
       )}
-      {md.lastOp && <AdjustLast />}
       <Section id="model-sel" title={md.edit ? 'Selection' : 'Size'}>
         {md.edit ? <SelectionInfo mesh={mesh} sheet={sheet} onFrame={onFrame} /> : <SizeInfo mesh={mesh} />}
       </Section>
@@ -73,6 +72,12 @@ export function ModelPanel({ mesh, onFrame }: { mesh: Mesh; onFrame: (face: numb
 function AddShapes() {
   const [surface, setSurface] = useState(false)
   const [join, setJoin] = useState(false)
+  // Add › Surface from a curve… (in the menus) opens the form here
+  useEffect(() => {
+    const on = () => setSurface(true)
+    window.addEventListener('gs-open-surface', on)
+    return () => window.removeEventListener('gs-open-surface', on)
+  }, [])
   const put = (m: Mesh, label: string) => {
     const cur = useModel.getState()
     let next = m
@@ -229,7 +234,7 @@ function Tools() {
   )
 }
 
-function AdjustLast() {
+export function AdjustLast({ bare }: { bare?: boolean } = {}) {
   const op = useModel((s) => s.lastOp)!
   const [vals, setVals] = useState(op.params)
   const key = useRef(op)
@@ -237,9 +242,10 @@ function AdjustLast() {
     key.current = op
     setVals(op.params)
   }
+  const changed = () => op.fields.some((f) => vals[f.key] !== op.params[f.key])
   return (
-    <div className="adjust-last" role="group" aria-label="Adjust last operation">
-      <h4>Adjust: {op.label}</h4>
+    <div className={`adjust-last ${bare ? 'bare' : ''}`} role="group" aria-label="Adjust last operation">
+      {!bare && <h4>Adjust: {op.label}</h4>}
       {op.fields.map((f) => (
         <label key={f.key} className="field">
           <span>
@@ -253,8 +259,8 @@ function AdjustLast() {
             max={f.max}
             value={r3(vals[f.key] ?? 0)}
             onChange={(e) => setVals({ ...vals, [f.key]: +e.target.value })}
-            onBlur={() => adjustLast(vals)}
-            onKeyDown={(e) => e.key === 'Enter' && adjustLast(vals)}
+            onBlur={() => changed() && adjustLast(vals)}
+            onKeyDown={(e) => e.key === 'Enter' && changed() && adjustLast(vals)}
           />
         </label>
       ))}

@@ -380,7 +380,8 @@ export function Viewer3D(props: Props) {
     const orbitBtn = e.button === 1 || (e.button === 0 && e.altKey && !cbs.current.tool)
     const panBtn = e.button === 2 || (e.button === 0 && e.shiftKey && !cbs.current.tool) || (e.button === 1 && e.shiftKey)
     let byTool = false
-    if (!onGizmo && !orbitBtn && !panBtn && ctxRef.current && cbs.current.tool?.down?.(p, ctxRef.current)) byTool = true
+    // right-click goes to the tool first (to cancel an operation); a right-drag it doesn't take pans
+    if (!onGizmo && !orbitBtn && (!panBtn || e.button === 2) && ctxRef.current && cbs.current.tool?.down?.(p, ctxRef.current)) byTool = true
     v.drag = { x: e.clientX, y: e.clientY, yaw: v.yaw, pitch: v.pitch, panX: v.panX, panY: v.panY, pan: panBtn && !(e.button === 1 && !e.shiftKey), moved: false, byTool, gizmo: onGizmo }
   }
   const move = (e: React.PointerEvent) => {
@@ -462,6 +463,7 @@ export function Viewer3D(props: Props) {
     const cv = canvas.current!
     const wheel = (e: WheelEvent) => {
       e.preventDefault()
+      if (ctxRef.current && cbs.current.tool?.wheel?.(e, ctxRef.current)) return
       const v = view.current
       v.spinning = false
       v.to = null
