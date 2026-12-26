@@ -13,6 +13,14 @@ import { Modal } from './Modal'
 import { ObjectDialog } from './ObjectDialog'
 import { saveFileOrWarn } from './save'
 
+/** Common panel sizes: a suncatcher fits on one 6 × 4 sheet. */
+const PRESETS: [string, number, number][] = [
+  ['Suncatcher', 6, 6],
+  ['Small panel', 8, 10],
+  ['Window', 12, 16],
+  ['Large', 18, 24],
+]
+
 const safeName = (s: string) => s.replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-') || 'glass-project'
 
 const downloadJson = (name: string, data: unknown) => saveFileOrWarn(name, new Blob([JSON.stringify(data)], { type: 'application/json' }))
@@ -40,7 +48,7 @@ export function ProjectsDialog({ onClose }: { onClose: () => void }) {
   const library = useStore((s) => s.library)
   const { loadProject, setLibrary, set } = useStore.getState()
   const [objOpen, setObjOpen] = useState(false)
-  const [newKind, setNewKind] = useState<'flat' | '3d'>('flat')
+  const [newKind, setNewKind] = useState<'flat' | null>(null)
   const [projects, setProjects] = useState<Project[] | null>(null)
   const [newW, setNewW] = useState(12)
   const [newH, setNewH] = useState(16)
@@ -48,10 +56,14 @@ export function ProjectsDialog({ onClose }: { onClose: () => void }) {
   const [message, setMessage] = useState<{ text: string; bad?: boolean } | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<Project | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
+  const [query, setQuery] = useState('')
 
   const refresh = async () => {
     await flush()
-    setProjects(await listProjects())
+    const ps = await listProjects()
+    setProjects(ps)
+    // a first visit opens the new-panel form; with projects saved, they come first
+    if (!ps.length) setNewKind('flat')
   }
   useEffect(() => {
     void refresh()
@@ -127,120 +139,145 @@ export function ProjectsDialog({ onClose }: { onClose: () => void }) {
         }}
       />
     )
-  return (
-    <Modal title="Projects" onClose={onClose} wide>
-      <div className="proj-layout">
-        <div className="proj-col">
-          <h3>Your projects</h3>
+  const shown = (projects ?? []).filter((p) => !query.trim() || p.name.toLowerCase().includes(query.trim().toLowerCase())).sort((a, b) => b.updatedAt - a.updatedAt)
+  const yours = (
+        <section>
+          <div className="home-head">
+            <h3>Your projects {projects && projects.length > 0 && <span className="muted">({projects.length})</span>}</h3>
+            {projects && projects.length > 5 && <input className="home-search" type="search" placeholder="Find a project…" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Find a project" />}
+          </div>
           {projects === null && <div className="muted">Loading…</div>}
-          {projects?.length === 0 && <div className="muted">Nothing saved yet.</div>}
-          <ul className="proj-list">
-            {projects?.map((p) => (
+          {projects?.length === 0 && <div className="muted">Nothing saved yet. What you make is saved in this browser as you go.</div>}
+          <ul className="home-projects">
+            {shown.map((p) => (
               <li key={p.id} className={p.id === current.id ? 'current' : ''}>
-                <button className="proj-open" onClick={() => open(p)} title="Open">
-                  <Thumb p={p} />
+                <button className="home-proj-open" onClick={() => (p.id === current.id ? onClose() : open(p))} title={p.id === current.id ? 'Back to it' : 'Open'}>
+                  <Thumb p={p} size={110} />
+                  {p.shape?.object && <span className="home-badge">3D</span>}
+                  {p.id === current.id && <span className="home-badge now">Open now</span>}
                 </button>
-                <div className="proj-info">
-                  <strong>{p.name}</strong>
-                  <span className="muted">
-                    {formatFraction(p.width)} × {formatFraction(p.height)} in · {p.lines.length} lines · {when(p.updatedAt)}
-                    {p.id === current.id ? ' · open now' : ''}
-                  </span>
-                  <div className="proj-actions">
-                    <button onClick={() => open(p)}>Open</button>
-                    <button onClick={() => duplicate(p)}>Duplicate</button>
-                    <button onClick={() => downloadJson(`${safeName(p.name)}.glass.json`, exportProject(p, library))}>Export</button>
-                    <button className="link danger" onClick={() => setConfirmDelete(p)}>
-                      Delete
-                    </button>
-                  </div>
+                <strong title={p.name}>{p.name}</strong>
+                <span className="muted small">
+                  {formatFraction(p.width)} × {formatFraction(p.height)} in · {when(p.updatedAt)}
+                </span>
+                <div className="home-proj-actions">
+                  <button className="link" onClick={() => duplicate(p)}>
+                    Duplicate
+                  </button>
+                  <button className="link" onClick={() => downloadJson(`${safeName(p.name)}.glass.json`, exportProject(p, library))}>
+                    Export
+                  </button>
+                  <button className="link danger" onClick={() => setConfirmDelete(p)}>
+                    Delete
+                  </button>
                 </div>
               </li>
             ))}
           </ul>
-        </div>
-        <div className="proj-col side">
+        </section>
+  )
+  return (
+    <Modal title="Projects" onClose={onClose} wide>
+      <div className="home">
+        {!!projects?.length && yours}
+        <section>
           <h3>Start something new</h3>
-          <div className="start-choice" role="radiogroup" aria-label="What to make">
-            <button role="radio" aria-checked={newKind === 'flat'} className={newKind === 'flat' ? 'active' : ''} onClick={() => setNewKind('flat')}>
-              <svg viewBox="0 0 32 32" width="28" height="28" aria-hidden fill="none" stroke="currentColor" strokeWidth="1.6">
+          <div className="home-start">
+            <button className={`home-tile ${newKind === 'flat' ? 'active' : ''}`} aria-pressed={newKind === 'flat'} onClick={() => setNewKind('flat')}>
+              <svg viewBox="0 0 32 32" width="34" height="34" aria-hidden fill="none" stroke="currentColor" strokeWidth="1.6">
                 <path d="M6 4h20v24H6zM6 14h20M16 4v10M11 14l5 14M21 14l-5 14" />
               </svg>
-              <span>
-                <strong>Flat panel</strong>
-                <span>A window, suncatcher or panel of any shape</span>
-              </span>
+              <strong>Flat panel</strong>
+              <span>A window, suncatcher or panel of any shape</span>
             </button>
-            <button role="radio" aria-checked={newKind === '3d'} className={newKind === '3d' ? 'active' : ''} onClick={() => setNewKind('3d')}>
-              <svg viewBox="0 0 32 32" width="28" height="28" aria-hidden fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
+            <button className="home-tile" onClick={() => setObjOpen(true)}>
+              <svg viewBox="0 0 32 32" width="34" height="34" aria-hidden fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
                 <path d="M16 3l11 6v14l-11 6-11-6V9zM16 15l11-6M16 15v14M16 15L5 9" />
               </svg>
-              <span>
-                <strong>3D object</strong>
-                <span>Box, lantern, lampshade, terrarium, or your own shape</span>
-              </span>
+              <strong>3D object</strong>
+              <span>Box, lantern, lampshade, terrarium, or your own shape</span>
+            </button>
+            <button className="home-tile" onClick={() => fileRef.current?.click()}>
+              <svg viewBox="0 0 32 32" width="34" height="34" aria-hidden fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
+                <path d="M8 4h11l6 6v18H8zM19 4v6h6M16 14v9M12 19l4 4 4-4" />
+              </svg>
+              <strong>Open a file</strong>
+              <span>A project or backup you exported</span>
             </button>
           </div>
-          {newKind === '3d' ? (
-            <button className="primary wide gap-top-s" onClick={() => setObjOpen(true)}>
-              Design the 3D object…
-            </button>
-          ) : (
-          <>
-          <label className="row">
-            <span>Name</span>
-            <input value={newName} placeholder="Untitled panel" onChange={(e) => setNewName(e.target.value)} />
-          </label>
-          <label className="row">
-            <span>Width</span>
-            <InchInput value={newW} min={1} max={120} onChange={setNewW} />
-          </label>
-          <label className="row">
-            <span>Height</span>
-            <InchInput value={newH} min={1} max={120} onChange={setNewH} />
-          </label>
-          <button className="primary wide" onClick={() => start(newProject(newName.trim() || 'Untitled panel', newW, newH))}>
-            Create blank panel
-          </button>
-          <p className="hint">You can change its shape (arches, circles, your own outline) and size at any time.</p>
-          </>
+          {newKind === 'flat' && (
+            <div className="home-flat">
+              <div className="home-presets" role="group" aria-label="Common sizes">
+                {PRESETS.map(([label, w, h]) => (
+                  <button key={label} className={newW === w && newH === h ? 'active' : ''} onClick={() => (setNewW(w), setNewH(h))}>
+                    <span className="preset-box" style={{ width: 22 * (w / Math.max(w, h)), height: 22 * (h / Math.max(w, h)) }} />
+                    <span>
+                      {label}
+                      <small>
+                        {w} × {h} in
+                      </small>
+                    </span>
+                  </button>
+                ))}
+              </div>
+              <div className="home-flat-form">
+                <label>
+                  <span>Name</span>
+                  <input value={newName} placeholder="Untitled panel" onChange={(e) => setNewName(e.target.value)} />
+                </label>
+                <label>
+                  <span>Width</span>
+                  <InchInput value={newW} min={1} max={120} onChange={setNewW} />
+                </label>
+                <label>
+                  <span>Height</span>
+                  <InchInput value={newH} min={1} max={120} onChange={setNewH} />
+                </label>
+                <button className="primary" onClick={() => start(newProject(newName.trim() || 'Untitled panel', newW, newH))}>
+                  Create panel →
+                </button>
+              </div>
+              <p className="hint">Arches, circles and your own outlines are in Draw › Panel shape. You can change the size at any time.</p>
+            </div>
           )}
+        </section>
 
-          <h3 className="gap-top">Start from a sample</h3>
-          {SAMPLES.map((s) => {
-            const p = s.make()
-            return (
-              <button key={p.name} className="sample-card" onClick={() => start(s.make())}>
-                <Thumb p={p} size={56} />
-                <span>
-                  <strong>
-                    {p.name.replace(/ \(.*\)$/, '')} <span className="level">{s.level}</span>
-                  </strong>
-                  <span className="muted">{s.blurb}</span>
-                </span>
-              </button>
-            )
-          })}
-
-          <h3 className="gap-top">Backup</h3>
-          <p className="hint">Projects and glass are saved in this browser automatically. Export a backup now and then, or to move to another computer.</p>
-          <div className="btn-pair">
-            <button onClick={async () => downloadJson(`glass-studio-backup-${new Date().toISOString().slice(0, 10)}.json`, exportBackup(await listProjects(), library))}>Export backup</button>
-            <button onClick={() => fileRef.current?.click()}>Import file…</button>
+        <section>
+          <h3>Or start from a sample</h3>
+          <div className="home-samples">
+            {SAMPLES.map((s) => {
+              const p = s.make()
+              return (
+                <button key={p.name} className="home-sample" onClick={() => start(s.make())}>
+                  <Thumb p={p} size={84} />
+                  <span>
+                    <strong>{p.name.replace(/ \(.*\)$/, '')}</strong>
+                    <span className="level">{s.level}</span>
+                    <span className="muted">{s.blurb}</span>
+                  </span>
+                </button>
+              )
+            })}
           </div>
-          <input
-            ref={fileRef}
-            type="file"
-            accept=".json,application/json"
-            hidden
-            onChange={(e) => {
-              const f = e.target.files?.[0]
-              e.target.value = ''
-              if (f) void onFile(f)
-            }}
-          />
-          {message && <p className={message.bad ? 'warn-text' : 'ok-note'}>{message.text}</p>}
-        </div>
+        </section>
+
+        {!projects?.length && yours}
+        <section className="home-backup">
+          <span className="hint">Everything is saved in this browser automatically. Export a backup now and then, or to move to another computer.</span>
+          <button onClick={async () => downloadJson(`glass-studio-backup-${new Date().toISOString().slice(0, 10)}.json`, exportBackup(await listProjects(), library))}>Export backup</button>
+        </section>
+        <input
+          ref={fileRef}
+          type="file"
+          accept=".json,application/json"
+          hidden
+          onChange={(e) => {
+            const f = e.target.files?.[0]
+            e.target.value = ''
+            if (f) void onFile(f)
+          }}
+        />
+        {message && <p className={message.bad ? 'warn-text' : 'ok-note'}>{message.text}</p>}
       </div>
       {confirmDelete && (
         <Modal title="Delete project?" onClose={() => setConfirmDelete(null)}>

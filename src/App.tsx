@@ -21,6 +21,7 @@ import { LibraryDialog } from './ui/LibraryDialog'
 import { useState } from 'react'
 import { CheckMode } from './ui/CheckMode'
 import { SeamsMode } from './ui/SeamsMode'
+import { CommandPalette } from './ui/CommandPalette'
 
 const MODES: { id: Mode; label: string }[] = [
   { id: 'model', label: 'Model' },
@@ -181,6 +182,19 @@ export default function App() {
   const canRedo = useStore((s) => s.cursor < s.steps.length)
   const { set, undo, redo, update } = useStore.getState()
   const [libOpen, setLibOpen] = useState(false)
+  const [paletteOpen, setPaletteOpen] = useState(false)
+  // Ctrl+K (or Cmd+K) opens the search from anywhere, even inside a text box
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        e.stopPropagation()
+        setPaletteOpen((o) => !o)
+      }
+    }
+    window.addEventListener('keydown', on, true)
+    return () => window.removeEventListener('keydown', on, true)
+  }, [])
   const has3d = useStore((s) => !!s.project.shape?.object)
   const quick = useQuickStatus()
   const show3d = useStore((s) => s.show3d)
@@ -229,11 +243,24 @@ export default function App() {
                   {quick.unassigned}
                 </span>
               )}
-              {m.id === 'check' && mode !== 'check' && <CheckBadge />}
+              {((m.id === 'draw' && quick.pieces > 1 && !quick.open) || (m.id === 'glass' && quick.pieces > 1 && !quick.unassigned)) && (
+                <span className="tab-tick" aria-label="done" title={m.id === 'draw' ? `${quick.pieces} pieces, all closed` : 'Every piece has glass'}>
+                  ✓
+                </span>
+              )}
+              {m.id === 'check' && quick.pieces > 1 && <CheckBadge />}
             </button>
           ))}
         </nav>
         <div className="top-actions">
+          <button className="palette-btn" onClick={() => setPaletteOpen(true)} title="Search everything: steps, tools, projects, commands (Ctrl+K)">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
+              <circle cx="11" cy="11" r="6.5" />
+              <path d="M16 16l4.5 4.5" />
+            </svg>
+            <span>Search</span>
+            <kbd>Ctrl K</kbd>
+          </button>
           {has3d && (
             <button className={show3d ? 'active' : ''} onClick={() => set({ show3d: !show3d })}>
               3D view
@@ -296,6 +323,7 @@ export default function App() {
       {libOpen && <LibraryDialog onClose={() => setLibOpen(false)} />}
       {projectsOpen && <ProjectsDialog onClose={() => set({ projectsOpen: false })} />}
       {pendingSvg && <SvgImportDialog pending={pendingSvg} />}
+      {paletteOpen && <CommandPalette onClose={() => setPaletteOpen(false)} onLibrary={() => setLibOpen(true)} />}
       <AppToast />
     </div>
   )

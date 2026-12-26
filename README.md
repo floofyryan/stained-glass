@@ -82,6 +82,14 @@ left in that step and a button on to the next. A new panel shows a short guide
 until the first line is drawn. Draw panel sections fold away and stay as you
 left them.
 
+A green tick on a step means it's finished (every piece closed, every piece has
+glass, nothing to fix). **Ctrl+K** (or the search button) opens one search box
+for the whole app: go to a step, pick a drawing tool, open a recent project, or,
+in Model, run any modelling command. **Projects** opens on big start tiles
+(flat panel with common sizes, 3D object, open a file), the samples, and your
+projects as a grid, most recent first. Print ends with a way on to the next
+project.
+
 - **Draw**: set the panel size and draw straight lines, curves, and Bézier paths
   with the Pen tool (click for a corner, drag for a smooth point). Line ends
   snap together. Gaps and loose lines are highlighted.

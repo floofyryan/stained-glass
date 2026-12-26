@@ -1,3 +1,4 @@
+import { NextStep } from './NextStep'
 import { useMemo, useState } from 'react'
 import { assemblyPages, defaultPageSpec, PAPERS, patternDrawing, templatePages, tiledPages, type Drawing, type Page, type PrintSource } from '../print/layout'
 import { makePdf, toSvg } from '../print/render'
@@ -215,6 +216,7 @@ export function PrintMode() {
             <span>Tint pieces with glass colour</span>
           </label>
         </section>
+        <NextStep mode="print" />
       </div>
     </>
   )

@@ -1,0 +1,130 @@
+/**
+ * Ctrl+K: one search box for the whole app. Go to a step, pick a tool, open a
+ * recent project, or (in Model) run any modelling command.
+ */
+import { useEffect, useMemo, useRef, useState } from 'react'
+import type { Project } from '../model/types'
+import { flush, listProjects, loadTimeline } from '../store/persist'
+import { useModel } from '../store/model'
+import { useStore, type Mode, type Tool } from '../store/store'
+import { OPERATORS } from './model/operators'
+import { STEP_LABELS, stepsFor } from './workflow'
+
+type Cmd = { id: string; label: string; group: string; key?: string; words?: string; run: () => void }
+
+const TOOL_NAMES: [Tool, string, string][] = [
+  ['select', 'Select & edit', 'V'],
+  ['line', 'Straight line', 'L'],
+  ['curve', 'Quick curve', 'C'],
+  ['pen', 'Pen (Bézier)', 'P'],
+  ['shape', 'Shapes', 'S'],
+  ['image', 'Pictures', 'I'],
+  ['pan', 'Pan', 'H'],
+]
+
+const STEP_WORDS: Record<Mode, string> = {
+  model: 'shape 3d mesh blender',
+  draw: 'lines lead pieces',
+  glass: 'colour color fill',
+  check: 'cuttability problems issues',
+  seams: 'foil lead width',
+  layout: 'sheets nest cut',
+  print: 'pdf pattern templates',
+}
+
+export function CommandPalette({ onClose, onLibrary }: { onClose: () => void; onLibrary: () => void }) {
+  const [q, setQ] = useState('')
+  const [i, setI] = useState(0)
+  const [projects, setProjects] = useState<Project[]>([])
+  const input = useRef<HTMLInputElement>(null)
+  const st = useStore()
+  const md = useModel()
+  useEffect(() => {
+    input.current?.focus()
+    void listProjects().then((ps) => setProjects(ps.sort((a, b) => b.updatedAt - a.updatedAt)))
+  }, [])
+
+  const cmds = useMemo<Cmd[]>(() => {
+    const set = useStore.getState().set
+    const is3d = !!st.project.shape?.object
+    const out: Cmd[] = []
+    stepsFor(is3d).forEach((m, k) => out.push({ id: `step-${m}`, label: `Go to ${STEP_LABELS[m]}`, group: 'Step', key: String(k + 1), words: STEP_WORDS[m], run: () => set({ mode: m, selectedPiece: null }) }))
+    for (const [t, name, key] of TOOL_NAMES) out.push({ id: `tool-${t}`, label: `${name} tool`, group: 'Draw', key, run: () => set({ mode: 'draw', tool: t }) })
+    out.push(
+      { id: 'projects', label: 'Projects…', group: 'App', words: 'new open sample backup import', run: () => set({ projectsOpen: true }) },
+      { id: 'library', label: 'My glass…', group: 'App', words: 'library sheets colours', run: onLibrary },
+      { id: 'undo', label: 'Undo', group: 'App', key: 'Ctrl Z', run: () => useStore.getState().undo() },
+      { id: 'redo', label: 'Redo', group: 'App', key: 'Ctrl Shift Z', run: () => useStore.getState().redo() },
+      { id: 'fit', label: 'Fit to screen', group: 'View', key: 'F', run: () => window.dispatchEvent(new Event('gs-fit')) },
+    )
+    if (is3d) out.push({ id: '3d', label: st.show3d ? 'Hide the 3D view' : 'Show the 3D view', group: 'View', run: () => set({ show3d: !useStore.getState().show3d }) })
+    if (st.mode === 'model') for (const o of OPERATORS) if (md.edit || !o.edit) out.push({ id: `op-${o.id}`, label: o.label, group: `Model · ${o.group}`, key: o.key, words: o.hint, run: o.run })
+    for (const p of projects.slice(0, 12))
+      if (p.id !== st.project.id)
+        out.push({
+          id: `prj-${p.id}`,
+          label: `Open “${p.name}”`,
+          group: 'Project',
+          run: async () => {
+            await flush()
+            useStore.getState().loadProject(p)
+            await loadTimeline()
+            useStore.getState().set({ mode: p.shape?.object ? 'model' : 'draw', tool: 'select' })
+          },
+        })
+    return out
+  }, [st.project, st.mode, st.show3d, md.edit, projects, onLibrary])
+
+  const list = useMemo(() => {
+    const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean)
+    if (!words.length) return cmds.filter((c) => c.group === 'Step' || c.group === 'Project').slice(0, 14)
+    const hay = (c: Cmd) => `${c.label} ${c.group} ${c.words ?? ''}`.toLowerCase()
+    const score = (c: Cmd) => (c.label.toLowerCase().startsWith(words[0]) ? 0 : c.label.toLowerCase().includes(words[0]) ? 1 : 2)
+    return cmds.filter((c) => words.every((w) => hay(c).includes(w))).sort((a, b) => score(a) - score(b)).slice(0, 14)
+  }, [q, cmds])
+
+  const run = (k: number) => {
+    const c = list[k]
+    if (!c) return
+    onClose()
+    c.run()
+  }
+  return (
+    <div className="palette-backdrop" onMouseDown={onClose}>
+      <div className="palette" role="dialog" aria-label="Search everything" onMouseDown={(e) => e.stopPropagation()}>
+        <input
+          ref={input}
+          value={q}
+          placeholder="Go to a step, pick a tool, open a project, run a command…"
+          aria-label="Search everything"
+          onChange={(e) => {
+            setQ(e.target.value)
+            setI(0)
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') onClose()
+            else if (e.key === 'ArrowDown') setI(Math.min(list.length - 1, i + 1))
+            else if (e.key === 'ArrowUp') setI(Math.max(0, i - 1))
+            else if (e.key === 'Enter') run(i)
+            else return
+            e.preventDefault()
+            e.stopPropagation()
+          }}
+        />
+        <ul role="listbox">
+          {list.map((c, k) => (
+            <li key={c.id} role="option" aria-selected={k === i} className={k === i ? 'active' : ''} onMouseEnter={() => setI(k)} onClick={() => run(k)}>
+              <span>{c.label}</span>
+              <span className="muted">
+                {c.group}
+                {c.key && <kbd>{c.key}</kbd>}
+              </span>
+            </li>
+          ))}
+          {!list.length && <li className="muted">Nothing matches “{q}”.</li>}
+        </ul>
+        <div className="palette-foot muted">↑↓ to choose · Enter to go · Esc to close</div>
+      </div>
+    </div>
+  )
+}

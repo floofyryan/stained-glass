@@ -31,6 +31,18 @@ export function NextStep({ mode }: { mode: Mode }) {
   } else if (mode === 'check') {
     return <CheckNext next={next} />
   }
+  if (mode === 'print')
+    return (
+      <div className="next-step ok">
+        <p>That’s the whole pattern. Print it at 100%, check the 1 in square, and happy cutting.</p>
+        <div className="next-step-row">
+          <button className="link" onClick={() => set({ mode: STEP_ORDER[i - 1], selectedPiece: null })}>
+            ← {STEP_LABELS[STEP_ORDER[i - 1]]}
+          </button>
+          <button onClick={() => set({ projectsOpen: true })}>Start another project</button>
+        </div>
+      </div>
+    )
   return (
     <div className={`next-step ${tone}`}>
       {note && <p>{note}</p>}
@@ -84,6 +96,7 @@ export function CheckBadge() {
     <>
       {idle && <CheckCounter onCount={setCount} />}
       {!!count && <span className="tab-badge warn" aria-label={`${count} problems`}>{count}</span>}
+      {count === 0 && <span className="tab-tick" aria-label="no problems" title="Every piece can be cut">✓</span>}
     </>
   )
 }
