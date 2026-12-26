@@ -72,7 +72,14 @@ export function nextFaceId(m: Mesh): () => string {
   return () => `f${++k}`
 }
 
-export const faceLabel = (f: MeshFace) => f.name ?? `Face ${f.id.replace(/^f/, '')}`
+/** What a face is called on screen: its own name, or one from how it was made (x3.s1 → Side 2). */
+export function faceLabel(f: MeshFace): string {
+  if (f.name) return f.name
+  const [id, part] = f.id.split('~')
+  const made = /\.([a-z]+)(\d*)$/.exec(id)
+  const base = made ? `${{ s: 'Side', cap: 'End', base: 'Base', in: 'Border', cut: 'Cut face', lid: 'Opening', b: 'Bevel', r: 'Panel' }[made[1]] ?? 'Face'}${made[2] ? ` ${Number(made[2]) + 1}` : ''}` : `Face ${id.replace(/^f/, '')}`
+  return part ? `${base} (${part})` : base
+}
 
 /** Drop unused vertices, repeated corners and faces with fewer than three corners. */
 export function cleanup(m: Mesh): { mesh: Mesh; remap: number[] } {
@@ -97,7 +104,7 @@ export function cleanup(m: Mesh): { mesh: Mesh; remap: number[] } {
       .map((k) => edgeEnds(k).map((i) => remap[i]))
       .filter(([a, b]) => a >= 0 && b >= 0)
       .map(([a, b]) => edgeKey(a, b))
-  return { mesh: { ...m, verts, faces: faces.map((f) => ({ ...f, loop: f.loop.map((i) => remap[i]) })), seams: carry(m.seams), ...(m.cuts?.length ? { cuts: carry(m.cuts) } : { cuts: undefined }) }, remap }
+  return { mesh: { ...m, verts, faces: faces.map((f) => ({ ...f, loop: f.loop.map((i) => remap[i]) })), seams: carry(m.seams) }, remap }
 }
 
 /** Join vertices closer than tol. */
@@ -114,7 +121,7 @@ export function weld(m: Mesh, tol = 1e-5): Mesh {
     return i
   })
   const carry = (keys: EdgeKey[] | undefined) => keys?.map((k) => edgeKey(...(edgeEnds(k).map((i) => remap[i]) as [number, number])))
-  return cleanup({ ...m, faces: m.faces.map((f) => ({ ...f, loop: f.loop.map((i) => remap[i]) })), seams: carry(m.seams), cuts: carry(m.cuts) }).mesh
+  return cleanup({ ...m, faces: m.faces.map((f) => ({ ...f, loop: f.loop.map((i) => remap[i]) })), seams: carry(m.seams) }).mesh
 }
 
 /** A built object as a mesh: shared corners become shared vertices; face names are kept. */

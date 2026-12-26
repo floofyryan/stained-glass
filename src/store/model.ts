@@ -4,12 +4,15 @@
  * can be changed afterwards, as Blender's "Adjust last operation").
  */
 import { create } from 'zustand'
-import { defaultParams } from '../geometry/object3d'
-import { meshFromObject } from '../mesh/mesh'
 import { noSel, type OpResult, type Sel } from '../mesh/ops'
-import type { Mesh, Modifier, Object3D, V3 } from '../model/types'
+import type { Mesh, Modifier, Project, V3 } from '../model/types'
 import { evalModifiers } from '../mesh/modifiers'
-import { applyObject } from './features'
+import { featureName } from '../features/describe'
+import type { Feature, RunResult } from '../features/types'
+import { uid } from '../model/defaults'
+import { applyFeature, applyObject, meshOf, meshParams } from './features'
+import { sourceIn } from './replay'
+import type { StepMeta } from './timeline'
 import type { CarryMode } from '../geometry/carry'
 import { useStore } from './store'
 
@@ -104,52 +107,62 @@ export const useModel = create<ModelState>((set) => ({
   set: (p) => set(p),
 }))
 
-const fromObject = new WeakMap<Object3D, Mesh>()
-
 /** The mesh being modelled: the saved model, or the current object turned into one. */
-export function currentMesh(): Mesh | null {
-  const o = useStore.getState().project.shape?.object
-  if (!o) return null
-  if (o.params.kind === 'mesh' && o.params.mesh) return o.params.mesh
-  let m = fromObject.get(o)
-  if (!m) {
-    m = meshFromObject(o)
-    fromObject.set(o, m)
-  }
-  return m
-}
+export const currentMesh = (): Mesh | null => meshOf(useStore.getState().project)
 
 const toast = (msg: string) => window.dispatchEvent(new CustomEvent('gs-toast', { detail: msg }))
 
-/** Save a new mesh as a timeline step; the design follows faces that keep their name and shape. Returns the step id, or null. */
-export function commitMesh(mesh: Mesh, label: string, modifiers?: Modifier[], carry?: CarryMode): string | null {
-  // a new change after an undo replaces what was undone (each step holds a whole shape, so they can't be mixed)
-  if (useStore.getState().cursor < useStore.getState().steps.length) useStore.getState().discardAfterMarker()
+/** Save a new mesh as a timeline step; the design follows its faces. fresh: a whole new shape. Returns the step id, or null. */
+export function commitMesh(mesh: Mesh, label: string, modifiers?: Modifier[], carry?: CarryMode, fresh?: boolean): string | null {
+  const p0 = useStore.getState().project
+  const base = meshParams(p0, mesh)
+  const params = { ...base, modifiers: modifiers ?? base.modifiers }
+  return save((p) => applyObject(p, params, carry), { label, kind: 'object', edit: { kind: 'object', params, ...(carry ? { carry } : {}), ...(fresh ? { fresh } : {}) } })
+}
+
+/**
+ * One modelling step at the marker. After an undo it replaces what was undone;
+ * after choosing an earlier step on the timeline it goes in there, and the
+ * later steps are run again on top.
+ */
+function save(fn: (p: Project) => Project | { error: string }, meta: StepMeta): string | null {
+  const s0 = useStore.getState()
+  s0.commitPending()
+  if (useStore.getState().undone && useStore.getState().cursor < useStore.getState().steps.length) useStore.getState().discardAfterMarker()
   const st = useStore.getState()
-  const o = st.project.shape?.object
-  const base = o?.params.kind === 'mesh' ? o.params : { ...defaultParams('mesh'), top: o?.params.top ?? true, bottom: o?.params.bottom ?? true }
-  const params = { ...base, kind: 'mesh' as const, mesh, modifiers: modifiers ?? base.modifiers }
-  let failed: string | null = null
-  const prevId = st.steps[st.cursor - 1]?.id ?? null
-  st.update(
-    (p) => {
-      const r = applyObject(p, params, carry)
-      if ('error' in r) {
-        failed = r.error
-        return p
-      }
-      return r
-    },
-    { label, kind: 'object', edit: { kind: 'object', params } },
-  )
-  if (failed) {
-    toast(failed)
+  const r = fn(st.project)
+  if ('error' in r) {
+    toast(r.error)
     return null
   }
+  const prevId = st.steps[st.cursor - 1]?.id ?? null
+  st.update(() => r, meta)
   const after = useStore.getState()
   const id = after.steps[after.cursor - 1]?.id ?? null
+  const stuck = after.steps.filter((x) => x.problem).length - st.steps.filter((x) => x.problem).length
+  if (stuck > 0) toast(`${stuck} later step${stuck === 1 ? ' doesn’t' : 's don’t'} fit any more. ${stuck === 1 ? 'It is' : 'They are'} marked on the timeline.`)
   return id !== prevId ? id : null
 }
+
+/** Run a modelling step on the current shape and save it with its settings. */
+export function commitFeature(feature: Feature): { id: string; result: RunResult } | null {
+  let result: RunResult | null = null
+  const meta: StepMeta = { label: featureName(feature), kind: 'object', edit: { kind: 'feature', feature } }
+  const id = save((p) => {
+    const st = useStore.getState()
+    const r = applyFeature(p, feature, { source: sourceIn(st.start, st.steps.slice(0, st.cursor)) })
+    if ('error' in r) return r
+    result = r.result
+    meta.label = featureName(feature, r.result.op)
+    return r.project
+  }, meta)
+  if (!id || !result) return null
+  const got = result as RunResult
+  if (got.note) toast(got.note)
+  return { id, result: got }
+}
+
+export const newKey = () => uid('x').replace(/[^a-z0-9]/gi, '')
 
 /** Run an operation on the current mesh and save it. */
 export function runOp(label: string, fn: (m: Mesh, sel: Sel) => OpResult, adjust?: { params: Record<string, number>; fields: OpField[]; run: LastOp['run'] }, carry?: CarryMode): boolean {

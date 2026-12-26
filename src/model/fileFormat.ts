@@ -4,7 +4,7 @@
  * whole glass library. Imports are checked and filled in with defaults.
  */
 import { defaultChecks, defaultLayout, defaultSeams, uid } from './defaults'
-import { GLASS_TYPES, type Body, type GlassSheet, type Mesh, type Modifier, type LeadLine, type Object3D, type ObjectFace, type ObjectKind, type ObjectParams, type PanelShape, type PathSeg, type V3, type PieceAssignment, type Project, type Pt, type TraceImage } from './types'
+import { GLASS_TYPES, type Body, type Sketch, type SketchCurve, type GlassSheet, type Mesh, type Modifier, type LeadLine, type Object3D, type ObjectFace, type ObjectKind, type ObjectParams, type PanelShape, type PathSeg, type V3, type PieceAssignment, type Project, type Pt, type TraceImage } from './types'
 
 export const FILE_APP = 'glass-studio'
 export const FILE_VERSION = 1
@@ -113,7 +113,12 @@ export function readProject(v: unknown): Project {
 const SHAPE_KINDS: PanelShape['kind'][] = ['rect', 'rounded', 'oval', 'arch', 'gothic', 'polygon', 'custom']
 
 function readShape(v: unknown, width: number, height: number): PanelShape | undefined {
-  if (!isObj(v) || !SHAPE_KINDS.includes(v.kind as PanelShape['kind']) || v.kind === 'rect') return undefined
+  if (!isObj(v) || !SHAPE_KINDS.includes(v.kind as PanelShape['kind']) || (v.kind === 'rect' && !isObj(v.object))) return undefined
+  if (v.kind === 'rect') {
+    // a 3D project with nothing built yet
+    const object = readObject(v.object)
+    return object && { kind: 'rect', object }
+  }
   const s: PanelShape = { kind: v.kind as PanelShape['kind'] }
   const big = Math.max(width, height)
   if (v.radius !== undefined) s.radius = num(v.radius, big / 6, 0, big)
@@ -138,7 +143,7 @@ const v3 = (a: unknown): V3 | null => (Array.isArray(a) && a.length === 3 && a.e
 
 /** A modelled shape. Anything that doesn't add up (a corner that isn't there) means the file is damaged: undefined. */
 export function readMesh(v: unknown): Mesh | undefined {
-  if (!isObj(v) || !Array.isArray(v.verts) || !Array.isArray(v.faces) || !v.faces.length) return undefined
+  if (!isObj(v) || !Array.isArray(v.verts) || !Array.isArray(v.faces)) return undefined
   const verts = v.verts.map(v3)
   if (verts.some((p) => !p)) return undefined
   const faces: Mesh['faces'] = []
@@ -151,11 +156,25 @@ export function readMesh(v: unknown): Mesh | undefined {
   }
   const keys = (a: unknown) => (Array.isArray(a) ? a.filter((k): k is string => typeof k === 'string' && /^\d+-\d+$/.test(k)) : undefined)
   const out: Mesh = { verts: verts as V3[], faces }
-  const seams = keys(v.seams), cuts = keys(v.cuts)
+  const seams = keys(v.seams)
   if (seams) out.seams = seams
-  if (cuts) out.cuts = cuts
   if (Array.isArray(v.bodies)) out.bodies = v.bodies.filter((b): b is Body => isObj(b) && typeof b.id === 'string').map((b) => ({ id: b.id, name: str(b.name, 'Part').slice(0, 60), ...(b.hidden === true ? { hidden: true } : {}) }))
+  if (Array.isArray(v.sketches)) out.sketches = v.sketches.map(readSketch).filter((s): s is Sketch => !!s)
   return out
+}
+
+function readSketch(v: unknown): Sketch | null {
+  if (!isObj(v) || typeof v.id !== 'string' || !isObj(v.frame) || !isObj(v.curve)) return null
+  const [o, u, w, n] = [v.frame.o, v.frame.u, v.frame.v, v.frame.n].map(v3)
+  if (!o || !u || !w || !n) return null
+  const c = v.curve
+  const at = { x: num(c.x, 0), y: num(c.y, 0) }
+  const curve: SketchCurve | null =
+    c.kind === 'rect' ? { kind: 'rect', ...at, w: num(c.w, 1, 0.001), h: num(c.h, 1, 0.001) }
+    : c.kind === 'poly' ? { kind: 'poly', ...at, r: num(c.r, 1, 0.001), sides: Math.round(num(c.sides, 6, 3, 64)), turn: num(c.turn, 0) }
+    : c.kind === 'path' && Array.isArray(c.pts) && c.pts.length > 1 && c.pts.every((q) => pt(q)) ? { kind: 'path', pts: c.pts.map(pt) as Pt[], closed: c.closed === true }
+    : null
+  return curve && { id: v.id, name: str(v.name, 'Drawing').slice(0, 60), frame: { o, u, v: w, n }, curve, ...(v.used === true ? { used: true } : {}), ...(v.guide === true ? { guide: true } : {}) }
 }
 
 function readModifier(v: unknown): Modifier | null {
@@ -207,7 +226,7 @@ function readObject(v: unknown): Object3D | undefined {
     if (net.some((x) => !x) || xyz.some((x) => !x)) return undefined
     faces.push({ name: str(f.name, 'Face').slice(0, 60), net: net as Pt[], xyz: xyz as V3[], ...(typeof f.id === 'string' ? { id: f.id } : {}) })
   }
-  return faces.length ? { params, faces } : undefined
+  return faces.length || params.kind === 'mesh' ? { params, faces } : undefined
 }
 
 function readTrace(t: unknown, panelW: number, i: number): TraceImage | null {

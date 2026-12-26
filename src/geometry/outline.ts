@@ -215,17 +215,25 @@ function clean(p: Pt, W: number, H: number): Pt {
 const cache = new Map<string, Panel>()
 
 /** The panel for a project's size and shape (cached). */
+const byShape = new WeakMap<PanelShape, Panel>()
+
 export function panelOf(width: number, height: number, shape?: PanelShape): Panel {
-  const key = JSON.stringify([width, height, shape ?? null])
-  const hit = cache.get(key)
+  // a 3D object's shape is never changed in place, so it can be looked up as it is
+  const known = shape?.object && byShape.get(shape)
+  if (known && known.width === width && known.height === height) return known
+  const key = shape?.object ? '' : JSON.stringify([width, height, shape ?? null])
+  const hit = key ? cache.get(key) : undefined
   if (hit) return hit
   const rect = !shape || shape.kind === 'rect'
   const lines = outlineLines(width, height, shape).map((l, i) => ({ ...l, id: `${OUTLINE}${i}` }))
   const polys = flattenLoops(lines)
   const folds = (shape?.kind === 'custom' ? (shape.folds ?? []) : []).map((l, i) => ({ ...l, id: `__fold${i}` }))
   const panel = { width, height, shape: shape ?? { kind: 'rect' as const }, rect, lines, poly: polys[0] ?? [], polys, folds }
-  if (cache.size > 50) cache.clear()
-  cache.set(key, panel)
+  if (shape?.object) byShape.set(shape, panel)
+  else {
+    if (cache.size > 50) cache.clear()
+    cache.set(key, panel)
+  }
   return panel
 }
 

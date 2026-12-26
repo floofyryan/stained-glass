@@ -191,6 +191,7 @@ export function designMap(old: Object3D, nu: Object3D, mode: CarryMode, id: IdFn
 
 /** Carry a whole design across. */
 export function carryDesign<P extends { lines: LeadLine[]; assignments: { seed: Pt }[] }>(from: P, to: P, old: Object3D, nu: Object3D, id: IdFn, mode: CarryMode = 'stay'): P {
+  if (!from.lines.length && !from.assignments.length) return { ...to, lines: [], assignments: [] }
   const m = designMap(old, nu, mode, id)
   const lines = dedupeLines(from.lines.flatMap(m.line), [])
   const assignments: P['assignments'] = []

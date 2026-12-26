@@ -414,7 +414,7 @@ function FileTools({ mesh }: { mesh: Mesh }) {
       const raw = /\.stl$/i.test(f.name) ? parseSTL(await f.arrayBuffer()) : parseOBJ(await f.text())
       const m = prepareImport(raw, units === 'fit' ? { unitsToInches: 1, fitTo: 8 } : { unitsToInches: units === 'mm' ? 1 / 25.4 : units === 'cm' ? 1 / 2.54 : 1 })
       if (m.faces.length > 2000) throw new Error(`That model has ${m.faces.length} faces after merging flat areas: too many pieces of glass. Simplify it first.`)
-      commitMesh(m, `Import ${f.name}`)
+      commitMesh(m, `Import ${f.name}`, [], undefined, true)
       useModel.getState().set({ sel: noSel(), lastOp: null })
     } catch (e) {
       window.dispatchEvent(new CustomEvent('gs-toast', { detail: (e as Error).message }))

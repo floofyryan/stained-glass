@@ -7,7 +7,9 @@
  * timeline. Steps made by a feature with settings (panel shape, border, 3D object)
  * keep those settings so they can be edited later.
  */
-import type { LeadLine, PieceAssignment, Project } from '../model/types'
+import type { CarryMode } from '../geometry/carry'
+import type { Feature } from '../features/types'
+import type { LeadLine, Mesh, PieceAssignment, Project } from '../model/types'
 
 type ById<T> = { add: T[]; del: string[]; mod: T[] }
 export type Diff = {
@@ -21,7 +23,8 @@ export type Diff = {
 export type StepEdit =
   | { kind: 'shape'; shape: Project['shape'] | undefined }
   | { kind: 'border'; width: number; corners: 'square' | 'mitre'; design: 'fit' | 'clip' | 'keep'; pieces: number | null }
-  | { kind: 'object'; params: NonNullable<NonNullable<Project['shape']>['object']>['params'] }
+  | { kind: 'object'; params: NonNullable<NonNullable<Project['shape']>['object']>['params']; /** a whole new shape, not a change to the one before */ fresh?: boolean; carry?: CarryMode }
+  | { kind: 'feature'; feature: Feature }
 
 export type StepKind = 'line' | 'delete' | 'move' | 'glass' | 'shape' | 'border' | 'object' | 'fix' | 'import' | 'settings' | 'picture' | 'other'
 
@@ -31,6 +34,10 @@ export type Step = {
   kind: StepKind
   at: number
   edit?: StepEdit
+  /** why this step is being skipped */
+  problem?: string
+  /** a skipped corner-by-corner change: the shapes it was made between */
+  kept?: { before: Mesh; after: Mesh }
   diff: Diff
   /** the project after this step (kept up to date when earlier steps change) */
   after: Project
@@ -61,7 +68,9 @@ export function diffProjects(a: Project, b: Project): Diff {
   const keys = new Set([...Object.keys(a), ...Object.keys(b)] as (keyof Project)[])
   for (const k of keys) {
     if (SKIP.has(k)) continue
-    if (a[k] !== b[k] && JSON.stringify(a[k]) !== JSON.stringify(b[k])) fields[k] = b[k]
+    // a modelled shape is never changed in place, so a different one is a change (comparing them as text is slow)
+    if (k === 'shape' && a.shape?.object?.params.mesh !== b.shape?.object?.params.mesh) fields[k] = b[k]
+    else if (a[k] !== b[k] && JSON.stringify(a[k]) !== JSON.stringify(b[k])) fields[k] = b[k]
   }
   return { lines: diffById(a.lines, b.lines), assignments: diffById(a.assignments, b.assignments), fields }
 }

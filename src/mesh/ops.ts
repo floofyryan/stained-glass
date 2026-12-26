@@ -11,7 +11,7 @@ export type Sel = { verts: number[]; edges: EdgeKey[]; faces: string[] }
 export const noSel = (): Sel => ({ verts: [], edges: [], faces: [] })
 export type OpResult = { mesh: Mesh; sel: Sel; note?: string }
 
-const copy = (m: Mesh): Mesh => ({ verts: m.verts.map((p) => [...p] as V3), faces: m.faces.map((f) => ({ ...f, loop: [...f.loop] })), seams: [...(m.seams ?? [])], cuts: [...(m.cuts ?? [])], ...(m.bodies ? { bodies: m.bodies } : {}) })
+const copy = (m: Mesh): Mesh => ({ verts: m.verts.map((p) => [...p] as V3), faces: m.faces.map((f) => ({ ...f, loop: [...f.loop] })), seams: [...(m.seams ?? [])], ...(m.bodies ? { bodies: m.bodies } : {}) })
 const byId = (m: Mesh, ids: string[]) => {
   const s = new Set(ids)
   return m.faces.map((f, i) => (s.has(f.id) ? i : -1)).filter((i) => i >= 0)

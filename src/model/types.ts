@@ -64,8 +64,16 @@ export type ObjectFace = { name: string; net: Pt[]; xyz: V3[]; /** modelled obje
 export type ObjectKind = 'box' | 'lantern' | 'lampshade' | 'pyramid' | 'terrarium' | 'custom' | 'mesh'
 /** A face of a modelled mesh: its corners (vertex indices), counter-clockwise seen from outside. The id stays with the face through edits and carries its design. open: no glass here (it still closes the solid). body: which solid it belongs to. */
 export type MeshFace = { id: string; loop: number[]; name?: string; open?: boolean; body?: string }
-/** A polygon mesh in inches, y up. seams: edges ("a-b", smaller index first) never folded in the pattern. cuts: edges between two flush faces that are there on purpose (a glass cut), so tidying keeps them. */
-export type Mesh = { verts: V3[]; faces: MeshFace[]; seams?: string[]; cuts?: string[]; bodies?: Body[] }
+/** A polygon mesh in inches, y up. seams: edges ("a-b", smaller index first) never folded in the pattern. Two faces lying flush in one plane are a deliberate glass cut: operations tidy away any they make by accident. */
+export type Mesh = { verts: V3[]; faces: MeshFace[]; seams?: string[]; bodies?: Body[]; /** shapes drawn on faces or the floor */ sketches?: Sketch[] }
+/** A flat place in space: its middle, level direction, direction up it, and the way it faces. */
+export type Frame = { o: V3; u: V3; v: V3; n: V3 }
+/** Something drawn, in inches on its plane. */
+export type SketchCurve =
+  | { kind: 'rect'; x: number; y: number; w: number; h: number }
+  | { kind: 'poly'; x: number; y: number; r: number; sides: number; turn: number }
+  | { kind: 'path'; pts: Pt[]; closed: boolean }
+export type Sketch = { id: string; name: string; frame: Frame; curve: SketchCurve; /** already pulled into a solid (hidden, but kept) */ used?: boolean; /** a guide: only for lining things up */ guide?: boolean }
 /** One separate solid of a model. */
 export type Body = { id: string; name: string; hidden?: boolean }
 /** custom objects: a ring of the footprint, scaled about its centre, at a height above the base */

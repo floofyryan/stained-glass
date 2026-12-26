@@ -36,7 +36,7 @@ export function addShape(shape: Mesh, label: string, how: AddHow): boolean {
   const md = useModel.getState()
   const old = currentMesh()
   if (how === 'replace' || !old) {
-    if (!commitMesh(shape, `Shape: ${label}`, [])) return false
+    if (!commitMesh(shape, `Shape: ${label}`, [], undefined, true)) return false
     md.set({ sel: noSel(), lastOp: null, hidden: [] })
     return true
   }

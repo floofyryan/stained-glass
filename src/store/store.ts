@@ -4,26 +4,12 @@ import { newProject, starterLibrary, uid } from '../model/defaults'
 import type { GlassSheet, LeadLine, Project } from '../model/types'
 import { type ShapeKind, type Symmetry } from '../geometry/shapes'
 import { repeatCopies } from '../geometry/object3d'
-import { describe, diffProjects, isEmpty, mapDiff, rebase, type Step, type StepEdit, type StepMeta } from './timeline'
-import { runEdit } from './features'
+import { describe, diffProjects, isEmpty, type Step, type StepEdit, type StepMeta } from './timeline'
+import { applyFeature, runEdit } from './features'
+import { featureName } from '../features/describe'
 import { OBJECT_LABELS } from '../geometry/object3d'
-import { designMap } from '../geometry/carry'
+import { replay, sourceIn } from './replay'
 import { SHAPE_LABELS } from '../geometry/outline'
-
-/** When an object's sizes change, later steps' lines and glass follow their faces. */
-function remapSteps(steps: Step[], from: Project, to: Project): Step[] {
-  const a = from.shape?.object
-  const b = to.shape?.object
-  if (!a || !b || a === b) return steps
-  const m = designMap(a, b, 'stretch', newLineId)
-  const out: Step[] = []
-  for (const s of steps) {
-    out.push({ ...s, diff: mapDiff(s.diff, m.line, m.point) })
-    // a later step that changes the object again maps from its own object onwards
-    if ('shape' in s.diff.fields) return [...out, ...steps.slice(out.length)]
-  }
-  return out
-}
 
 function editLabel(e: StepEdit, old: string): string {
   if (e.kind === 'shape') return `Shape: ${SHAPE_LABELS[e.shape?.kind ?? 'rect']}`
@@ -124,7 +110,7 @@ function insertStep(st: { start: Project; steps: Step[]; cursor: number }, befor
   const d = describe(diff)
   const step: Step = { id: uid('st_'), label: meta.label ?? d.label, kind: meta.kind ?? d.kind, edit: meta.edit, at: Date.now(), diff, after }
   const head = st.steps.slice(0, st.cursor)
-  const tail = rebase(st.steps.slice(st.cursor), after)
+  const tail = replay(st.steps.slice(st.cursor), before, after, { start: st.start, steps: [...head, step] })
   let steps = [...head, step, ...tail]
   let start = st.start
   let cursor = st.cursor + 1
@@ -221,11 +207,18 @@ export const useStore = create<State & Actions>((set, get) => ({
     const i = steps.findIndex((s) => s.id === id)
     if (i < 0) return 'That step is gone.'
     const before = projectAt(start, steps, i)
-    const after = runEdit(before, edit)
+    let label = editLabel(edit, steps[i].label)
+    let after: Project | { error: string }
+    if (edit.kind === 'feature') {
+      const r = applyFeature(before, edit.feature, { source: sourceIn(start, steps.slice(0, i)) })
+      after = 'error' in r ? r : r.project
+      if (!('error' in r)) label = featureName(edit.feature, r.result.op)
+    } else after = runEdit(before, edit)
     if ('error' in after) return after.error
     const next = { ...after, updatedAt: Date.now() }
-    const step: Step = { ...steps[i], edit, diff: diffProjects(before, next), after: next, label: editLabel(edit, steps[i].label) }
-    const all = [...steps.slice(0, i), step, ...rebase(remapSteps(steps.slice(i + 1), steps[i].after, next), next)]
+    const step: Step = { ...steps[i], edit, problem: undefined, diff: diffProjects(before, next), after: next, label }
+    const head = [...steps.slice(0, i), step]
+    const all = [...head, ...replay(steps.slice(i + 1), steps[i].after, next, { start, steps: head })]
     set({ steps: all, project: projectAt(start, all, cursor) })
     return null
   },
@@ -234,7 +227,7 @@ export const useStore = create<State & Actions>((set, get) => ({
     const { start, steps, cursor } = get()
     const r = runEdit(start, edit)
     if ('error' in r) return r.error
-    const all = rebase(remapSteps(steps, start, r), r)
+    const all = replay(steps, start, r)
     set({ start: r, steps: all, project: projectAt(r, all, cursor) })
     return null
   },
@@ -243,7 +236,8 @@ export const useStore = create<State & Actions>((set, get) => ({
     const { start, steps, cursor } = get()
     const i = steps.findIndex((s) => s.id === id)
     if (i < 0) return
-    const all = [...steps.slice(0, i), ...rebase(steps.slice(i + 1), projectAt(start, steps, i))]
+    const head = steps.slice(0, i)
+    const all = [...head, ...replay(steps.slice(i + 1), steps[i].after, projectAt(start, steps, i), { start, steps: head })]
     const c = cursor > i ? cursor - 1 : cursor
     set({ steps: all, cursor: c, project: projectAt(start, all, c), editingStep: null, selection: [] })
   },
