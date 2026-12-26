@@ -28,6 +28,15 @@ and join them. Every face is one flat piece of glass.
   nothing selected), circle or polygon (C). The pointer snaps to corners,
   midpoints, centres and edges and says which. Type sizes as you draw
   (`6 Tab 4 Enter`); arrow keys keep a line straight; Shift stays on this face.
+- **Draw on a face** (click it, then *Draw on it*, or D): the view turns square
+  to the face, a grid appears and everything you draw stays on it until
+  *Finish*, which goes back to the view you had. The bar along the top has
+  line, smooth curve, arc, rectangle, circle, slot and trim; pick a drawing
+  there to offset or mirror it. A rectangle's card rounds its corners. Curves
+  are made of flat sections, as glass is; their card sets how many.
+- **Where there's no glass** is hatched in red and labelled, and the count is by
+  the size (View → *Mark places with no glass* turns the marks off). Glass with
+  no colour chosen yet is pale blue.
 - **Push/Pull** (Q or E, or drag the orange arrow): out adds, in cuts, past the
   far side cuts right through. The result shows live, with how many pieces of
   glass it makes and any problem it would cause. Tab changes between join, cut,

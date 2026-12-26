@@ -18,7 +18,7 @@ import { useStore } from './store'
 
 export type SelectMode = 'vert' | 'edge' | 'face'
 /** The tool shelf, as Blender's toolbar: what a left-drag in the view does. */
-export type EditTool = 'pull' | 'line' | 'rect' | 'circle' | 'slice' | 'combine' | 'measure' | 'select' | 'cursor' | 'move' | 'rotate' | 'scale' | 'extrude' | 'inset' | 'bevel' | 'loopcut' | 'knife'
+export type EditTool = 'sketch' | 'arc' | 'curve' | 'slot' | 'trim' | 'pull' | 'line' | 'rect' | 'circle' | 'slice' | 'combine' | 'measure' | 'select' | 'cursor' | 'move' | 'rotate' | 'scale' | 'extrude' | 'inset' | 'bevel' | 'loopcut' | 'knife'
 /** Menus that open over the view: right-click, Shift+A, and the pie menus. */
 export type PopupKind = 'context' | 'add' | 'pie-view' | 'pie-snap' | 'pie-select' | 'pie-shade' | 'length'
 export type Popup = { kind: PopupKind; x: number; y: number; edge?: string }
@@ -66,6 +66,10 @@ type ModelState = {
   /** a whole part is selected */
   body: string | null
   session: Session | null
+  /** the face being drawn on, seen square on, until Finish */
+  sketch: string | null
+  /** places with no glass are marked */
+  gaps: boolean
   /** the corner-by-corner tools are showing */
   points: boolean
   nav: NavPreset
@@ -132,6 +136,8 @@ export const useModel = create<ModelState>((set) => ({
   curves: [],
   body: null,
   session: null,
+  sketch: null,
+  gaps: true,
   points: false,
   nav: readNav(),
   lastPull: null,

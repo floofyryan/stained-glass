@@ -131,7 +131,7 @@ function spotsOn(m: Mesh, f: Frame): Spots {
     const at = (p: Pt) => to2(f, to3(s.frame, p))
     for (const p of curvePoints(s.curve)) spots.pts.push({ p: at(p), label: 'endpoint', rank: 0 })
     for (const [a, b] of curveSegments(s.curve)) seg(at(a), at(b), s.guide ? 'on guide' : 'on line')
-    if (s.curve.kind !== 'path') spots.pts.push({ p: at({ x: s.curve.x, y: s.curve.y }), label: 'centre', rank: 0 })
+    if ('x' in s.curve) spots.pts.push({ p: at({ x: s.curve.x, y: s.curve.y }), label: 'centre', rank: 0 })
   }
   for (let i = 0; i < spots.segs.length && spots.segs.length < 80; i++)
     for (let j = i + 1; j < spots.segs.length; j++) {

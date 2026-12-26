@@ -5,12 +5,12 @@ import { faceNormal, faceTo3D } from '../geometry/object3d'
 import { pointInPolygon } from '../geometry/polygon'
 import type { Piece } from '../geometry/regions'
 import type { LeadLine, Object3D, ObjectFace, Pt, V3 } from '../model/types'
-import { createGlassScene, type GlassScene, type SceneData, type SceneFace } from './viewport/glassScene'
+import { drawGaps } from './viewport/drawGaps'
+import { CLEAR, createGlassScene, type GlassScene, type SceneData, type SceneFace } from './viewport/glassScene'
 import type { PointerInfo, ScreenFace, ViewCtx, ViewTool } from './viewport/types'
 
 export type ViewPiece = { id?: string; outer: Pt[]; holes?: Pt[][]; color: string | null }
 
-const CLEAR = '#dfe8ea'
 
 function rgb(hex: string): [number, number, number] {
   const v = parseInt(hex.replace('#', '').padEnd(6, '0').slice(0, 6), 16)
@@ -28,7 +28,8 @@ export const VIEWS = {
   home: { yaw: -0.6, pitch: 0.45 },
 }
 export type ViewName = keyof typeof VIEWS
-export type ViewJump = { name?: ViewName; face?: number; point?: V3; n: number }
+/** keep: remember the view it leaves, for back to return to */
+export type ViewJump = { name?: ViewName; face?: number; point?: V3; keep?: boolean; back?: boolean; n: number }
 
 /** What to show: an object in its glass, or bare faces (a mesh being modelled). */
 export type Display = {
@@ -62,6 +63,8 @@ type Props = {
   onPick?: (face: number | null) => void
   onHover?: (face: number | null) => void
   view?: ViewJump
+  /** places with no glass, to mark */
+  gaps?: V3[][]
   /** a tool that takes clicks and keys first (draw, paint, modelling) */
   tool?: ViewTool | null
   /** number keys 1, 3, 7 pick views (the numpad always does) */
@@ -126,6 +129,9 @@ export function Viewer3D(props: Props) {
   const glCanvas = useRef<HTMLCanvasElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const view = useRef<View>({ ...VIEWS.home, zoom: 1, panX: 0, panY: 0, ortho: false, spinning: spin, to: null, drag: null })
+  const before = useRef<{ yaw: number; pitch: number; zoom: number; panX: number; panY: number } | null>(null)
+  const gaps = useRef(props.gaps)
+  gaps.current = props.gaps
   const glass = useRef<GlassScene | null>(null)
   const ctxRef = useRef<ViewCtx | null>(null)
   const hoverRef = useRef<number | null>(null)
@@ -161,7 +167,7 @@ export function Viewer3D(props: Props) {
     v.to = { yaw: shortWay(v.yaw, t.yaw), pitch: t.pitch, zoom: keepZoom ? v.zoom : 1, panX: keepZoom ? v.panX : 0, panY: keepZoom ? v.panY : 0 }
   }
   /** Look straight at a face (or at a point) and centre it. */
-  const frameOn = (face: number | null, point?: V3) => {
+  const frameOn = (face: number | null, point?: V3, below = 0) => {
     const ctx = ctxRef.current
     const d = data.current
     if (!ctx) return
@@ -177,17 +183,32 @@ export function Viewer3D(props: Props) {
       target = f.xyz.reduce((a, p) => [a[0] + p[0] / f.xyz.length, a[1] + p[1] / f.xyz.length, a[2] + p[2] / f.xyz.length] as V3, [0, 0, 0] as V3)
       const rf = Math.max(...f.xyz.map((p) => Math.hypot(p[0] - target[0], p[1] - target[1], p[2] - target[2]))) || 1
       zoom = Math.max(0.2, Math.min(12, (0.85 * ctx.frame.radius) / rf))
+      // with a bar along the top: as large as fits under it
+      for (let i = 0; below && i < 3; i++) {
+        const c = camera({ ...v, yaw, pitch, zoom, panX: 0, panY: 0 }, ctx.frame)
+        const s = f.xyz.map((p) => c.proj(p))
+        const w = (Math.max(...s.map((p) => p.x)) - Math.min(...s.map((p) => p.x))) / ctx.dpr, h = (Math.max(...s.map((p) => p.y)) - Math.min(...s.map((p) => p.y))) / ctx.dpr
+        zoom = Math.max(0.2, Math.min(12, zoom * Math.min((ctx.w - 160) / w, (ctx.h - below - 50) / h)))
+      }
     } else if (point) target = point
     else return
     const cam = camera({ ...v, yaw, pitch, zoom, panX: 0, panY: 0 }, ctx.frame)
     const p = cam.proj(target)
     const Wd = ctx.w * ctx.dpr, Hd = ctx.h * ctx.dpr
-    v.to = { yaw, pitch, zoom, panX: (Wd / 2 - p.x) / ctx.dpr, panY: (Hd / 2 - p.y) / ctx.dpr }
+    // the middle of what's seen, which on a sloping outline isn't the average of its corners
+    const ys = face !== null && below ? d.shown.faces[face].xyz.map((q) => cam.proj(q).y) : [p.y]
+    const y = (Math.min(...ys) + Math.max(...ys)) / 2
+    v.to = { yaw, pitch, zoom, panX: (Wd / 2 - p.x) / ctx.dpr, panY: (Hd / 2 - y) / ctx.dpr + (below ? below / 2 - 10 : 0) }
   }
   useEffect(() => {
     if (!jump) return
-    if (jump.name) goTo(jump.name, jump.name !== 'home')
-    else if (jump.face !== undefined || jump.point) frameOn(jump.face ?? null, jump.point)
+    const v = view.current
+    if (jump.keep) before.current ??= { yaw: v.yaw, pitch: v.pitch, zoom: v.zoom, panX: v.panX, panY: v.panY }
+    if (jump.back) {
+      if (before.current) v.to = { ...before.current, yaw: shortWay(v.yaw, before.current.yaw) }
+      before.current = null
+    } else if (jump.name) goTo(jump.name, jump.name !== 'home')
+    else if (jump.face !== undefined || jump.point) frameOn(jump.face ?? null, jump.point, jump.keep ? 100 : 0)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [jump])
 
@@ -326,6 +347,7 @@ export function Viewer3D(props: Props) {
           g.fillText(tag.label, q.x, q.y + 0.5 * dpr)
         }
       }
+      if (gaps.current?.length) drawGaps(g, ctx, gaps.current)
       cbs.current.tool?.draw?.(g, ctx)
       drawGizmo(g, cam, Wd, dpr, gizmoHits)
     }

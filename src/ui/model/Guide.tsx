@@ -11,13 +11,13 @@ type Part = { say: string; how: string; done: (f: Feature[]) => boolean }
 const FROM_NOTHING: Part[] = [
   { say: 'Draw a rectangle on the floor', how: 'Choose Rectangle on the left and click two corners.', done: (f) => f.some((x) => x.kind === 'sketch') },
   { say: 'Pull it up into a box', how: 'Drag the orange arrow upward.', done: (f) => f.some((x) => x.kind === 'pull' && !!x.regions?.length) },
-  { say: 'Draw a window on the front', how: 'Rectangle again, this time on a side of the box.', done: (f) => f.filter((x) => x.kind === 'sketch').length > 1 },
-  { say: 'Push the window in', how: 'Drag its arrow into the box: in cuts, out adds.', done: (f) => f.filter((x) => x.kind === 'pull').length > 1 },
+  { say: 'Draw a window on the front', how: 'Click a side of the box, press “Draw on it”, and click two corners.', done: (f) => f.filter((x) => x.kind === 'sketch').length > 1 },
+  { say: 'Push the window in', how: 'Press Finish at the top, then drag the arrow into the box: in cuts, out adds.', done: (f) => f.filter((x) => x.kind === 'pull').length > 1 },
 ]
 const FROM_SHAPE: Part[] = [
   { say: 'Make it taller', how: 'Click the top face, then drag the orange arrow upward.', done: (f) => f.some((x) => x.kind === 'pull' && !!x.faces?.length) },
-  { say: 'Draw a rectangle on one side', how: 'Choose Rectangle on the left and click two corners on a face.', done: (f) => f.some((x) => x.kind === 'sketch') },
-  { say: 'Push it in or pull it out', how: 'Drag its arrow: in cuts, out adds.', done: (f) => f.some((x) => x.kind === 'pull' && !!x.regions?.length) },
+  { say: 'Draw a rectangle on one side', how: 'Click a side, press “Draw on it”, and click two corners.', done: (f) => f.some((x) => x.kind === 'sketch') },
+  { say: 'Push it in or pull it out', how: 'Press Finish at the top, then drag the arrow: in cuts, out adds.', done: (f) => f.some((x) => x.kind === 'pull' && !!x.regions?.length) },
 ]
 
 export function Guide({ empty }: { empty: boolean }) {

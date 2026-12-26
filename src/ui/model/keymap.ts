@@ -13,9 +13,14 @@ const k = (code: string, mods = ''): Combo => ({ code, ...(mods.includes('c') ? 
 const d = (id: string, label: string, group: KeyGroup, ...keys: Combo[]): KeyDef => ({ id, label, group, keys, ...(group === 'Edit points' ? { points: true } : {}) })
 
 export const KEYMAP: KeyDef[] = [
+  d('sketch', 'Draw on a face, square on', 'Draw', k('KeyD')),
   d('line', 'Line', 'Draw', k('KeyL')),
+  d('curve', 'Smooth curve', 'Draw', k('KeyL', 's')),
+  d('arc', 'Arc', 'Draw', k('KeyC', 's')),
   d('rect', 'Rectangle (R with nothing selected)', 'Draw', k('KeyR', 's')),
   d('circle', 'Circle or polygon', 'Draw', k('KeyC')),
+  d('slot', 'Slot', 'Draw', k('KeyO', 's')),
+  d('trim', 'Trim a drawn line', 'Draw', k('KeyT', 's')),
   d('pull', 'Push/Pull', 'Form', k('KeyQ'), k('KeyE')),
   d('move', 'Move', 'Form', k('KeyG')),
   d('rotate', 'Turn', 'Form', k('KeyR')),

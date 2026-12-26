@@ -15,7 +15,7 @@ import { applyModifiers, commitModifiers, currentMesh, currentModifiers, runOp, 
 import { MODIFIER_NAMES, newModifier } from '../../mesh/modifiers'
 import { hideFaces, revealAll } from './editTool'
 import type { Modifier } from '../../model/types'
-import { combineParts, command, glassCut, loft, noGlass, opening, repeat, revolve, toLead } from './formOps'
+import { combineParts, command, glassCut, loft, noGlass, opening, repeat, revolve, toLead, mirrorDrawing, offsetDrawing } from './formOps'
 import { keyText } from './keymap'
 
 let drawGuidesNow = () => {}
@@ -55,7 +55,15 @@ const cmd = (id: string, label: string, group: OpGroup, hint?: string): Operator
 
 /** Drawing, forming, cutting and joining: the main tools. */
 const FORM: Operator[] = [
+  cmd('sketch', 'Draw on it', 'Draw', 'Turns to face it, and everything you draw stays on it until you finish'),
   cmd('line', 'Line', 'Draw', 'Click points on a face or the floor'),
+  cmd('curve', 'Smooth curve', 'Draw', 'Click points for it to pass through; Enter to finish'),
+  cmd('arc', 'Arc', 'Draw', 'Click its two ends, then how high it goes'),
+  cmd('slot', 'Slot', 'Draw', 'Click the middle of each round end, then how wide'),
+  cmd('trim', 'Trim', 'Draw', 'Click a part of a drawn line to take it away, as far as the next line'),
+  { id: 'sk-offset', label: 'Offset the drawing', group: 'Draw', edit: false, hint: 'The same outline again, a set distance inside or outside', run: offsetDrawing },
+  { id: 'sk-mirror', label: 'Mirror left–right', group: 'Draw', edit: false, hint: 'Across the middle of the face', run: () => mirrorDrawing('x') },
+  { id: 'sk-mirror-up', label: 'Mirror up–down', group: 'Draw', edit: false, hint: 'Across the middle of the face', run: () => mirrorDrawing('y') },
   cmd('rect', 'Rectangle', 'Draw', 'Click two corners, or type 6 Tab 4'),
   cmd('circle', 'Circle or polygon', 'Draw', 'Click the middle, then how wide; ↑ ↓ change the number of sides'),
   { id: 'guide', label: 'Guide line', group: 'Draw', edit: false, hint: 'A line only for lining things up', run: () => drawGuidesNow() },

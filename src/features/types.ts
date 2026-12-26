@@ -35,6 +35,8 @@ export type FeatureBody =
   | { kind: 'bevel'; edges: EdgeRef[]; w: number }
   | { kind: 'open'; faces: FaceRef[]; open: boolean }
   | { kind: 'erase'; sketches: string[] }
+  /** the part of a drawing under a point goes, as far as the next line each way */
+  | { kind: 'trim'; sketch: string; at: Pt }
   | { kind: 'remove'; body: string }
   | { kind: 'rename'; body: string; name: string }
 

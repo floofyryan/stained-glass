@@ -8,6 +8,7 @@ import { combine, isClosed, NOT_READY, type BoolOp, type SolidError } from '../s
 import { solid } from '../solid/engine'
 import { splitHoles } from '../solid/splitHoles'
 import { stitch } from '../solid/stitch'
+import { curveProblem, trimAt } from './curves'
 import { faceFrame, to2, to3 } from './frame'
 import { areasOf, findRegion, inRegion, isClosedCurve, regionsOn, segmentsIn, wind, type Region } from './regions'
 import { bodyId, bodyIds, findEdge, findFace, goneFace, isHiddenBody, mapMesh, nameBody, putBody, shiftMesh, takeBody } from './refs'
@@ -18,7 +19,7 @@ const AXES: V3[] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
 const isErr = (x: unknown): x is SolidError => !!x && typeof x === 'object' && 'error' in x
 
 /** Steps that need the solid engine to be loaded. */
-export const needsSolid = (f: Feature) => !['erase', 'remove', 'rename', 'sketch', 'imprint', 'ridge', 'move', 'border', 'open'].includes(f.kind) && !(f.kind === 'shape' && f.op === 'new')
+export const needsSolid = (f: Feature) => !['erase', 'trim', 'remove', 'rename', 'sketch', 'imprint', 'ridge', 'move', 'border', 'open'].includes(f.kind) && !(f.kind === 'shape' && f.op === 'new')
 
 export function runFeature(m: Mesh, f: Feature, ctx: RunContext = {}): RunOut {
   if (needsSolid(f) && !solid()) return NOT_READY
@@ -49,6 +50,7 @@ export function runFeature(m: Mesh, f: Feature, ctx: RunContext = {}): RunOut {
       case 'border': return runBorder(m, f)
       case 'bevel': return runBevel(m, f)
       case 'open': return runOpen(m, f)
+      case 'trim': return runTrim(m, f)
       case 'erase': return { mesh: { ...m, sketches: (m.sketches ?? []).map((s) => (f.sketches.includes(s.id) ? { ...s, used: true } : s)) }, sel: [] }
       case 'remove': return bodyIds(m).includes(f.body) ? { mesh: putBody(m, f.body, null), sel: [] } : { error: 'That part is already gone.' }
       case 'rename': return bodyIds(m).includes(f.body) ? { mesh: { ...m, bodies: [...(m.bodies ?? []).filter((b) => b.id !== f.body), { id: f.body, name: f.name }] }, sel: [] } : { error: 'That part is gone.' }
@@ -160,6 +162,8 @@ function runShape(m: Mesh, f: FeatureOf<'shape'>): RunOut {
 }
 
 function runSketch(m: Mesh, f: FeatureOf<'sketch'>): RunOut {
+  const bad = curveProblem(f.sketch.curve)
+  if (bad) return { error: bad }
   let frame = f.sketch.frame
   if (f.on) {
     const face = findFace(m, f.on)
@@ -171,9 +175,18 @@ function runSketch(m: Mesh, f: FeatureOf<'sketch'>): RunOut {
   return { mesh: { ...m, sketches: [...(m.sketches ?? []), { ...f.sketch, frame, id: f.key }] }, sel: [], feature: f }
 }
 
+function runTrim(m: Mesh, f: FeatureOf<'trim'>): RunOut {
+  const s = m.sketches?.find((x) => x.id === f.sketch && !x.used)
+  if (!s) return { error: 'The drawing this trimmed is gone.' }
+  const { left } = trimAt(m, s, f.at)
+  const rest = left.map((pts, i): Sketch => ({ ...s, id: i ? `${f.key}.${i + 1}` : f.key, curve: { kind: 'path', pts, closed: false } }))
+  return { mesh: { ...m, sketches: [...m.sketches!.map((x) => (x === s ? { ...x, used: true } : x)), ...rest] }, sel: [] }
+}
+
 /** The points of a drawing that can sit on a face's rim: a line's points, a rectangle's corners. */
 const pinned = (c: SketchCurve): Pt[] => {
-  if (c.kind === 'path') return c.pts
+  if (c.kind === 'path' || c.kind === 'curve') return c.pts
+  if (c.kind === 'arc') return [c.a, c.b]
   if (c.kind !== 'rect') return []
   const x = c.w / 2, y = c.h / 2
   return [{ x: c.x - x, y: c.y - y }, { x: c.x + x, y: c.y + y }, { x: c.x - x, y: c.y + y }, { x: c.x + x, y: c.y - y }]
@@ -205,7 +218,8 @@ function onRim(m: Mesh, face: MeshFace, frame: Frame, f: FeatureOf<'sketch'>): F
     return best
   })
   let curve = c
-  if (c.kind === 'path') curve = { ...c, pts: c.pts.map((p, i) => at[i] ?? p) }
+  if (c.kind === 'path' || c.kind === 'curve') curve = { ...c, pts: c.pts.map((p, i) => at[i] ?? p) }
+  else if (c.kind === 'arc') curve = { ...c, a: at[0] ?? c.a, b: at[1] ?? c.b }
   else if (c.kind === 'rect') {
     const was = pinned(c)
     const pair = at[0] && at[1] ? [at[0], at[1]] : at[2] && at[3] ? [at[2], at[3]] : null

@@ -3342,3 +3342,62 @@ kbd {
   flex: 1;
   white-space: nowrap;
 }
+
+.sketch-bar {
+  position: absolute;
+  z-index: 4;
+  left: 50%;
+  top: 44px;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100% - 130px);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 4px 6px;
+  background: rgba(43, 42, 40, 0.94);
+  border-radius: 10px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
+}
+.sketch-bar .sketch-on {
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 0 8px;
+  white-space: nowrap;
+}
+.sketch-bar button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  min-width: 46px;
+  padding: 4px 6px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: #eee;
+  font-size: 11px;
+}
+.sketch-bar button svg {
+  width: 18px;
+  height: 18px;
+}
+.sketch-bar button:hover,
+.sketch-bar button.active {
+  background: #4772b3;
+}
+.sketch-bar button.primary {
+  align-self: stretch;
+  justify-content: center;
+  margin-left: 6px;
+  padding: 4px 14px;
+  background: #2f9e5a;
+  font-size: 13px;
+  font-weight: 600;
+}
+.gap-note {
+  color: #b83a24;
+}

@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ObjectFace } from '../../model/types'
 import { fmtIn } from '../../model/units'
-import { edgeEnds, edges, faceAsObjectFace } from '../../mesh/mesh'
+import { gapsOf } from '../../mesh/gaps'
+import { edgeEnds, edges, faceAsObjectFace, faceLabel } from '../../mesh/mesh'
+import { evalModifiers } from '../../mesh/modifiers'
 import { selFrom } from '../../mesh/ops'
 import { loadSolid } from '../../solid/engine'
 import { usePieces } from '../../store/analysis'
@@ -16,7 +18,7 @@ import { makeFormTool, TONE } from './formTool'
 import { Guide } from './Guide'
 import { commandFor, keyText, NAV_HINTS } from './keymap'
 import { AdjustLast, ModelPanel } from './ModelPanel'
-import { filterName, MenuBar, setPoints, ToolShelf, toolHelp, toolName, ViewPopup } from './Menus'
+import { filterName, MenuBar, setPoints, SketchBar, ToolShelf, toolHelp, toolName, ViewPopup } from './Menus'
 import { HelpOverlay, OpSearch } from './ModelHelp'
 import { OpCard } from './OpCard'
 import { opById, viewKey } from './operators'
@@ -24,12 +26,12 @@ import { opById, viewKey } from './operators'
 /** The few commands most worth a click, on the bar above what's selected. */
 function barFor(s: ReturnType<typeof useModel.getState>, open: boolean): [string, string][] {
   if (s.regions.length === 2) return [['pull', 'Push/Pull'], ['loft', 'Loft']]
-  if (s.regions.length) return [['pull', 'Push/Pull'], ['glass-cut', 'Cut the glass'], ['opening', 'Opening']]
-  if (s.curves.length) return [['pull', 'Ridge'], ['glass-cut', 'Cut the glass'], ['to-lead', 'Lead line']]
+  if (s.regions.length) return [['pull', 'Push/Pull'], ['glass-cut', 'Cut the glass'], ['opening', 'Opening'], ...(s.sketch ? [['sk-offset', 'Offset'], ['sk-mirror', 'Mirror']] as [string, string][] : [])]
+  if (s.curves.length) return [['pull', 'Ridge'], ['glass-cut', 'Cut the glass'], ['to-lead', 'Lead line'], ...(s.sketch ? [['sk-offset', 'Offset'], ['sk-mirror', 'Mirror']] as [string, string][] : [])]
   if (s.body !== null) return [['move', 'Move'], ['rotate', 'Turn'], ['mirror', 'Mirror']]
   if (s.selectMode === 'edge') return [['bevel', 'Bevel'], ['seam', 'Seam']]
   if (s.selectMode === 'vert') return [['move', 'Move'], ['merge', 'Merge'], ['connect', 'Connect']]
-  return [['pull', 'Push/Pull'], ['border', 'Border'], open ? ['glass-back', 'Put glass back'] : ['no-glass', 'No glass']]
+  return [...(open || s.sketch || s.sel.faces.length !== 1 ? [] : [['sketch', 'Draw on it'] as [string, string]]), ['pull', 'Push/Pull'], ['border', 'Border'], open ? ['glass-back', 'Put glass back'] : ['no-glass', 'No glass']]
 }
 
 /** What an empty model is framed on: a floor, and room to pull something up from it. */
@@ -94,6 +96,16 @@ export function ModelMode() {
 
   const saved = useMemo(() => (object ? currentMesh() : null), [object])
   const mesh = md.preview ?? saved
+  // drawing on a face: look square at it, and go back to the view from before when it's finished
+  const inSketch = useRef(false)
+  const on = md.sketch && saved ? saved.faces.findIndex((f) => f.id === md.sketch && !f.open) : -1
+  useEffect(() => {
+    if (md.sketch && (on < 0 || !md.edit)) return md.set({ sketch: null })
+    if (!!md.sketch === inSketch.current) return
+    inSketch.current = !!md.sketch
+    setView((v) => ({ ...(md.sketch ? { face: on, keep: true } : { back: true }), n: (v?.n ?? 0) + 1 }))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [md.sketch, on, md.edit])
   // keep the selection valid when the mesh changes under it (undo, a new shape)
   useEffect(() => {
     if (!saved) return
@@ -180,6 +192,11 @@ export function ModelMode() {
     kept.current = { key, faces: now }
     return now
   }, [saved, projectId, refit])
+  useEffect(() => useModel.getState().set({ sketch: null }), [projectId])
+  // with live copies, as it will be made
+  const made = useMemo(() => (mesh ? evalModifiers(mesh, mods) : null), [mesh, mods])
+  const gaps = useMemo(() => (made ? gapsOf(made) : []), [made])
+  const glassCount = made ? made.faces.filter((f) => !f.open).length : 0
   const vp = useMemo(() => {
     const lib = new Map(library.map((g) => [g.id, g]))
     return viewPieces(pieces, (id) => lib.get(assigned.get(id)?.glassId ?? '')?.color ?? null)
@@ -187,7 +204,7 @@ export function ModelMode() {
 
   if (!object || !mesh) return <div className="model-empty">This project isn’t a 3D object.</div>
   const switchMode = (edit: boolean) => {
-    md.set({ edit, tool: 'select', shelfTool: 'select', preview: null, status: '', hints: [], popup: null, session: null })
+    md.set({ edit, tool: 'select', shelfTool: 'select', preview: null, status: '', hints: [], popup: null, session: null, sketch: null })
     if (edit) setDesign('orbit')
   }
   const onKey = (e: React.KeyboardEvent) => {
@@ -262,6 +279,9 @@ export function ModelMode() {
               <span>
                 {fmtIn(size[0], 8)} wide × {fmtIn(size[1], 8)} high × {fmtIn(size[2], 8)} deep
               </span>
+              <span>
+                {glassCount} {glassCount === 1 ? 'piece' : 'pieces'} of glass{gaps.length ? <b className="gap-note"> · {gaps.length} {gaps.length === 1 ? 'opening' : 'openings'} with no glass</b> : ' · no openings'}
+              </span>
               {md.hidden.length > 0 && <span>{md.hidden.length} hidden ({keyText('reveal')} shows)</span>}
             </div>
           )}
@@ -275,6 +295,7 @@ export function ModelMode() {
               <button onClick={() => command('line')}>Lines</button>
             </div>
           )}
+          {on >= 0 && saved && <SketchBar name={faceLabel(saved.faces[on])} />}
           <div className="view-bar model-views" role="toolbar" aria-label="Views">
             <button title={`Fit everything (${keyText('fit')})`} onClick={() => {
               setRefit(refit + 1)
@@ -300,6 +321,7 @@ export function ModelMode() {
             onPick={(f) => !md.edit && set({ pickedFace: f })}
             onHover={(f) => !md.edit && set({ hoverFace: f })}
             view={view}
+            gaps={md.gaps && !md.preview && on < 0 ? gaps : undefined}
             tool={tool}
             digitViews={!md.edit}
             nav={md.nav}

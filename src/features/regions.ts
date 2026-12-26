@@ -4,22 +4,14 @@ import { pointInPolygon } from '../geometry/polygon'
 import { faceVerts } from '../mesh/mesh'
 import { newell, vdot, vsub } from '../mesh/v3'
 import type { Frame, LeadLine, Mesh, Pt, Sketch, SketchCurve } from '../model/types'
+import { curvePoints, isClosedCurve } from './curves'
 import { samePlane, to2, to3 } from './frame'
 import type { RegionRef } from './types'
 
 /** outer and holes both run with the area on their left; curves: which drawings (or 'edge') bound it */
 export type Region = { outer: Pt[]; holes: Pt[][]; area: number; at: Pt; curves: string[]; frame: Frame }
 
-/** A drawn shape's corners (polygons run anticlockwise). */
-export function curvePoints(c: SketchCurve): Pt[] {
-  if (c.kind === 'rect') return [{ x: c.x - c.w / 2, y: c.y - c.h / 2 }, { x: c.x + c.w / 2, y: c.y - c.h / 2 }, { x: c.x + c.w / 2, y: c.y + c.h / 2 }, { x: c.x - c.w / 2, y: c.y + c.h / 2 }]
-  if (c.kind === 'poly') return Array.from({ length: c.sides }, (_, i) => {
-    const a = ((c.turn + (360 * i) / c.sides) * Math.PI) / 180
-    return { x: c.x + c.r * Math.cos(a), y: c.y + c.r * Math.sin(a) }
-  })
-  return c.pts
-}
-export const isClosedCurve = (c: SketchCurve) => c.kind !== 'path' || c.closed
+export { curvePoints, isClosedCurve }
 
 export function curveSegments(c: SketchCurve): [Pt, Pt][] {
   const ps = curvePoints(c)

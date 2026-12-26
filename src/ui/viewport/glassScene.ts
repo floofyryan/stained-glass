@@ -17,7 +17,8 @@ export type ScenePiece = { outer: Pt[]; holes?: Pt[][]; color: string | null }
 export type SceneFace = { net: Pt[]; xyz: V3[]; pieces: ScenePiece[]; lines: Pt[][]; tint?: string | null }
 export type SceneData = { faces: SceneFace[]; lead: number; edge: number; clear?: string }
 
-const CLEAR = '#dfe8ea'
+/** glass with no colour chosen yet: tinted enough to tell from a gap */
+export const CLEAR = '#a5d3de'
 const LIGHT = vnorm([-0.4, 0.7, 0.6])
 
 export type GlassScene = {
@@ -80,12 +81,12 @@ export function createGlassScene(canvas: HTMLCanvasElement): GlassScene | null {
           tris = []
         }
         const col = new Color(p.color ?? d.clear ?? CLEAR)
-        const alpha = p.color ? 0.86 : 0.36
+        const alpha = p.color ? 0.86 : 0.5
         for (const t of tris) {
           pushTri(fp, to3(all[t[0]]), to3(all[t[1]]), to3(all[t[2]]))
           for (let k = 0; k < 3; k++) {
             fc.push(col.r * lit, col.g * lit, col.b * lit, alpha)
-            bc.push(col.r * lit * 0.7, col.g * lit * 0.7, col.b * lit * 0.7, p.color ? 0.55 : 0.3)
+            bc.push(col.r * lit * 0.7, col.g * lit * 0.7, col.b * lit * 0.7, p.color ? 0.55 : 0.4)
           }
         }
       }

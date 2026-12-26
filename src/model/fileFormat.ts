@@ -163,17 +163,31 @@ export function readMesh(v: unknown): Mesh | undefined {
   return out
 }
 
+function readCurve(c: unknown, deep = 0): SketchCurve | null {
+  if (!isObj(c) || deep > 8) return null
+  const at = { x: num(c.x, 0), y: num(c.y, 0) }
+  const sides = Math.round(num(c.sides, 6, 1, 64))
+  const round = num(c.round, 0, 0) > 0 ? { round: num(c.round, 0, 0), sides: Math.min(16, Math.round(num(c.sides, 3, 1))) } : {}
+  const pts = Array.isArray(c.pts) && c.pts.length > 1 && c.pts.every((q) => pt(q)) ? (c.pts.map(pt) as Pt[]) : null
+  const a = pt(c.a), b = pt(c.b)
+  if (c.kind === 'rect') return { kind: 'rect', ...at, w: num(c.w, 1, 0.001), h: num(c.h, 1, 0.001), ...round }
+  if (c.kind === 'poly') return { kind: 'poly', ...at, r: num(c.r, 1, 0.001), sides: Math.max(3, sides), turn: num(c.turn, 0) }
+  if (c.kind === 'path') return pts && { kind: 'path', pts, closed: c.closed === true, ...round }
+  if (c.kind === 'curve') return pts && { kind: 'curve', pts, closed: c.closed === true, sides }
+  if (c.kind === 'arc') return a && b && { kind: 'arc', a, b, bulge: num(c.bulge, 0), sides }
+  if (c.kind === 'slot') return a && b && { kind: 'slot', a, b, w: num(c.w, 1, 0.001), sides }
+  if (c.kind === 'offset') {
+    const of = readCurve(c.of, deep + 1)
+    return of && { kind: 'offset', of, d: num(c.d, 0) }
+  }
+  return null
+}
+
 function readSketch(v: unknown): Sketch | null {
   if (!isObj(v) || typeof v.id !== 'string' || !isObj(v.frame) || !isObj(v.curve)) return null
   const [o, u, w, n] = [v.frame.o, v.frame.u, v.frame.v, v.frame.n].map(v3)
   if (!o || !u || !w || !n) return null
-  const c = v.curve
-  const at = { x: num(c.x, 0), y: num(c.y, 0) }
-  const curve: SketchCurve | null =
-    c.kind === 'rect' ? { kind: 'rect', ...at, w: num(c.w, 1, 0.001), h: num(c.h, 1, 0.001) }
-    : c.kind === 'poly' ? { kind: 'poly', ...at, r: num(c.r, 1, 0.001), sides: Math.round(num(c.sides, 6, 3, 64)), turn: num(c.turn, 0) }
-    : c.kind === 'path' && Array.isArray(c.pts) && c.pts.length > 1 && c.pts.every((q) => pt(q)) ? { kind: 'path', pts: c.pts.map(pt) as Pt[], closed: c.closed === true }
-    : null
+  const curve = readCurve(v.curve)
   return curve && { id: v.id, name: str(v.name, 'Drawing').slice(0, 60), frame: { o, u, v: w, n }, curve, ...(v.used === true ? { used: true } : {}), ...(v.guide === true ? { guide: true } : {}) }
 }
 

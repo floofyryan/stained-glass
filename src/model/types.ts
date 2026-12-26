@@ -70,9 +70,18 @@ export type Mesh = { verts: V3[]; faces: MeshFace[]; seams?: string[]; bodies?: 
 export type Frame = { o: V3; u: V3; v: V3; n: V3 }
 /** Something drawn, in inches on its plane. */
 export type SketchCurve =
-  | { kind: 'rect'; x: number; y: number; w: number; h: number }
+  /** round: how far the corners are rounded off, in this many flat sections each */
+  | { kind: 'rect'; x: number; y: number; w: number; h: number; round?: number; sides?: number }
   | { kind: 'poly'; x: number; y: number; r: number; sides: number; turn: number }
-  | { kind: 'path'; pts: Pt[]; closed: boolean }
+  | { kind: 'path'; pts: Pt[]; closed: boolean; round?: number; sides?: number }
+  /** from a to b, standing off the straight line between them by bulge (+ to the left) */
+  | { kind: 'arc'; a: Pt; b: Pt; bulge: number; sides: number }
+  /** a long shape with round ends, whose middles are a and b */
+  | { kind: 'slot'; a: Pt; b: Pt; w: number; sides: number }
+  /** smooth through the points, in this many flat sections between each two */
+  | { kind: 'curve'; pts: Pt[]; closed: boolean; sides: number }
+  /** another shape's lines moved out (+) or in (-) */
+  | { kind: 'offset'; of: SketchCurve; d: number }
 export type Sketch = { id: string; name: string; frame: Frame; curve: SketchCurve; /** already pulled into a solid (hidden, but kept) */ used?: boolean; /** a guide: only for lining things up */ guide?: boolean }
 /** One separate solid of a model. */
 export type Body = { id: string; name: string; hidden?: boolean }

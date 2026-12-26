@@ -51,6 +51,7 @@ export function viewItems(): MenuItem[] {
     'sep',
     { label: 'See and select through', key: keyText('xray'), checked: s.xray, run: () => s.set({ xray: !s.xray }) },
     { label: 'Perspective on or off', key: keyText('ortho'), run: () => viewKey('Numpad5') },
+    { label: 'Mark places with no glass', checked: s.gaps, run: () => s.set({ gaps: !s.gaps }) },
     { label: 'Lengths on the selection', checked: s.measure, run: () => s.set({ measure: !s.measure }), hint: 'Click a length to change it' },
     ...ops('hide', 'reveal'),
     'sep',
@@ -86,9 +87,11 @@ export function selectItems(): MenuItem[] {
 
 /** Everything for making the shape, and the corner-by-corner tools under More. */
 export function shapeItems(): MenuItem[] {
+  const s = md()
   return [
     { heading: 'Draw' },
-    ...ops('line', 'rect', 'circle', 'guide'),
+    ...ops('sketch', 'line', 'curve', 'arc', 'rect', 'circle', 'slot', 'guide', 'trim'),
+    ...(s.regions.length || s.curves.length ? ops('sk-offset', 'sk-mirror', 'sk-mirror-up') : []),
     { heading: 'Form' },
     ...ops('pull', 'move', 'rotate', 'scale', 'loft', 'revolve'),
     { heading: 'Cut and join' },
@@ -127,15 +130,15 @@ export function contextItems(): MenuItem[] {
   const s = md()
   const more: MenuItem[] = ['sep', { label: s.points ? 'Leave Edit points' : 'Edit points…', run: () => setPoints(!s.points) }]
   if (!s.edit) return [{ label: 'Change the shape', key: keyText('design'), run: () => s.set({ edit: true }) }]
-  if (s.regions.length) return [{ heading: s.regions.length > 1 ? 'Drawn areas' : 'Drawn area' }, ...ops('pull', 'glass-cut', 'opening', 'to-lead', ...(s.regions.length === 2 ? ['loft'] : ['revolve'])), 'sep', { label: 'Change the drawing…', run: editDrawing }, { label: 'Delete the drawing', key: keyText('delete'), run: () => command('delete') }]
-  if (s.curves.length) return [{ heading: 'Drawn line' }, { label: 'Lift into a ridge', key: keyText('pull'), run: () => command('pull') }, ...ops('glass-cut', 'to-lead'), 'sep', { label: 'Change the drawing…', run: editDrawing }, { label: 'Delete the drawing', key: keyText('delete'), run: () => command('delete') }]
+  if (s.regions.length) return [{ heading: s.regions.length > 1 ? 'Drawn areas' : 'Drawn area' }, ...ops('pull', 'glass-cut', 'opening', 'to-lead', ...(s.regions.length === 2 ? ['loft'] : ['revolve'])), 'sep', ...ops('sk-offset', 'sk-mirror', 'sk-mirror-up'), { label: 'Change the drawing…', run: editDrawing }, { label: 'Delete the drawing', key: keyText('delete'), run: () => command('delete') }]
+  if (s.curves.length) return [{ heading: 'Drawn line' }, { label: 'Lift into a ridge', key: keyText('pull'), run: () => command('pull') }, ...ops('glass-cut', 'to-lead'), 'sep', ...ops('sk-offset', 'sk-mirror', 'sk-mirror-up'), { label: 'Change the drawing…', run: editDrawing }, { label: 'Delete the drawing', key: keyText('delete'), run: () => command('delete') }]
   if (s.body !== null) return [{ heading: partName(s.body) }, ...ops('move', 'rotate', 'scale', 'sel-to-floor'), 'sep', ...(bodyIds(currentMesh()!).length > 1 ? ops('join', 'cut-away', 'overlap') : []), ...ops('mirror', 'array-radial', 'array-line', 'slice'), 'sep', { label: 'Delete this part', key: keyText('delete'), run: () => command('delete') }]
-  if (!s.sel.verts.length) return [{ heading: 'Draw' }, ...ops('rect', 'circle', 'line'), { label: 'Add a ready-made shape…', key: keyText('add'), run: () => command('add') }, 'sep', ...ops('slice', 'measure', 'select-all'), ...more]
+  if (!s.sel.verts.length) return [{ heading: 'Draw' }, ...ops('rect', 'circle', 'line', 'arc', 'curve', 'slot'), { label: 'Add a ready-made shape…', key: keyText('add'), run: () => command('add') }, 'sep', ...ops('slice', 'measure', 'select-all'), ...more]
   if (s.selectMode === 'vert') return [{ heading: 'Corners' }, ...ops('move', 'scale'), 'sep', ...ops('merge', 'connect', 'bevel-verts', 'fill', 'dissolve-verts'), 'sep', ...ops('select-linked', 'delete'), ...more]
   if (s.selectMode === 'edge') return [{ heading: 'Edges' }, ...ops('bevel', 'move', 'rotate', 'scale'), 'sep', ...ops('loopcut', 'bridge', 'fill', 'seam', 'unseam', 'dissolve-edges'), 'sep', ...ops('select-loop', 'select-ring'), ...more]
   const open = currentMesh()?.faces.some((f) => f.open && s.sel.faces.includes(f.id))
   return [
-    { heading: 'Faces' }, ...ops('pull', 'border', open ? 'glass-back' : 'no-glass', 'bevel'), 'sep', ...ops('move', 'rotate', 'scale'), 'sep', ...ops('mirror', 'array-radial', 'array-line'),
+    { heading: 'Faces' }, ...(open || s.sel.faces.length !== 1 ? [] : ops('sketch')), ...ops('pull', 'border', open ? 'glass-back' : 'no-glass', 'bevel'), 'sep', ...ops('move', 'rotate', 'scale'), 'sep', ...ops('mirror', 'array-radial', 'array-line'),
     'sep', ...ops('triangulate', 'dissolve-faces', 'flatten', 'select-similar'), ...(s.points ? ops('extrude', 'duplicate', 'subdivide', 'flip', 'delete') : []), ...more,
   ]
 }
@@ -485,6 +488,36 @@ const ICONS: Record<EditTool, ReactNode> = {
       <path d="M12 5v14" strokeDasharray="2.5 2" />
     </I>
   ),
+  sketch: (
+    <I>
+      <path d="M3 8l9-4 9 4v9l-9 4-9-4z" />
+      <path d="M8 15l6-6 2 2-6 6H8z" />
+    </I>
+  ),
+  curve: (
+    <I>
+      <path d="M3 17c4-14 7-10 9-5s5 7 9-5" />
+    </I>
+  ),
+  arc: (
+    <I>
+      <path d="M4 18a8 9 0 0 1 16 0" />
+      <circle cx="4" cy="18" r="1.4" />
+      <circle cx="20" cy="18" r="1.4" />
+    </I>
+  ),
+  slot: (
+    <I>
+      <rect x="3" y="8" width="18" height="8" rx="4" />
+    </I>
+  ),
+  trim: (
+    <I>
+      <path d="M12 3v18" />
+      <path d="M3 12h6" />
+      <path d="M15 12h6" strokeDasharray="2 2" />
+    </I>
+  ),
   knife: (
     <I>
       <path d="M3 21l10-10M13 11l6-8 2 2-8 6" />
@@ -492,6 +525,11 @@ const ICONS: Record<EditTool, ReactNode> = {
   ),
 }
 const TOOL_INFO: Record<EditTool, [string, string, string]> = {
+  sketch: ['Draw on a face', 'sketch', 'Click a face. The view turns square to it, and what you draw stays on it.'],
+  curve: ['Smooth curve', 'curve', 'Click points for it to pass through. Enter to finish; the first point closes it.'],
+  arc: ['Arc', 'arc', 'Click its two ends, then how high it goes. ↑ ↓ change how many flat sections.'],
+  slot: ['Slot', 'slot', 'Click the middle of each round end, then how wide.'],
+  trim: ['Trim', 'trim', 'Click a part of a drawn line to take it away, as far as the next line.'],
   select: ['Select', 'Esc', 'Click a face, edge, corner or drawing. Double-click for the whole part.'],
   line: ['Line', 'line', 'Click points on a face. Across a face, it divides it; lift it for a ridge.'],
   rect: ['Rectangle', 'rect', 'Click two corners on a face or the floor, or type 6 Tab 4.'],
@@ -510,12 +548,32 @@ const TOOL_INFO: Record<EditTool, [string, string, string]> = {
   loopcut: ['Loop cut', 'loopcut', 'Point at an edge and click to cut the ring of faces across it.'],
   knife: ['Knife', 'knife', 'Click points on face edges to cut; Enter to finish.'],
 }
-const TOOLS: EditTool[][] = [['select'], ['line', 'rect', 'circle'], ['pull', 'move', 'rotate', 'scale'], ['slice', 'inset', 'combine'], ['measure']]
+const TOOLS: EditTool[][] = [['select'], ['sketch', 'line', 'rect', 'circle'], ['pull', 'move', 'rotate', 'scale'], ['slice', 'inset', 'combine'], ['measure']]
 const POINT_TOOLS: EditTool[] = ['bevel', 'extrude', 'loopcut', 'knife', 'cursor']
 const keyOf = (t: EditTool) => (t === 'select' ? 'Esc' : (keyText(TOOL_INFO[t][1]) ?? ''))
 
 export const toolName = (t: EditTool) => TOOL_INFO[t][0]
 export const toolHelp = (t: EditTool) => TOOL_INFO[t][2]
+
+const SKETCH_TOOLS: EditTool[] = ['line', 'curve', 'arc', 'rect', 'circle', 'slot', 'trim', 'select']
+/** Along the top while drawing on a face: everything to draw with, and the way out. */
+export function SketchBar({ name }: { name: string }) {
+  const tool = useModel((s) => s.tool)
+  return (
+    <div className="sketch-bar" role="toolbar" aria-label="Drawing on a face">
+      <span className="sketch-on">Drawing on {name}</span>
+      {SKETCH_TOOLS.map((t) => (
+        <button key={t} className={tool === t ? 'active' : ''} aria-pressed={tool === t} title={`${TOOL_INFO[t][2]}${keyOf(t) ? ` (${keyOf(t)})` : ''}`} onClick={() => (t === 'select' ? md().set({ tool: 'select', shelfTool: 'select', hints: [], status: '' }) : command(t))}>
+          {ICONS[t]}
+          <span>{t === 'select' ? 'Pick' : t === 'circle' ? 'Circle' : t === 'curve' ? 'Curve' : TOOL_INFO[t][0]}</span>
+        </button>
+      ))}
+      <button className="primary" title={`Go back to the shape (${keyText('sketch')})`} onClick={() => command('sketch-done')}>
+        Finish
+      </button>
+    </div>
+  )
+}
 
 export function ToolShelf() {
   const tool = useModel((s) => s.tool)
@@ -540,6 +598,7 @@ export function ToolShelf() {
       data-gap={gap ? '' : undefined}
       onClick={() => {
         // with something selected these start at once on it from the keys; from the toolbar they wait for a drag
+        if (t === 'sketch') return command('sketch')
         md().set({ tool: t, shelfTool: t, session: null, preview: null, hints: [], status: '' })
         document.querySelector<HTMLCanvasElement>('.model-viewport .viewer3d-canvas')?.focus()
       }}

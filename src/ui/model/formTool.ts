@@ -5,6 +5,7 @@
  * the card by the pointer, typing and dragging all change the same settings.
  */
 import { findRegion, isClosedCurve, refRegion, segmentsIn, type Region } from '../../features/regions'
+import { curvePoints, trimAt } from '../../features/curves'
 import { samePlane, to2, to3 } from '../../features/frame'
 import { bodyId, bodyIds, refFace } from '../../features/refs'
 import type { Feature, FeatureBody, FeatureOf, RegionRef } from '../../features/types'
@@ -19,7 +20,7 @@ import { begin, cancel, change, closeCard, confirm, make, typeKey } from '../../
 import { useStore } from '../../store/store'
 import type { ViewCtx, ViewTool } from '../viewport/types'
 import { hideFaces, makeEditTool, revealAll } from './editTool'
-import { bevelEdges, combineParts, facesChosen, remove, selectBody } from './formOps'
+import { bevelEdges, combineParts, facesChosen, pickDrawn, remove, selectBody } from './formOps'
 import { commandFor } from './keymap'
 import { opById, setGuides } from './operators'
 import { drawnRegions, facePlane, ippAt, neatStep, onPlane, openPlane, pickCurve, pickRegion, segDist, snapTo, type Plane, type ShownRegion, type Snap } from './tools/plane'
@@ -40,8 +41,13 @@ export const TONE: Record<string, string> = { join: '#3d7fd6', cut: '#d23c3c', i
 const PICK = '#e08a14'
 const LINE = '#1f6fd0'
 
-type DrawKind = 'line' | 'rect' | 'circle' | 'slice'
-const DRAWS: EditTool[] = ['line', 'rect', 'circle', 'slice']
+type DrawKind = 'line' | 'rect' | 'circle' | 'slice' | 'arc' | 'curve' | 'slot'
+const DRAWS: EditTool[] = ['line', 'rect', 'circle', 'slice', 'arc', 'curve', 'slot']
+/** Drawn point by point. (An arc and a slot are, until their two ends are set.) */
+const POINTWISE: EditTool[] = ['line', 'slice', 'arc', 'curve', 'slot']
+const TWO_ENDS: EditTool[] = ['arc', 'slot']
+/** What can be done without leaving the face being drawn on. */
+const LEAVES: string[] = ['pull', 'move', 'rotate', 'scale', 'border', 'bevel', 'combine', 'slice', 'design', 'add', 'loopcut', 'knife', 'duplicate', 'bevel-verts']
 /** Tools where a drag on the model works on what's under the pointer. */
 const PRESS: EditTool[] = ['pull', 'inset', 'bevel']
 
@@ -63,6 +69,8 @@ type Lead = {
 type Target = { faces: string[]; regions: RegionRef[]; curve: string | null }
 
 let sidesUsed = 8
+let flatsUsed = 6
+let perSpan = 4
 let keepUsed: FeatureOf<'slice'>['keep'] = 'seam'
 /** The next lines drawn are guides. */
 let guides = false
@@ -92,7 +100,12 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
   let start: { p: Pt; centred: boolean } | null = null
   let path: Pt[] = []
   let typed = ''
-  let sizes: { w?: number; h?: number; dia?: number } = {}
+  /** the two ends of the arc or slot being drawn */
+  let ends: [Pt, Pt] | null = null
+  let sizes: { w?: number; h?: number; dia?: number; bulge?: number } = {}
+  /** the last thing drawn on the face, picked when you finish */
+  let drew: string | null = null
+  let trimming: { sketch: Sketch; at: Pt; gone: Pt[] } | null = null
   // measuring and joining
   let marks: Mark[] = []
   let markHover: Mark | null = null
@@ -291,6 +304,7 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
   const drawing = () => !!start || !!path.length
   const stopDrawing = () => {
     start = null
+    ends = null
     path = []
     typed = ''
     sizes = {}
@@ -301,6 +315,8 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
   }
   /** The plane to draw on: the one in use, the one held with Shift, the face under the pointer, or the floor. */
   function planeAt(ctx: ViewCtx, m: Mesh): Plane {
+    const mine = md().sketch ? m.faces.findIndex((x) => x.id === md().sketch) : -1
+    if (mine >= 0) return facePlane(m, mine)
     if (held) return held
     const on = began && Math.hypot(q.x - began.q.x, q.y - began.q.y) < 3 ? m.faces.findIndex((x) => x.id === began!.face && !x.open) : -1
     if (on >= 0) return facePlane(m, on)
@@ -318,7 +334,7 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
   /** Started on an edge or corner two faces share: draw on the one the pointer goes to. */
   function changeFace(ctx: ViewCtx, m: Mesh) {
     const from = start?.p ?? (path.length === 1 ? path[0] : null)
-    if (held || !plane || !from || sizes.w !== undefined || sizes.h !== undefined) return
+    if (held || ends || md().sketch || !plane || !from || sizes.w !== undefined || sizes.h !== undefined) return
     const i = base.pickFace(ctx, q)
     if (i === null || !ctx.faces[i]?.facing || m.faces[i].open || m.faces[i].id === plane.on?.id) return
     const next = facePlane(m, i)
@@ -336,13 +352,21 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
     else changeFace(ctx, m)
     if (!plane) return
     const from = path[path.length - 1] ?? start?.p ?? null
-    snap = snapTo(ctx, m, plane.frame, q, { from: md().tool === 'line' || md().tool === 'slice' ? from : null, own: path, lock: lock && from ? lock : null, free })
+    snap = snapTo(ctx, m, plane.frame, q, { from: POINTWISE.includes(md().tool) && !start ? from : null, own: path, lock: lock && from ? lock : null, free })
   }
   const sketchOf = (curve: SketchCurve): FeatureBody => ({ kind: 'sketch', on: plane!.on, sketch: { name: 'Drawing', frame: plane!.frame, curve, ...(guides ? { guide: true } : {}) } })
 
   /** The rectangle or circle for where the pointer is, keeping any sizes typed. */
   function shapeNow(centred: boolean): SketchCurve {
     const a = start!.p, p = snap?.p ?? a
+    if (ends) {
+      const [e, f] = ends
+      const l = Math.hypot(f.x - e.x, f.y - e.y)
+      // how far the pointer is off the line between the ends, + to its left
+      const off = ((f.x - e.x) * (p.y - e.y) - (f.y - e.y) * (p.x - e.x)) / l
+      if (md().tool === 'slot') return { kind: 'slot', a: e, b: f, w: sizes.w ?? Math.max(1e-3, Math.abs(off) * 2), sides: flatsUsed }
+      return { kind: 'arc', a: e, b: f, bulge: sizes.bulge !== undefined ? (off < 0 ? -1 : 1) * Math.abs(sizes.bulge) : off, sides: flatsUsed }
+    }
     if (md().tool === 'circle') return { kind: 'poly', x: a.x, y: a.y, r: (sizes.dia ?? 0) / 2 || Math.max(1e-3, Math.hypot(p.x - a.x, p.y - a.y)), sides: sidesUsed, turn: sidesUsed % 2 ? 90 : 180 / sidesUsed }
     const k = centred ? 2 : 1
     const dx = p.x - a.x, dy = p.y - a.y
@@ -359,12 +383,22 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
     begin(sketchOf(shapeNow(centred)))
     md().set({ hints: md().tool === 'rect' ? [['Click / Enter', 'done'], ['6 Tab 4', 'type sizes'], ['Ctrl', centred ? 'from a corner' : 'from the middle'], ['Esc', 'cancel']] : [['Click / Enter', 'done'], ['0–9', 'type the width'], ['↑ ↓', `sides (${sidesUsed})`], ['Esc', 'cancel']] })
   }
+  function beginEnds(a: Pt, b: Pt) {
+    ends = [a, b]
+    path = []
+    typed = ''
+    lock = null
+    start = { p: a, centred: false }
+    begin(sketchOf(shapeNow(false)))
+    md().set({ hints: [['Click / Enter', 'done'], ['0–9', md().tool === 'arc' ? 'type how high' : 'type the width'], ['↑ ↓', `flat sections (${flatsUsed})`], ['Esc', 'cancel']] })
+  }
   function endShape() {
     const f = md().session?.feature
-    const small = f?.kind === 'sketch' && ((f.sketch.curve.kind === 'rect' && (f.sketch.curve.w < 0.02 || f.sketch.curve.h < 0.02)) || (f.sketch.curve.kind === 'poly' && f.sketch.curve.r < 0.02))
+    const small = f?.kind === 'sketch' && ((f.sketch.curve.kind === 'rect' && (f.sketch.curve.w < 0.02 || f.sketch.curve.h < 0.02)) || (f.sketch.curve.kind === 'poly' && f.sketch.curve.r < 0.02) || (f.sketch.curve.kind === 'slot' && f.sketch.curve.w < 0.02))
     const wasGuide = guides
     const ok = !small && confirm()
     start = null
+    ends = null
     sizes = {}
     lock = null
     held = null
@@ -372,22 +406,46 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
     guides = false
     pickDrawing(wasGuide)
   }
-  /** After drawing: the new area is picked, ready to pull. */
-  function pickDrawing(guide: boolean) {
+  /** Turn to a face and stay on it: everything drawn until Finish goes there. */
+  function enterSketch(id: string) {
+    leaveTool()
+    closeCard()
+    drew = null
+    md().set({ sketch: id, sel: noSel(), body: null, filter: 'auto' })
+    pickTool('rect')
+  }
+  /** Back to the shape, with what was drawn last ready to pull. */
+  function finishSketch() {
+    if (path.length > 1 && ['line', 'curve'].includes(md().tool)) endLine(false)
+    if (drawing()) stopDrawing()
+    guides = false
+    trimming = null
+    const left = nothing()
+    closeCard()
+    md().set({ sketch: null, tool: 'select', shelfTool: 'select', hints: [], status: '' })
+    if (left && drew) pickDrawing(false, drew)
+    drew = null
+  }
+  /** After drawing: the new area is picked, ready to pull. While you're drawing on a face, the tool stays in hand. */
+  function pickDrawing(guide: boolean, key = md().session?.feature.key) {
     const m = currentMesh()
-    const key = md().session?.feature.key
-    if (!m || !key) return
-    const all = drawnRegions(m).filter((r) => r.curves.includes(key)).sort((a, b) => a.area - b.area)
-    const s = m.sketches?.find((x) => x.id === key)
-    const closed = s && isClosedCurve(s.curve)
-    const ring = closed ? segmentsIn(s.frame, s).map(([a]) => a) : []
-    const mine = all.filter((r) => pointInPolygon(to2(s!.frame, to3(r.frame, r.at)), ring))
-    md().set({ tool: 'select', shelfTool: 'select', sel: noSel(), body: null, regions: closed && mine.length ? [refRegion(mine[0], m.sketches!)] : [], curves: closed || guide ? [] : [key], hints: [] })
+    if (!m || !key || !m.sketches?.some((x) => x.id === key && !x.used)) return
+    if (md().sketch) {
+      if (!guide) drew = key
+      return md().set({ sel: noSel(), body: null, hints: [], status: '' })
+    }
+    pickDrawn([key])
+    md().set({ tool: 'select', shelfTool: 'select', hints: [] })
   }
 
   function addPoint(m: Mesh, p: Pt) {
     const first = path[0], last = path[path.length - 1]
-    if (last && Math.hypot(p.x - last.x, p.y - last.y) < 1e-4) return endLine(false)
+    if (last && Math.hypot(p.x - last.x, p.y - last.y) < 1e-4) return TWO_ENDS.includes(md().tool) ? undefined : endLine(false)
+    if (TWO_ENDS.includes(md().tool)) {
+      if (last) beginEnds(last, p)
+      else path = [p]
+      return
+    }
     if (md().tool === 'slice') {
       if (!last) {
         path = [p]
@@ -400,7 +458,7 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
     typed = ''
     lock = null
     // a line from one edge of a face to another is finished: it divides the face
-    if (path.length > 1 && plane?.on && onRim(m, path[0]) && onRim(m, p)) return endLine(false)
+    if (md().tool === 'line' && path.length > 1 && plane?.on && onRim(m, path[0]) && onRim(m, p)) return endLine(false)
   }
   const onRim = (m: Mesh, p: Pt, pl = plane) => {
     const face = m.faces.find((f) => f.id === pl?.on?.id)
@@ -416,9 +474,9 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
     lock = null
     held = null
     md().set({ hints: [] })
-    if (pts.length < 2) return
+    if (pts.length < 2 || TWO_ENDS.includes(md().tool)) return
     const wasGuide = guides
-    if (make(sketchOf({ kind: 'path', pts, closed }))) {
+    if (make(sketchOf(md().tool === 'curve' ? { kind: 'curve', pts, closed, sides: perSpan } : { kind: 'path', pts, closed }))) {
       guides = false
       pickDrawing(wasGuide)
     }
@@ -462,13 +520,18 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
         reshape(false)
         return true
       }
+      if (ends && (k === 'ArrowUp' || k === 'ArrowDown')) {
+        flatsUsed = Math.max(1, Math.min(32, flatsUsed + (k === 'ArrowUp' ? 1 : -1)))
+        reshape(false)
+        return true
+      }
       const to = k === 'ArrowLeft' || k === 'ArrowRight' ? 'u' : 'v'
       lock = lock === to ? null : to
       aim(ctx, m, false)
       return true
     }
     const digit = /^(Digit|Numpad)[0-9]$/.test(k) || ((k === 'Period' || k === 'NumpadDecimal') && drawing())
-    if (t === 'line' || t === 'slice') {
+    if (POINTWISE.includes(t) && !start) {
       if (!path.length || e.ctrlKey || e.metaKey) return false
       if (k === 'Enter' || k === 'NumpadEnter') {
         const p = typedPoint()
@@ -521,6 +584,12 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
     } else if (c.kind === 'poly' && now.kind === 'poly') {
       if (Math.abs(c.r - now.r) > 1e-9) sizes.dia = c.r * 2
       sidesUsed = c.sides
+    } else if (c.kind === 'arc' && now.kind === 'arc') {
+      if (Math.abs(Math.abs(c.bulge) - Math.abs(now.bulge)) > 1e-9) sizes.bulge = c.bulge
+      flatsUsed = c.sides
+    } else if (c.kind === 'slot' && now.kind === 'slot') {
+      if (Math.abs(c.w - now.w) > 1e-9) sizes.w = c.w
+      flatsUsed = c.sides
     }
     reshape(false)
   }
@@ -586,10 +655,11 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
 
   function exec(id: string): boolean {
     // going on to something else keeps the line drawn so far
-    if (path.length > 1 && md().tool === 'line' && !['undo', 'redo', 'fit', 'frame', 'front', 'side', 'top', 'ortho', 'xray', 'views'].includes(id)) endLine(false)
+    if (path.length > 1 && ['line', 'curve'].includes(md().tool) && !['undo', 'redo', 'fit', 'frame', 'front', 'side', 'top', 'ortho', 'xray', 'views'].includes(id)) endLine(false)
     const m = currentMesh()
     const ctx = ctxNow
     if (!m || !ctx) return false
+    if (md().sketch && LEAVES.includes(id) && !(id === 'rotate' && nothing())) finishSketch()
     const s = md()
     const move = (code: string): boolean => {
       closeCard()
@@ -602,7 +672,18 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
       return base.start(code, ctx)
     }
     switch (id) {
-      case 'line': case 'rect': case 'circle': case 'slice': case 'measure':
+      case 'sketch': {
+        if (s.sketch) return finishSketch(), true
+        const on = m.faces.filter((f) => facesChosen().includes(f.id) && !f.open)
+        if (on.length === 1 && s.body === null) return enterSketch(on[0].id), true
+        if (!m.faces.some((f) => !f.open)) return exec('rect')
+        pickTool('sketch')
+        return true
+      }
+      case 'sketch-done':
+        finishSketch()
+        return true
+      case 'line': case 'rect': case 'circle': case 'slice': case 'measure': case 'arc': case 'curve': case 'slot': case 'trim':
         guides = false
         pickTool(id)
         return true
@@ -692,6 +773,7 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
     toast(`Select something to repeat “${last.label}” on.`)
   }
   function leaveTool() {
+    trimming = null
     if (lead) drop()
     if (drawing()) stopDrawing()
     guides = false
@@ -738,18 +820,27 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
     else md().set({ selectMode: 'face', sel: selFrom(m, 'face', { faces: t.faces }) })
   }
 
+  /** The part of a drawing that trimming would take from under the pointer. */
+  const aimTrim = (ctx: ViewCtx, m: Mesh) => {
+    trimming = null
+    const sk = pickCurve(ctx, m, q, md().sketch ? null : (ctx.hit(q)?.xyz ?? null), 12)
+    const at = sk && onPlane(ctx, sk.frame, q)
+    if (sk && at) trimming = { sketch: sk, at, gone: trimAt(m, sk, at).gone }
+  }
+
   const tool: ViewTool = {
     cursor: () => {
       const t = md().tool
       if (lead) return 'ns-resize'
       if (DRAWS.includes(t) || t === 'measure') return 'crosshair'
+      if (t === 'sketch' || t === 'trim') return 'pointer'
       if (arrow && segDist(q, arrow.a, arrow.b) < 9) return 'ns-resize'
       if (PRESS.includes(t) || t === 'combine') return 'pointer'
       return base.cursor?.() ?? 'default'
     },
     focusFace: () => {
       const m = working()
-      const id = plane?.on?.id && DRAWS.includes(md().tool) ? plane.on.id : facesChosen()[0]
+      const id = md().sketch ?? (plane?.on?.id && DRAWS.includes(md().tool) ? plane.on.id : facesChosen()[0])
       const i = m && id ? m.faces.findIndex((f) => f.id === id) : -1
       return i >= 0 ? i : null
     },
@@ -811,16 +902,34 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
           return true
         }
       }
+      if (t === 'sketch') {
+        const f = base.pickFace(ctx, q)
+        if (f === null || !m.faces[f] || m.faces[f].open) return toast('Click a face with glass to draw on it. To draw on the floor, choose a drawing tool instead.'), true
+        enterSketch(m.faces[f].id)
+        return true
+      }
+      if (t === 'trim') {
+        aimTrim(ctx, m)
+        if (!trimming) return toast('Click a line you’ve drawn.'), true
+        const hit = trimming as NonNullable<typeof trimming>
+        trimming = null
+        if (make({ kind: 'trim', sketch: hit.sketch.id, at: hit.at })) {
+          if (md().sketch) drew = md().session!.feature.key
+          md().set({ session: null, sel: noSel(), body: null })
+        }
+        return true
+      }
       if (DRAWS.includes(t)) {
         aim(ctx, m, false)
         if (!snap || !plane) return toast('That plane is edge-on from here: turn the view a little.'), true
-        if (t === 'line' || t === 'slice') {
+        if (POINTWISE.includes(t) && !start) {
+          if (!path.length) closeCard()
           const dbl = lastClick && performance.now() - lastClick.t < 350 && Math.hypot(q.x - lastClick.q.x, q.y - lastClick.q.y) < 5
           lastClick = { t: performance.now(), q }
-          if (dbl && path.length) endLine(false)
+          if (dbl && path.length && !TWO_ENDS.includes(t)) endLine(false)
           else addPoint(m, typedPoint() ?? snap.p)
           press = path.length === 1 ? { q, what: 'empty' } : null
-          if (path.length) md().set({ hints: t === 'slice' ? [['Click', 'where the cut goes to'], ['← → ↑ ↓', 'keep straight'], ['Esc', 'cancel']] : [['Click', 'next point'], ['0–9 Enter', 'type a length'], ['← → ↑ ↓', 'keep straight'], ['First point', 'close it'], ['Enter', 'stop here'], ['Backspace', 'back a point']] })
+          if (path.length) md().set({ hints: TWO_ENDS.includes(t) ? [['Click', 'the other end'], ['0–9 Enter', 'type a length'], ['← → ↑ ↓', 'keep straight'], ['Esc', 'cancel']] : t === 'slice' ? [['Click', 'where the cut goes to'], ['← → ↑ ↓', 'keep straight'], ['Esc', 'cancel']] : [['Click', 'next point'], ['0–9 Enter', 'type a length'], ['← → ↑ ↓', 'keep straight'], ['First point', 'close it'], ['Enter', 'stop here'], ['Backspace', 'back a point']] })
         } else if (!start) {
           closeCard()
           beginShape(snap.p, snap.label === 'centre' && t === 'rect')
@@ -915,6 +1024,10 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
         aim(ctx, m, false)
         if (start) reshape(p.ctrl)
         md().set({ status: snap?.label ? `${snap.label}` : '' })
+        return true
+      }
+      if (t === 'trim') {
+        aimTrim(ctx, m)
         return true
       }
       if (t === 'measure') {
@@ -1034,6 +1147,7 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
         else if (marks.length) (marks = []), s.set({ status: '' })
         else if (!nothing()) s.set({ sel: noSel() })
         else if (s.tool !== 'select') pickTool('select')
+        else if (s.sketch) finishSketch()
         else if (s.filter !== 'auto') s.set({ filter: 'auto' })
         else return false
         firstPart = null
@@ -1086,6 +1200,37 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
       const s = md()
       const t = s.tool
       const session = s.session
+      // on a face being drawn on: a grid, and everything else steps back
+      const page = s.sketch ? m.faces.findIndex((x) => x.id === s.sketch) : -1
+      if (page >= 0 && seen(facePlane(m, page).frame)) {
+        const F = facePlane(m, page).frame
+        const ring = faceVerts(m, m.faces[page])
+        g.beginPath()
+        g.rect(0, 0, ctx.w * dpr, ctx.h * dpr)
+        poly(ring)
+        g.fillStyle = 'rgba(248,246,241,0.62)'
+        g.fill('evenodd')
+        g.save()
+        g.beginPath()
+        poly(ring)
+        g.clip()
+        const p2 = ring.map((p) => to2(F, p))
+        const X = Math.max(...p2.map((p) => Math.abs(p.x))), Y = Math.max(...p2.map((p) => Math.abs(p.y)))
+        const px = 1 / ippAt(ctx, F.o)
+        const every = [0.25, 0.5, 1, 2, 6, 12].find((x) => x * px > 14) ?? 24
+        for (let i = -Math.floor(X / every); i <= X / every; i++) stroke([to3(F, { x: i * every, y: -Y }), to3(F, { x: i * every, y: Y })], i ? 'rgba(40,70,110,0.16)' : 'rgba(40,70,110,0.42)', 1)
+        for (let i = -Math.floor(Y / every); i <= Y / every; i++) stroke([to3(F, { x: -X, y: i * every }), to3(F, { x: X, y: i * every })], i ? 'rgba(40,70,110,0.16)' : 'rgba(40,70,110,0.42)', 1)
+        g.restore()
+        stroke(ring, LINE, 2.4, undefined, true)
+      }
+      // choosing a face to draw on
+      if (t === 'sketch' && hoverFace !== null && m.faces[hoverFace] && !m.faces[hoverFace].open) {
+        g.beginPath()
+        poly(faceVerts(m, m.faces[hoverFace]))
+        g.fillStyle = 'rgba(61,127,214,0.3)'
+        g.fill()
+        stroke(faceVerts(m, m.faces[hoverFace]), LINE, 3, undefined, true)
+      }
       // the floor, when there's nothing on it or you're drawing on it
       const floor = !m.faces.length || (DRAWS.includes(t) && plane && !plane.on && Math.abs(plane.frame.n[1]) > 0.9)
       if (floor) {
@@ -1098,8 +1243,6 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
           stroke([[-R, lift, i], [R, lift, i]], main ? 'rgba(217,83,79,0.45)' : 'rgba(90,85,75,0.16)', main ? 1.4 : 1)
         }
       }
-      // openings
-      for (const f of m.faces) if (f.open) stroke(faceVerts(m, f), 'rgba(90,85,75,0.7)', 1.2, [5, 4], true)
       base.draw?.(g, ctx)
 
       // drawings
@@ -1113,6 +1256,11 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
         if (sk.used || !seen(sk.frame)) continue
         const on = s.curves.includes(sk.id), hot = hoverCurve?.id === sk.id
         for (const [a, b] of segmentsIn(sk.frame, sk)) stroke([to3(sk.frame, a), to3(sk.frame, b)], on ? PICK : hot ? '#3d9bff' : sk.guide ? 'rgba(138,79,199,0.8)' : LINE, on || hot ? 3.2 : 2, sk.guide ? [7, 5] : undefined)
+      }
+
+      if (t === 'trim' && trimming) {
+        const { gone, sketch } = trimming
+        stroke(gone.map((p) => to3(sketch.frame, p)), TONE.cut, 4)
       }
 
       // the step in progress: what's being taken away is outlined
@@ -1175,7 +1323,8 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
         const F = plane.frame
         const next = typedPoint() ?? snap?.p
         if (path.length) {
-          stroke([...path, ...(next ? [next] : [])].map((p) => to3(F, p)), t === 'slice' ? TONE.cut : guides ? '#8a4fc7' : LINE, 2.4, t === 'slice' || guides ? [7, 5] : undefined)
+          const drawn = [...path, ...(next ? [next] : [])]
+          stroke((t === 'curve' ? curvePoints({ kind: 'curve', pts: drawn, closed: false, sides: perSpan }) : drawn).map((p) => to3(F, p)), t === 'slice' ? TONE.cut : guides ? '#8a4fc7' : LINE, 2.4, t === 'slice' || guides ? [7, 5] : undefined)
           for (const p of path) dot(g, S(to3(F, p)), 3.6 * dpr, LINE)
           if (next) {
             const last = path[path.length - 1]
@@ -1198,6 +1347,9 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
           } else if (c.kind === 'poly') {
             const at = S(to3(F, { x: c.x, y: c.y }))
             tag(g, `${fmt(c.r * 2)} · ${c.sides} sides`, at.x, at.y, dpr)
+          } else if (c.kind === 'arc' || c.kind === 'slot') {
+            const at = S(to3(F, { x: (c.a.x + c.b.x) / 2, y: (c.a.y + c.b.y) / 2 }))
+            tag(g, c.kind === 'arc' ? `${fmt(Math.abs(c.bulge))} high` : `${fmt(c.w)} wide`, at.x, at.y, dpr)
           }
         }
       }

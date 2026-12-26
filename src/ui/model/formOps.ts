@@ -4,14 +4,17 @@
  */
 import { featureName } from '../../features/describe'
 import { bodyId, bodyIds, bodyName, refEdge, refFace } from '../../features/refs'
-import { segmentsIn } from '../../features/regions'
-import { faceFrame, to3 } from '../../features/frame'
-import type { FeatureBody } from '../../features/types'
+import { curvePoints, isClosedCurve, mirrorCurve } from '../../features/curves'
+import { facesInPlane, refRegion, segmentsIn } from '../../features/regions'
+import { faceFrame, to2, to3 } from '../../features/frame'
+import { pointInPolygon } from '../../geometry/polygon'
+import { drawnRegions } from './tools/plane'
+import type { FeatureBody, RegionRef } from '../../features/types'
 import { basisIdx } from '../../geometry/object3d'
 import { edgeEnds, edges, faceVerts, meshBounds } from '../../mesh/mesh'
 import { edgesOfVerts, moveVerts, noSel, selFrom } from '../../mesh/ops'
 import { newell, vadd, vdist, vdot, vnorm, vscale, vsub } from '../../mesh/v3'
-import type { LeadLine, Mesh, Pt, V3 } from '../../model/types'
+import type { LeadLine, Mesh, Pt, Sketch, SketchCurve, V3 } from '../../model/types'
 import { commitMesh, currentMesh, useModel } from '../../store/model'
 import { begin, make } from '../../store/session'
 import { newLineId, useStore } from '../../store/store'
@@ -42,6 +45,58 @@ export function selectBody(id: string | null) {
 
 /** Lines or areas picked, as the drawings they come from. */
 const drawings = () => [...new Set([...md().curves, ...md().regions.flatMap((r) => r.curves)])].filter((c) => c !== 'edge')
+
+/** Select drawings: the area inside each closed one, ready to pull, or the lines. */
+export function pickDrawn(keys: string[]) {
+  const m = currentMesh()
+  if (!m) return
+  const regions: RegionRef[] = [], curves: string[] = []
+  for (const key of keys) {
+    const s = m.sketches?.find((x) => x.id === key)
+    if (!s) continue
+    const ring = isClosedCurve(s.curve) && !s.guide ? curvePoints(s.curve) : []
+    const mine = drawnRegions(m).filter((r) => r.curves.includes(key) && pointInPolygon(to2(s.frame, to3(r.frame, r.at)), ring)).sort((a, b) => a.area - b.area)
+    if (mine.length) regions.push(refRegion(mine[0], m.sketches!))
+    else curves.push(key)
+  }
+  md().set({ sel: noSel(), body: null, regions, curves: regions.length ? [] : curves })
+}
+const picked = () => {
+  const ids = drawings()
+  const list = (currentMesh()?.sketches ?? []).filter((s) => ids.includes(s.id))
+  if (!list.length) toast('Pick something you’ve drawn first.')
+  return list
+}
+/** The face a drawing lies on, if it was drawn from its middle. */
+const faceUnder = (m: Mesh, s: Sketch) => {
+  const i = facesInPlane(m, s.frame).find((i) => vdist(faceFrame(m, m.faces[i]).o, s.frame.o) < 1e-3)
+  return i === undefined ? null : refFace(m, m.faces[i])
+}
+const redraw = (s: Sketch, curve: SketchCurve) => {
+  const ok = make({ kind: 'sketch', on: faceUnder(currentMesh()!, s), sketch: { name: s.name, frame: s.frame, curve, ...(s.guide ? { guide: true } : {}) } })
+  return ok ? md().session!.feature.key : null
+}
+/** The same outline inside itself (or a line beside itself); the card changes how far. */
+export function offsetDrawing() {
+  const list = picked()
+  const keys = list.map((s) => {
+    const ps = curvePoints(s.curve)
+    const size = Math.min(...(['x', 'y'] as const).map((k) => Math.max(...ps.map((p) => p[k])) - Math.min(...ps.map((p) => p[k]))))
+    const d = isClosedCurve(s.curve) ? -Math.min(0.5, Math.max(1 / 16, Math.round(size) / 8)) : 0.5
+    return redraw(s, { kind: 'offset', of: s.curve, d })
+  }).filter((k): k is string => !!k)
+  if (keys.length) pickDrawn(keys)
+}
+export function mirrorDrawing(way: 'x' | 'y') {
+  const list = picked()
+  const keys = list.map((s) => {
+    const curve = mirrorCurve(s.curve, way)
+    const a = curvePoints(s.curve), b = curvePoints(curve)
+    if (b.every((p) => a.some((q) => Math.hypot(p.x - q.x, p.y - q.y) < 1e-3))) return toast('That already looks the same both ways: it’s on the middle of the face.'), null
+    return redraw(s, curve)
+  }).filter((k): k is string => !!k)
+  if (keys.length) md().set({ session: null }), pickDrawn([...list.map((s) => s.id), ...keys])
+}
 
 export function glassCut() {
   const s = md()
