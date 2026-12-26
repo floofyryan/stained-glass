@@ -19,9 +19,40 @@ Open the address Vite prints (usually http://localhost:5173).
 Other scripts: `npm test` (geometry and print tests), `npm run typecheck`,
 `npm run build`.
 
+## The Model step (3D objects)
+
+Every 3D project starts in **Model**, a full-size 3D view that works like
+Blender. Every face is one flat piece of glass.
+
+- **Object mode**: orbit (middle-drag or drag the axis ball), pan (Shift-drag),
+  zoom (scroll or pinch); G / R / S move, turn and scale the whole object; draw
+  lead, erase and paint glass straight onto the 3D surface (D / X / P).
+- **Edit mode** (Tab): select corners, edges or faces (1 / 2 / 3), click,
+  Shift-click, box-drag, Alt-click for a loop, A / Alt+A / Ctrl+I, L, Ctrl ±.
+  G / R / S then X / Y / Z locks an axis and a typed number gives an exact
+  value; hold Ctrl to snap. Extrude (E), inset (I), bevel (Ctrl+B), loop cut
+  (Ctrl+R), knife (K), connect (J), fill (F), merge (M), delete (X), duplicate
+  (Shift+D), seams (Ctrl+E), triangulate (Ctrl+T), flip and recalculate
+  normals, mirror, repeat round or in a row.
+- **Adjust last operation**: change the distance, width or count after the fact.
+- **Glass check**: bent faces (washed red), pieces too big for your largest
+  sheet, tiny or sliver pieces, joints too sharp to solder, open rims, with
+  *Make every face flat* and *Split bent faces into triangles* fixes.
+- **Shapes and surfaces**: box, lantern, lampshade, pyramid, domes, ball, bell,
+  vase; or a surface from a curve: turned (bell, cone, globe, tulip… with rows,
+  sides, twist and caps), twisted / tapered, or geodesic. Add to the model or
+  replace it.
+- **Import and export**: OBJ and STL (inches, mm, cm or fit to 8"); flat areas
+  made of triangles are joined back into single pieces.
+- The flat pattern unfolds itself along the longest edges, avoiding overlaps;
+  marked seams are always cut. `?` lists every key, F3 finds any command.
+
+Simplified for now: mirror and repeat are one-off operations, not live
+modifiers, and there is no sweep along a path.
+
 ## The tabs
 
-The tabs are numbered steps (keys 1–6). Badges show what's left (open lead,
+The tabs are numbered steps (keys 1–6; 3D objects get a **Model** step first, so 1–7). Badges show what's left (open lead,
 pieces without glass, problems to check), and each side panel ends with what's
 left in that step and a button on to the next. A new panel shows a short guide
 until the first line is drawn. Draw panel sections fold away and stay as you

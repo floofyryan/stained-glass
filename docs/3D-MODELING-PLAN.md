@@ -1,5 +1,11 @@
 # Plan: Glass Studio as a 3D surface modeler
 
+> **Status:** all nine phases are built (see the README's *Model step*). Decisions taken:
+> three.js is used for the viewport; faces default to flat four-sided pieces, with
+> triangles only where a face can't be flat; Model is step 1 of every 3D project.
+> Simplified: mirror and arrays are one-off operations rather than a modifier stack,
+> and sweep along a path is not done.
+
 The goal is a 3D editor that feels like Blender: select, grab, extrude, cut and shape the object directly in 3D, then design the glass on its faces. It must also respect what glass needs, and that changes the design in several places.
 
 ## 0. The rule that shapes everything: glass is flat
