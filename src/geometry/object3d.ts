@@ -9,6 +9,9 @@ import { pointInPolygon, polygonsOverlap } from './polygon'
 import { applyAffine, clipLinesToPanel, dedupeLines, symmetricCopies, type Affine, type Symmetry } from './shapes'
 import type { Panel } from './outline'
 import { flattenLine } from './bezier'
+import { cube } from '../mesh/shapes'
+import { edges as meshEdges, faceLabel } from '../mesh/mesh'
+import type { Mesh } from '../model/types'
 
 type IdFn = () => string
 
@@ -19,6 +22,7 @@ export const OBJECT_LABELS: Record<ObjectParams['kind'], string> = {
   pyramid: 'Pyramid',
   terrarium: 'Terrarium',
   custom: 'Custom',
+  mesh: 'Model',
 }
 
 export function defaultParams(kind: ObjectParams['kind']): ObjectParams {
@@ -33,6 +37,8 @@ export function defaultParams(kind: ObjectParams['kind']): ObjectParams {
       return { kind, width: 5, depth: 0, height: 5, sides: 4, topWidth: 0, roofHeight: 0, top: false, bottom: true }
     case 'terrarium':
       return { kind, width: 4, depth: 0, height: 5, sides: 6, topWidth: 0, roofHeight: 3, top: false, bottom: true }
+    case 'mesh':
+      return { kind, width: 0, depth: 0, height: 0, sides: 4, topWidth: 0, roofHeight: 0, top: true, bottom: true, mesh: cube(4, 4, 4) }
     case 'custom':
       // a little house: a 5 × 4 footprint, walls, and a pointed roof
       return toCustom({ kind: 'terrarium', width: 0, depth: 0, height: 4, sides: 4, topWidth: 0, roofHeight: 2.5, top: false, bottom: true, footprint: [P(0, 0), P(5, 0), P(5, 4), P(0, 4)] })
@@ -54,7 +60,7 @@ export function regularFootprint(n: number, side: number): Pt[] {
 
 /** Any object as a custom one (footprint + tiers + roof), to start a shape of your own from. */
 export function toCustom(p: ObjectParams): ObjectParams {
-  if (p.kind === 'custom') return p
+  if (p.kind === 'custom' || p.kind === 'mesh') return p
   const n = Math.max(3, Math.min(12, Math.round(p.sides)))
   const base = { ...p, kind: 'custom' as const, sides: n, topWidth: 0 }
   switch (p.kind) {
@@ -132,7 +138,8 @@ export function faceNormal(ps: V3[]): V3 {
 // solids: faces in 3D (y up) plus the tree they unfold along
 
 /** faces, the tree to unfold them along, and other trees worth trying (custom shapes) */
-type Solid = { faces: { name: string; xyz: V3[] }[]; parent: number[]; alts?: number[][]; rows?: number[] }
+/** blocked: pairs of faces ("i-j", smaller first) that must never be joined in the layout (seams the user marked). */
+type Solid = { faces: { name: string; xyz: V3[] }[]; parent: number[]; alts?: number[][]; rows?: number[]; blocked?: Set<string> }
 
 /** A ring of n points round the y axis at height y; the first side faces the viewer (+z). */
 function ring(n: number, sideWidth: number, y: number): V3[] {
@@ -344,7 +351,7 @@ function unfoldGreedy(s: Solid, prefer: number[] = s.parent, strict = false): { 
     }),
   )
   const neighbours = s.faces.map(() => new Set<number>())
-  for (const o of edgeOwners.values()) for (const a of o) for (const b of o) if (a !== b) neighbours[a].add(b)
+  for (const o of edgeOwners.values()) for (const a of o) for (const b of o) if (a !== b && !s.blocked?.has(a < b ? `${a}-${b}` : `${b}-${a}`)) neighbours[a].add(b)
   const net: (Pt[] | null)[] = s.faces.map(() => null)
   const boxes: ({ x0: number; y0: number; x1: number; y1: number } | null)[] = s.faces.map(() => null)
   const shrink = (f: Pt[]) => {
@@ -588,6 +595,82 @@ function unfold(s: Solid): Pt[][] {
   return net as Pt[][]
 }
 
+/**
+ * A modelled mesh as faces to unfold. The preferred layout tree folds along the
+ * longest edges first (long folds are easiest to hold while tacking) and never
+ * across a marked seam; a second tree spreads out breadth first.
+ */
+function meshSolid(m: Mesh): Solid {
+  const seen = new Map<string, number>()
+  const faces = m.faces.map((f) => {
+    let name = faceLabel(f)
+    const k = seen.get(name) ?? 0
+    seen.set(name, k + 1)
+    if (k) name = `${name} (${f.id})`
+    return { name, xyz: f.loop.map((i) => m.verts[i]) }
+  })
+  const seams = new Set(m.seams ?? [])
+  const blocked = new Set<string>()
+  const links: { a: number; b: number; w: number }[] = []
+  for (const [k, e] of meshEdges(m)) {
+    if (e.faces.length !== 2) continue
+    const [a, b] = [Math.min(...e.faces), Math.max(...e.faces)]
+    if (a === b) continue
+    if (seams.has(k)) {
+      blocked.add(`${a}-${b}`)
+      continue
+    }
+    const pa = m.verts[e.a], pb = m.verts[e.b]
+    links.push({ a, b, w: Math.hypot(pa[0] - pb[0], pa[1] - pb[1], pa[2] - pb[2]) })
+  }
+  const N = faces.length
+  const area = (i: number) => {
+    const ps = faces[i].xyz
+    let n = v(0, 0, 0)
+    for (let j = 0; j < ps.length; j++) n = vadd(n, vcross(ps[j], ps[(j + 1) % ps.length]))
+    return vlen(n)
+  }
+  const adj = faces.map(() => [] as { to: number; w: number }[])
+  for (const l of links) {
+    adj[l.a].push({ to: l.b, w: l.w })
+    adj[l.b].push({ to: l.a, w: l.w })
+  }
+  // Prim's tree on longest edges, from the biggest face of each part
+  const prim = () => {
+    const parent = faces.map(() => -2)
+    const order = faces.map((_, i) => i).sort((x, y) => area(y) - area(x))
+    for (const root of order) {
+      if (parent[root] !== -2) continue
+      parent[root] = -1
+      const frontier: { from: number; to: number; w: number }[] = adj[root].map((e) => ({ from: root, to: e.to, w: e.w }))
+      while (frontier.length) {
+        frontier.sort((x, y) => y.w - x.w)
+        const e = frontier.shift()!
+        if (parent[e.to] !== -2) continue
+        parent[e.to] = e.from
+        for (const n of adj[e.to]) if (parent[n.to] === -2) frontier.push({ from: e.to, to: n.to, w: n.w })
+      }
+    }
+    return parent
+  }
+  const bfs = () => {
+    const parent = faces.map(() => -2)
+    const order = faces.map((_, i) => i).sort((x, y) => area(y) - area(x))
+    for (const root of order) {
+      if (parent[root] !== -2) continue
+      parent[root] = -1
+      const q = [root]
+      while (q.length) {
+        const i = q.shift()!
+        for (const n of adj[i]) if (parent[n.to] === -2) (parent[n.to] = i), q.push(n.to)
+      }
+    }
+    return parent
+  }
+  const p1 = prim()
+  return { faces, parent: p1, alts: N > 1 ? [bfs()] : [], blocked }
+}
+
 /** Turn the net to its smallest box, then move it to the origin. */
 function tidy(net: Pt[][], margin: number): { net: Pt[][]; width: number; height: number } {
   const all = net.flat()
@@ -628,6 +711,17 @@ function tidyNoTurn(net: Pt[][]): { net: Pt[][]; width: number; height: number }
 
 /** Build an object's panel: the net outline, its fold lines and the 3D faces. */
 export function buildObject(p: ObjectParams): BuiltObject {
+  if (p.kind === 'mesh') {
+    if (!p.mesh || !p.mesh.faces.length) throw new Error('The model has no faces.')
+    const solid = meshSolid(p.mesh)
+    const tries = [solid.parent, ...(solid.alts ?? [])].map((pref) => {
+      const u = unfoldGreedy(solid, pref, false)
+      return { ...buildFrom(p, solid, u.net, u.parts > 1), parts: u.parts }
+    })
+    const score = (t: (typeof tries)[0]) => (t.overlaps ? 1e9 : 0) + (t.parts === 1 ? 0 : 1e5 * t.parts) + t.width * t.height
+    tries.sort((a, b) => score(a) - score(b))
+    return tries[0]
+  }
   if (p.kind === 'custom') {
     const err = customProblem(p)
     if (err) throw new Error(err)
@@ -705,8 +799,9 @@ function buildFrom(p: ObjectParams, solid: Solid, flat: Pt[][], packed = false):
 
 /** The 2D → 3D map for one face: a net point to where it sits on the object. */
 export function faceTo3D(f: ObjectFace): (q: Pt) => V3 {
-  const [a, b, c] = f.net
-  const [A, B, C] = f.xyz
+  const [i, j, k] = basisIdx(f.net)
+  const [a, b, c] = [f.net[i], f.net[j], f.net[k]]
+  const [A, B, C] = [f.xyz[i], f.xyz[j], f.xyz[k]]
   const u = P(b.x - a.x, b.y - a.y)
   const w = P(c.x - a.x, c.y - a.y)
   const det = u.x * w.y - u.y * w.x
@@ -717,6 +812,28 @@ export function faceTo3D(f: ObjectFace): (q: Pt) => V3 {
     const t = (u.x * dy - u.y * dx) / det
     return vadd(A, vadd(vscale(vsub(B, A), s), vscale(vsub(C, A), t)))
   }
+}
+
+/** Three corners of a face that are far from lying on one line (corner 0, the next distinct one, and the one making the biggest triangle). */
+export function basisIdx(net: Pt[]): [number, number, number] {
+  let j = 1
+  while (j < net.length - 1 && Math.hypot(net[j].x - net[0].x, net[j].y - net[0].y) < 1e-9) j++
+  let k = j + 1 < net.length ? j + 1 : 2
+  let best = -1
+  for (let t = 1; t < net.length; t++) {
+    if (t === j) continue
+    const a = Math.abs((net[j].x - net[0].x) * (net[t].y - net[0].y) - (net[j].y - net[0].y) * (net[t].x - net[0].x))
+    if (a > best) {
+      best = a
+      k = t
+    }
+  }
+  return [0, j, k]
+}
+
+const affineFaces = (f: { net: Pt[] }, g: { net: Pt[] }) => {
+  const [i, j, k] = basisIdx(f.net)
+  return affineFrom3(f.net[i], f.net[j], f.net[k], g.net[i], g.net[j], g.net[k])
 }
 
 export function faceAt(o: Object3D, q: Pt): number {
@@ -830,7 +947,7 @@ export function carryFaceDesign<P extends { lines: LeadLine[]; assignments: { se
   old.faces.forEach((f, i) => {
     const g = nu.faces.find((x) => x.name === f.name && x.net.length === f.net.length)
     if (!g) return
-    const m = affineFrom3(f.net[0], f.net[1], f.net[2], g.net[0], g.net[1], g.net[2])
+    const m = affineFaces(f, g)
     const mine = from.lines.filter((l) => faceAt(old, mid(l)) === i)
     if (mine.length) lines.push(...clipLinesToPanel(mine.map((l) => mapLine(l, m, id())), facePanel(g, id), 'inside', id))
     for (const a of from.assignments) {
@@ -850,7 +967,7 @@ export function carryFaceDesign<P extends { lines: LeadLine[]; assignments: { se
 export function faceRemap(old: Object3D, nu: Object3D) {
   const maps = old.faces.map((f) => {
     const g = nu.faces.find((x) => x.name === f.name && x.net.length === f.net.length)
-    return g ? affineFrom3(f.net[0], f.net[1], f.net[2], g.net[0], g.net[1], g.net[2]) : null
+    return g ? affineFaces(f, g) : null
   })
   // a point on a fold belongs to either face; nearest face centre decides when no face contains it
   const faceOf = (q: Pt) => {

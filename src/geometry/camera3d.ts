@@ -1,4 +1,5 @@
 import { flattenLine } from './bezier'
+import { basisIdx } from './object3d'
 import { distToPolyBoundary, pointInPolygon } from './polygon'
 import type { LeadLine, Object3D, ObjectFace, Pt, V3 } from '../model/types'
 
@@ -47,8 +48,9 @@ export function camera(v: CamView, fr: CamFrame): Camera {
     return { x: ox + r[0] * scale * k, y: oy - r[1] * scale * k, z: r[2] }
   }
   const unproject = (f: ObjectFace, sx: number, sy: number): Pt | null => {
-    const [a, b, cc] = f.net
-    const [A, B, C] = f.xyz
+    const [i, j, k] = basisIdx(f.net)
+    const [a, b, cc] = [f.net[i], f.net[j], f.net[k]]
+    const [A, B, C] = [f.xyz[i], f.xyz[j], f.xyz[k]]
     const R0 = rot(A)
     const R1 = turn(B[0] - A[0], B[1] - A[1], B[2] - A[2])
     const R2 = turn(C[0] - A[0], C[1] - A[1], C[2] - A[2])

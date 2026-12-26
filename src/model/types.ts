@@ -61,7 +61,11 @@ export type CheckSettings = {
 export type V3 = [number, number, number]
 /** One flat face of a 3D object: where it sits in the net, and in 3D (y up). Corners in the same order. */
 export type ObjectFace = { name: string; net: Pt[]; xyz: V3[] }
-export type ObjectKind = 'box' | 'lantern' | 'lampshade' | 'pyramid' | 'terrarium' | 'custom'
+export type ObjectKind = 'box' | 'lantern' | 'lampshade' | 'pyramid' | 'terrarium' | 'custom' | 'mesh'
+/** A face of a modelled mesh: its corners (vertex indices), counter-clockwise seen from outside. The id stays with the face through edits, and its name carries its design. */
+export type MeshFace = { id: string; loop: number[]; name?: string }
+/** A polygon mesh in inches, y up. seams: edges ("a-b", smaller index first) never folded in the pattern. */
+export type Mesh = { verts: V3[]; faces: MeshFace[]; seams?: string[] }
 /** custom objects: a ring of the footprint, scaled about its centre, at a height above the base */
 export type ObjectTier = { height: number; scale: number; /** degrees the ring is turned; rings turned against the one below split their sides into triangles */ twist?: number }
 export type ObjectParams = {
@@ -85,6 +89,8 @@ export type ObjectParams = {
   footprint?: Pt[]
   /** custom: rings above the base (which is the footprint at height 0), lowest first; roofHeight adds a point above the last */
   tiers?: ObjectTier[]
+  /** mesh: the modelled shape (the Model step) */
+  mesh?: Mesh
 }
 export type Object3D = { params: ObjectParams; faces: ObjectFace[] }
 /** A piece of a custom outline: straight, or cubic with c1/c2. */
