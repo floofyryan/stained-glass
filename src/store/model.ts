@@ -10,6 +10,7 @@ import { noSel, type OpResult, type Sel } from '../mesh/ops'
 import type { Mesh, Modifier, Object3D, V3 } from '../model/types'
 import { evalModifiers } from '../mesh/modifiers'
 import { applyObject } from './features'
+import type { CarryMode } from '../geometry/carry'
 import { useStore } from './store'
 
 export type SelectMode = 'vert' | 'edge' | 'face'
@@ -121,7 +122,9 @@ export function currentMesh(): Mesh | null {
 const toast = (msg: string) => window.dispatchEvent(new CustomEvent('gs-toast', { detail: msg }))
 
 /** Save a new mesh as a timeline step; the design follows faces that keep their name and shape. Returns the step id, or null. */
-export function commitMesh(mesh: Mesh, label: string, modifiers?: Modifier[]): string | null {
+export function commitMesh(mesh: Mesh, label: string, modifiers?: Modifier[], carry?: CarryMode): string | null {
+  // a new change after an undo replaces what was undone (each step holds a whole shape, so they can't be mixed)
+  if (useStore.getState().cursor < useStore.getState().steps.length) useStore.getState().discardAfterMarker()
   const st = useStore.getState()
   const o = st.project.shape?.object
   const base = o?.params.kind === 'mesh' ? o.params : { ...defaultParams('mesh'), top: o?.params.top ?? true, bottom: o?.params.bottom ?? true }
@@ -130,7 +133,7 @@ export function commitMesh(mesh: Mesh, label: string, modifiers?: Modifier[]): s
   const prevId = st.steps[st.cursor - 1]?.id ?? null
   st.update(
     (p) => {
-      const r = applyObject(p, params)
+      const r = applyObject(p, params, carry)
       if ('error' in r) {
         failed = r.error
         return p
@@ -149,14 +152,14 @@ export function commitMesh(mesh: Mesh, label: string, modifiers?: Modifier[]): s
 }
 
 /** Run an operation on the current mesh and save it. */
-export function runOp(label: string, fn: (m: Mesh, sel: Sel) => OpResult, adjust?: { params: Record<string, number>; fields: OpField[]; run: LastOp['run'] }): boolean {
+export function runOp(label: string, fn: (m: Mesh, sel: Sel) => OpResult, adjust?: { params: Record<string, number>; fields: OpField[]; run: LastOp['run'] }, carry?: CarryMode): boolean {
   const m = currentMesh()
   if (!m) return false
   const md = useModel.getState()
   const r = fn(m, md.sel)
   if (r.note) toast(r.note)
   if (r.mesh === m) return false
-  const id = commitMesh(r.mesh, label)
+  const id = commitMesh(r.mesh, label, undefined, carry)
   if (!id) return false
   md.set({ lastRun: { label, fn } })
   md.set({ sel: r.sel, preview: null, lastOp: adjust ? { label, before: m, params: adjust.params, fields: adjust.fields, run: adjust.run, stepId: id } : null })

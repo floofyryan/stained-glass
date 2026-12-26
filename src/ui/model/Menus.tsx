@@ -4,10 +4,11 @@
  * (` for views, Shift+S to snap, Z for shading), and the tool shelf.
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { addShape as putShape } from '../../store/addShape'
 import { primitive, PRIMITIVES, type PrimitiveName } from '../../mesh/shapes'
-import { commitMesh, currentMesh, useModel, type EditTool, type PopupKind } from '../../store/model'
+import { useModel, type EditTool, type PopupKind } from '../../store/model'
 import { useStore } from '../../store/store'
-import { addMeshAt, OPERATORS, opById, viewKey } from './operators'
+import { OPERATORS, opById, viewKey } from './operators'
 
 export type MenuItem = { label: string; key?: string; run: () => void; checked?: boolean; disabled?: boolean; hint?: string } | { heading: string } | 'sep'
 
@@ -19,12 +20,7 @@ const op = (id: string): MenuItem => {
 const ops = (...ids: string[]) => ids.map(op)
 
 /** Add a shape at the 3D cursor, joined to the model (Shift+A). */
-export function addShape(name: PrimitiveName) {
-  const m = currentMesh()
-  if (!m) return
-  const r = addMeshAt(m, primitive(name), md().cursor3d)
-  if (commitMesh(r.mesh, `Add ${PRIMITIVES[name].toLowerCase()}`)) md().set({ sel: r.sel, lastOp: null, edit: true, selectMode: 'face' })
-}
+export const addShape = (name: PrimitiveName) => putShape(primitive(name), PRIMITIVES[name], 'separate')
 const openSurface = () => {
   md().set({ panelOpen: true })
   window.dispatchEvent(new Event('gs-open-surface'))

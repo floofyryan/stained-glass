@@ -131,6 +131,8 @@ function StepPopover({ step, onClose }: { step: Step; onClose: () => void }) {
   const { deleteStep, editStep } = useStore.getState()
   const [err, setErr] = useState<string | null>(null)
   const [objOpen, setObjOpen] = useState(false)
+  // a modelling step holds the whole shape, so only the last one can be taken out
+  const stuck = useStore((s) => step.edit?.kind === 'object' && step.edit.params.kind === 'mesh' && s.steps.slice(s.steps.findIndex((x) => x.id === step.id) + 1).some((x) => 'shape' in x.diff.fields))
   const apply = (e: StepEdit) => setErr(editStep(step.id, e))
   return (
     <div className="tl-pop" role="dialog" aria-label={step.label}>
@@ -144,7 +146,7 @@ function StepPopover({ step, onClose }: { step: Step; onClose: () => void }) {
       {step.edit?.kind === 'shape' && <ShapeEdit value={step.edit.shape ?? { kind: 'rect' }} onApply={(shape) => apply({ kind: 'shape', shape })} />}
       {step.edit?.kind === 'border' && <BorderEdit value={step.edit} onApply={apply} />}
       {step.edit?.kind === 'object' && step.edit.params.kind !== 'mesh' && <button onClick={() => setObjOpen(true)}>Change sizes…</button>}
-      {step.edit?.kind === 'object' && step.edit.params.kind === 'mesh' && <p className="hint">A change made in the Model step. Undo it, or delete the step, to take it out.</p>}
+      {step.edit?.kind === 'object' && step.edit.params.kind === 'mesh' && <p className="hint">A change made in the Model step.</p>}
       {objOpen && step.edit?.kind === 'object' && (
         <ObjectDialog
           initial={step.edit.params}
@@ -158,6 +160,8 @@ function StepPopover({ step, onClose }: { step: Step; onClose: () => void }) {
       {err && <p className="warn-text">{err}</p>}
       <div className="row small tl-pop-actions">
         <button
+          disabled={stuck}
+          title={stuck ? 'Later steps changed the shape again, and each holds the whole shape. Undo back to here instead.' : undefined}
           onClick={() => {
             deleteStep(step.id)
             onClose()

@@ -14,6 +14,7 @@ import {
 import { rotateAbout, vadd, vdot, vlerp, vmean, vnorm, vscale, vsub } from '../../mesh/v3'
 import type { Mesh, Modifier, Pt, V3 } from '../../model/types'
 import { evalModifiers } from '../../mesh/modifiers'
+import { parseInches } from '../../model/units'
 import { commitMesh, currentMesh, currentModifiers, repeatLast, runOp, useModel, type EditTool, type OpField, type PopupKind, type SelectMode } from '../../store/model'
 import type { PointerInfo, ViewCtx, ViewTool } from '../viewport/types'
 
@@ -292,7 +293,7 @@ export function makeEditTool(opts: EditToolOpts): ViewTool {
   /** The mesh for the modal at a pointer position. */
   const compute = (ctx: ViewCtx, q: Pt, ctrl: boolean, shift: boolean): { mesh: Mesh; status: string } => {
     const M = modal!
-    const typed = M.typed !== '' && M.typed !== '-' && M.typed !== '.' ? parseFloat(M.typed) : null
+    const typed = parseInches(M.typed)
     const pc = ctx.toScreen(M.pivot)
     const fine = shift ? 0.1 : 1
     const dir = M.along ?? (M.axis !== null ? AXES[M.axis] : null)
@@ -924,7 +925,9 @@ export function makeEditTool(opts: EditToolOpts): ViewTool {
       if (modal) {
         const M = modal
         if (k === 'Escape' || (k === 'KeyZ' && (e.ctrlKey || e.metaKey))) cancel()
-        else if (k === 'Enter' || k === 'NumpadEnter' || k === 'Space') confirm()
+        else if (k === 'Enter' || k === 'NumpadEnter' || (k === 'Space' && !/^-?\d+$/.test(M.typed))) confirm()
+        else if (k === 'Space') M.typed += ' ' // 1 1/2
+        else if (M.typed && (k === 'KeyM' || k === 'KeyC')) M.typed += k === 'KeyM' ? 'm' : 'c' // 10mm, 2cm
         else if ((k === 'KeyX' || k === 'KeyY' || k === 'KeyZ') && !M.along) {
           const ax = (k === 'KeyX' ? 0 : k === 'KeyY' ? 1 : 2) as 0 | 1 | 2
           M.axis = M.axis === ax ? null : ax
@@ -932,7 +935,7 @@ export function makeEditTool(opts: EditToolOpts): ViewTool {
         else if (k === 'Period' || k === 'NumpadDecimal') M.typed += M.typed.includes('.') ? '' : '.'
         else if (k === 'Minus' || k === 'NumpadSubtract') M.typed = M.typed.startsWith('-') ? M.typed.slice(1) : '-' + M.typed
         else if (k === 'Backspace') M.typed = M.typed.slice(0, -1)
-        else if (k === 'Slash') M.typed += '/'
+        else if (k === 'Slash' || k === 'NumpadDivide') M.typed += '/'
         else if (k === 'KeyO') md().set({ prop: !md().prop })
         else if (k === 'PageUp' || k === 'PageDown') md().set({ propSize: Math.max(0.1, Math.min(200, md().propSize * (k === 'PageUp' ? 1.25 : 0.8))) })
         else return true

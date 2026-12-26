@@ -6,7 +6,8 @@ import { type ShapeKind, type Symmetry } from '../geometry/shapes'
 import { repeatCopies } from '../geometry/object3d'
 import { describe, diffProjects, isEmpty, mapDiff, rebase, type Step, type StepEdit, type StepMeta } from './timeline'
 import { runEdit } from './features'
-import { faceRemap, OBJECT_LABELS } from '../geometry/object3d'
+import { OBJECT_LABELS } from '../geometry/object3d'
+import { designMap } from '../geometry/carry'
 import { SHAPE_LABELS } from '../geometry/outline'
 
 /** When an object's sizes change, later steps' lines and glass follow their faces. */
@@ -14,7 +15,7 @@ function remapSteps(steps: Step[], from: Project, to: Project): Step[] {
   const a = from.shape?.object
   const b = to.shape?.object
   if (!a || !b || a === b) return steps
-  const m = faceRemap(a, b)
+  const m = designMap(a, b, 'stretch', newLineId)
   const out: Step[] = []
   for (const s of steps) {
     out.push({ ...s, diff: mapDiff(s.diff, m.line, m.point) })
@@ -44,6 +45,8 @@ type State = {
   start: Project
   steps: Step[]
   cursor: number
+  /** the marker got here by undoing (not by choosing a step on the timeline) */
+  undone: boolean
   /** project before a history-less gesture (drag, slider) that hasn't become a step yet */
   pendingBase: Project | null
   pendingMeta: StepMeta | null
@@ -141,6 +144,7 @@ export const useStore = create<State & Actions>((set, get) => ({
   start: newProject(),
   steps: [],
   cursor: 0,
+  undone: false,
   pendingBase: null,
   pendingMeta: null,
   editingStep: null,
@@ -192,17 +196,24 @@ export const useStore = create<State & Actions>((set, get) => ({
   },
   undo: () => {
     get().commitPending()
-    if (get().cursor > 0) get().rollTo(get().cursor - 1)
+    if (get().cursor > 0) {
+      get().rollTo(get().cursor - 1)
+      set({ undone: true })
+    }
   },
   redo: () => {
     get().commitPending()
-    if (get().cursor < get().steps.length) get().rollTo(get().cursor + 1)
+    if (get().cursor < get().steps.length) {
+      const was = get().undone
+      get().rollTo(get().cursor + 1)
+      set({ undone: was })
+    }
   },
   rollTo: (n) => {
     get().commitPending()
     const { start, steps } = get()
     const c = Math.max(0, Math.min(steps.length, n))
-    set({ cursor: c, project: projectAt(start, steps, c), selection: [], selectedPiece: null })
+    set({ cursor: c, undone: false, project: projectAt(start, steps, c), selection: [], selectedPiece: null })
   },
   editStep: (id, edit) => {
     get().commitPending()
@@ -240,7 +251,7 @@ export const useStore = create<State & Actions>((set, get) => ({
     get().commitPending()
     set({ steps: get().steps.slice(0, get().cursor) })
   },
-  loadProject: (p) => set({ project: p, start: p, steps: [], cursor: 0, pendingBase: null, pendingMeta: null, editingStep: null, selection: [], selectedPiece: null, activeGlass: null, selectedTrace: null }),
+  loadProject: (p) => set({ project: p, start: p, steps: [], cursor: 0, undone: false, pendingBase: null, pendingMeta: null, editingStep: null, selection: [], selectedPiece: null, activeGlass: null, selectedTrace: null }),
   setLibrary: (fn) => set({ library: fn(get().library) }),
   set: (partial) => set(partial),
   addLines: (lines) => {

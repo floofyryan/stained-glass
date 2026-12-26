@@ -3,7 +3,8 @@
  * made by one of them can be re-run later on a different starting point with
  * different settings.
  */
-import { buildObject, carryFaceDesign } from '../geometry/object3d'
+import { carryDesign, type CarryMode } from '../geometry/carry'
+import { buildObject } from '../geometry/object3d'
 import { addShapedBorder, insidePanel, panelOf } from '../geometry/outline'
 import { addBorder, clipLinesToPanel, dedupeLines, refitLines, type BorderDesign } from '../geometry/shapes'
 import type { ObjectParams, PanelShape, Project } from '../model/types'
@@ -41,11 +42,10 @@ export function applyBorder(p: Project, b: BorderSettings): Project | { error: s
 }
 
 /**
- * A 3D object with new sizes. Lines and glass are kept face by face where the
- * new net has the same faces (each face's design is carried over by mapping
- * between the old and new face), otherwise dropped.
+ * A 3D object with new sizes or a new shape. Lines and glass follow the faces
+ * they are on (see geometry/carry); what no face covers any more is dropped.
  */
-export function applyObject(p: Project, params: ObjectParams): Project | { error: string } {
+export function applyObject(p: Project, params: ObjectParams, mode: CarryMode = params.kind === 'mesh' ? 'stay' : 'stretch'): Project | { error: string } {
   let b
   try {
     b = buildObject(params)
@@ -56,7 +56,7 @@ export function applyObject(p: Project, params: ObjectParams): Project | { error
   const old = p.shape?.object
   const next: Project = { ...p, width: b.width, height: b.height, shape: b.shape, lines: [], assignments: [] }
   if (!old) return next
-  return carryFaceDesign(p, next, old, b.shape.object!, newLineId)
+  return carryDesign(p, next, old, b.shape.object!, newLineId, mode)
 }
 
 /** Re-run a feature step's settings on a project. */

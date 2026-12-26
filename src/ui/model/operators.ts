@@ -46,18 +46,6 @@ const setSelection = (m: Mesh, partial: Partial<Sel>) => md().set({ sel: selFrom
 /** Select by corners, whatever the select mode. */
 const selectVerts = (m: Mesh, vs: number[]) => setSelection(m, { verts: vs, edges: edgesOfVerts(m, vs), faces: m.faces.filter((f) => f.loop.every((v) => vs.includes(v))).map((f) => f.id) })
 
-/** Put another mesh into this one, its base centred on a point (the 3D cursor). */
-export function addMeshAt(old: Mesh, add: Mesh, at: V3): { mesh: Mesh; sel: Sel } {
-  const b = meshBounds(add)
-  const shift = vsub(at, [b.centre[0], b.min[1], b.centre[2]])
-  const off = old.verts.length
-  let k = old.faces.reduce((a, f) => Math.max(a, Number(f.id.replace(/\D/g, '')) || 0), 0)
-  const faces = add.faces.map((f) => ({ ...f, id: `f${++k}`, loop: f.loop.map((v) => v + off) }))
-  const mesh = weld({ verts: [...old.verts, ...add.verts.map((p) => vadd(p, shift))], faces: [...old.faces, ...faces], seams: old.seams })
-  const ids = new Set(faces.map((f) => f.id))
-  return { mesh, sel: selFrom(mesh, 'face', { faces: mesh.faces.filter((f) => ids.has(f.id)).map((f) => f.id) }) }
-}
-
 export const OPERATORS: Operator[] = [
   // faces
   {

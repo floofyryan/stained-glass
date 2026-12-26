@@ -382,7 +382,7 @@ export function Viewer3D(props: Props) {
     let byTool = false
     // right-click goes to the tool first (to cancel an operation); a right-drag it doesn't take pans
     if (!onGizmo && !orbitBtn && (!panBtn || e.button === 2) && ctxRef.current && cbs.current.tool?.down?.(p, ctxRef.current)) byTool = true
-    v.drag = { x: e.clientX, y: e.clientY, yaw: v.yaw, pitch: v.pitch, panX: v.panX, panY: v.panY, pan: panBtn && !(e.button === 1 && !e.shiftKey), moved: false, byTool, gizmo: onGizmo }
+    v.drag = { x: e.clientX, y: e.clientY, yaw: v.yaw, pitch: v.pitch, panX: v.panX, panY: v.panY, pan: (panBtn && !(e.button === 1 && !e.shiftKey)) || (!byTool && e.button === 0 && e.shiftKey), moved: false, byTool, gizmo: onGizmo }
   }
   const move = (e: React.PointerEvent) => {
     const v = view.current

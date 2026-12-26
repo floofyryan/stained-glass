@@ -60,12 +60,14 @@ export type CheckSettings = {
 
 export type V3 = [number, number, number]
 /** One flat face of a 3D object: where it sits in the net, and in 3D (y up). Corners in the same order. */
-export type ObjectFace = { name: string; net: Pt[]; xyz: V3[] }
+export type ObjectFace = { name: string; net: Pt[]; xyz: V3[]; /** modelled objects: the mesh face it is */ id?: string }
 export type ObjectKind = 'box' | 'lantern' | 'lampshade' | 'pyramid' | 'terrarium' | 'custom' | 'mesh'
-/** A face of a modelled mesh: its corners (vertex indices), counter-clockwise seen from outside. The id stays with the face through edits, and its name carries its design. */
-export type MeshFace = { id: string; loop: number[]; name?: string }
-/** A polygon mesh in inches, y up. seams: edges ("a-b", smaller index first) never folded in the pattern. */
-export type Mesh = { verts: V3[]; faces: MeshFace[]; seams?: string[] }
+/** A face of a modelled mesh: its corners (vertex indices), counter-clockwise seen from outside. The id stays with the face through edits and carries its design. open: no glass here (it still closes the solid). body: which solid it belongs to. */
+export type MeshFace = { id: string; loop: number[]; name?: string; open?: boolean; body?: string }
+/** A polygon mesh in inches, y up. seams: edges ("a-b", smaller index first) never folded in the pattern. cuts: edges between two flush faces that are there on purpose (a glass cut), so tidying keeps them. */
+export type Mesh = { verts: V3[]; faces: MeshFace[]; seams?: string[]; cuts?: string[]; bodies?: Body[] }
+/** One separate solid of a model. */
+export type Body = { id: string; name: string; hidden?: boolean }
 /** custom objects: a ring of the footprint, scaled about its centre, at a height above the base */
 export type ObjectTier = { height: number; scale: number; /** degrees the ring is turned; rings turned against the one below split their sides into triangles */ twist?: number }
 export type ObjectParams = {

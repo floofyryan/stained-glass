@@ -140,7 +140,7 @@ export function faceNormal(ps: V3[]): V3 {
 
 /** faces, the tree to unfold them along, and other trees worth trying (custom shapes) */
 /** blocked: pairs of faces ("i-j", smaller first) that must never be joined in the layout (seams the user marked). */
-type Solid = { faces: { name: string; xyz: V3[] }[]; parent: number[]; alts?: number[][]; rows?: number[]; blocked?: Set<string> }
+type Solid = { faces: { name: string; id?: string; xyz: V3[] }[]; parent: number[]; alts?: number[][]; rows?: number[]; blocked?: Set<string> }
 
 /** A ring of n points round the y axis at height y; the first side faces the viewer (+z). */
 function ring(n: number, sideWidth: number, y: number): V3[] {
@@ -608,7 +608,7 @@ function meshSolid(m: Mesh): Solid {
     const k = seen.get(name) ?? 0
     seen.set(name, k + 1)
     if (k) name = `${name} (${f.id})`
-    return { name, xyz: f.loop.map((i) => m.verts[i]) }
+    return { name, id: f.id, xyz: f.loop.map((i) => m.verts[i]) }
   })
   const seams = new Set(m.seams ?? [])
   const blocked = new Set<string>()
@@ -714,7 +714,11 @@ function tidyNoTurn(net: Pt[][]): { net: Pt[][]; width: number; height: number }
 export function buildObject(p: ObjectParams): BuiltObject {
   if (p.kind === 'mesh') {
     if (!p.mesh || !p.mesh.faces.length) throw new Error('The model has no faces.')
-    const solid = meshSolid(evalModifiers(p.mesh, p.modifiers))
+    const full = evalModifiers(p.mesh, p.modifiers)
+    // open faces close the solid but aren't glass
+    const glass = full.faces.some((f) => f.open) ? { ...full, faces: full.faces.filter((f) => !f.open) } : full
+    if (!glass.faces.length) throw new Error('Every face is open: there is no glass left to make.')
+    const solid = meshSolid(glass)
     const tries = [solid.parent, ...(solid.alts ?? [])].map((pref) => {
       const u = unfoldGreedy(solid, pref, false)
       return { ...buildFrom(p, solid, u.net, u.parts > 1), parts: u.parts }
@@ -746,7 +750,7 @@ export function buildObject(p: ObjectParams): BuiltObject {
 function buildFrom(p: ObjectParams, solid: Solid, flat: Pt[][], packed = false): Omit<BuiltObject, 'parts'> {
   // a packed layout is already arranged; only move it to the origin
   const { net, width, height } = packed ? tidyNoTurn(flat) : tidy(flat, 0)
-  const faces: ObjectFace[] = solid.faces.map((f, i) => ({ name: f.name, xyz: f.xyz, net: net[i] }))
+  const faces: ObjectFace[] = solid.faces.map((f, i) => ({ name: f.name, xyz: f.xyz, net: net[i], ...(f.id ? { id: f.id } : {}) }))
   // edges used by two faces are folds; the rest make the outline
   const ek = (a: Pt, b: Pt) => {
     const ka = `${a.x.toFixed(5)},${a.y.toFixed(5)}`
@@ -832,11 +836,6 @@ export function basisIdx(net: Pt[]): [number, number, number] {
   return [0, j, k]
 }
 
-const affineFaces = (f: { net: Pt[] }, g: { net: Pt[] }) => {
-  const [i, j, k] = basisIdx(f.net)
-  return affineFrom3(f.net[i], f.net[j], f.net[k], g.net[i], g.net[j], g.net[k])
-}
-
 export function faceAt(o: Object3D, q: Pt): number {
   return o.faces.findIndex((f) => pointInPolygon(q, f.net))
 }
@@ -867,7 +866,7 @@ export function matchingFaceMaps(o: Object3D, from: number): { face: number; m: 
 
 const dist2 = (a: Pt, b: Pt) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2
 
-function affineFrom3(a: Pt, b: Pt, c: Pt, A: Pt, B: Pt, C: Pt): Affine {
+export function affineFrom3(a: Pt, b: Pt, c: Pt, A: Pt, B: Pt, C: Pt): Affine {
   // solve [A B C] = M [a b c] for the 2x3 matrix M
   const det = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y)
   const i00 = (c.y - a.y) / det
@@ -934,72 +933,6 @@ export function copyFaceDesign<A extends { seed: Pt; id: string }>(lines: LeadLi
   const keptSeeds = assignments.filter((a) => !targets.some((t) => inFace(t.face, a.seed)))
   const newSeeds = assignments.filter((a) => inFace(from, a.seed)).flatMap((a) => targets.map(({ m }) => ({ ...a, id: `as_${id()}`, seed: applyAffine(m, a.seed) })))
   return { lines: [...keep, ...dedupeLines(added, keep)], assignments: [...keptSeeds, ...newSeeds] }
-}
-
-/**
- * Carry a design from one version of an object to a resized one: each face's
- * lines and glass are stretched onto the face of the same name, if it has the
- * same number of corners, and clipped to it. Other faces start empty.
- */
-export function carryFaceDesign<P extends { lines: LeadLine[]; assignments: { seed: Pt }[] }>(from: P, to: P, old: Object3D, nu: Object3D, id: IdFn = () => Math.random().toString(36).slice(2)): P {
-  const mid = (l: LeadLine) => P((l.p0.x + l.p1.x) / 2 + (l.c1 ? (l.c1.x + l.c2!.x - l.p0.x - l.p1.x) * 0.375 : 0), (l.p0.y + l.p1.y) / 2 + (l.c1 ? (l.c1.y + l.c2!.y - l.p0.y - l.p1.y) * 0.375 : 0))
-  const lines: LeadLine[] = []
-  const assignments: P['assignments'] = []
-  old.faces.forEach((f, i) => {
-    const g = nu.faces.find((x) => x.name === f.name && x.net.length === f.net.length)
-    if (!g) return
-    const m = affineFaces(f, g)
-    const mine = from.lines.filter((l) => faceAt(old, mid(l)) === i)
-    if (mine.length) lines.push(...clipLinesToPanel(mine.map((l) => mapLine(l, m, id())), facePanel(g, id), 'inside', id))
-    for (const a of from.assignments) {
-      if (!pointInPolygon(a.seed, f.net)) continue
-      const s = applyAffine(m, a.seed)
-      if (pointInPolygon(s, g.net)) assignments.push({ ...a, seed: s })
-    }
-  })
-  return { ...to, lines: dedupeLines(lines, []), assignments }
-}
-
-/**
- * Maps from one version of an object's net to a resized one, face by face (by
- * name): a point or a line is carried by its face's mapping. Null when it isn't
- * on a face that still exists.
- */
-export function faceRemap(old: Object3D, nu: Object3D) {
-  const maps = old.faces.map((f) => {
-    const g = nu.faces.find((x) => x.name === f.name && x.net.length === f.net.length)
-    return g ? affineFaces(f, g) : null
-  })
-  // a point on a fold belongs to either face; nearest face centre decides when no face contains it
-  const faceOf = (q: Pt) => {
-    const i = faceAt(old, q)
-    if (i >= 0) return i
-    let best = -1
-    let bd = 1e-3
-    old.faces.forEach((f, k) => {
-      for (let j = 0; j < f.net.length; j++) {
-        const a = f.net[j]
-        const b = f.net[(j + 1) % f.net.length]
-        const t = Math.max(0, Math.min(1, ((q.x - a.x) * (b.x - a.x) + (q.y - a.y) * (b.y - a.y)) / ((b.x - a.x) ** 2 + (b.y - a.y) ** 2 || 1)))
-        const d = Math.hypot(a.x + t * (b.x - a.x) - q.x, a.y + t * (b.y - a.y) - q.y)
-        if (d < bd) {
-          bd = d
-          best = k
-        }
-      }
-    })
-    return best
-  }
-  const point = (q: Pt): Pt | null => {
-    const i = faceOf(q)
-    return i >= 0 && maps[i] ? applyAffine(maps[i]!, q) : null
-  }
-  const line = (l: LeadLine): LeadLine | null => {
-    const mid = P((l.p0.x + l.p1.x) / 2 + (l.c1 ? (l.c1.x + l.c2!.x - l.p0.x - l.p1.x) * 0.375 : 0), (l.p0.y + l.p1.y) / 2 + (l.c1 ? (l.c1.y + l.c2!.y - l.p0.y - l.p1.y) * 0.375 : 0))
-    const i = faceOf(mid)
-    return i >= 0 && maps[i] ? mapLine(l, maps[i]!, l.id) : null
-  }
-  return { point, line }
 }
 
 export type ProfileKind = 'drum' | 'empire' | 'bell' | 'dome' | 'tulip' | 'flare' | 'onion'

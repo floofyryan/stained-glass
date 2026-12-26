@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { buildObject } from '../../geometry/object3d'
-import { checkMesh, DEFAULT_CHECK, edgeEnds, edges, faceArea, faceBox, faceLabel, faceVerts, flatness, meshBounds, weld } from '../../mesh/mesh'
-import { moveVerts, noSel, selFrom } from '../../mesh/ops'
+import { checkMesh, DEFAULT_CHECK, edgeEnds, edges, faceArea, faceBox, faceLabel, faceVerts, flatness, meshBounds } from '../../mesh/mesh'
+import { moveVerts, noSel, resizeMesh, selFrom } from '../../mesh/ops'
 import { parseOBJ, parseSTL, prepareImport, toOBJ, toSTL } from '../../mesh/io'
 import { buildSurface, primitive, PRIMITIVES, PROFILE_NAMES, radiusForSide, type PrimitiveName, type ProfileName, type SurfaceSpec } from '../../mesh/shapes'
 import { vadd, vdist, vmean, vsub } from '../../mesh/v3'
 import type { Mesh, V3 } from '../../model/types'
 import { fmtIn } from '../../model/units'
+import { addShape } from '../../store/addShape'
 import { adjustLast, applyModifiers, commitMesh, commitModifiers, runOp, useModel } from '../../store/model'
 import { evalModifiers, MODIFIER_NAMES } from '../../mesh/modifiers'
 import type { Modifier } from '../../model/types'
@@ -89,22 +90,7 @@ function AddShapes() {
     return () => window.removeEventListener('gs-open-surface', on)
   }, [])
   const put = (m: Mesh, label: string) => {
-    const cur = useModel.getState()
-    let next = m
-    if (join) {
-      const base = useStore.getState().project.shape?.object
-      const old = base?.params.kind === 'mesh' ? base.params.mesh! : null
-      if (old) {
-        const off = old.verts.length
-        let k = old.faces.reduce((a, f) => Math.max(a, Number(f.id.replace(/\D/g, '')) || 0), 0)
-        // place the new part beside the old one
-        const b0 = meshBounds(old), b1 = meshBounds(m)
-        const dx = b0.max[0] - b1.min[0] + 1
-        next = weld({ verts: [...old.verts, ...m.verts.map((p) => [p[0] + dx, p[1], p[2]] as V3)], faces: [...old.faces, ...m.faces.map((f) => ({ ...f, id: `f${++k}`, loop: f.loop.map((v) => v + off) }))], seams: old.seams })
-      }
-    }
-    // a new shape starts without live copies or hidden faces
-    if (commitMesh(next, join ? `Add ${label.toLowerCase()}` : `Shape: ${label}`, join ? undefined : [])) cur.set({ sel: noSel(), lastOp: null, ...(join ? {} : { hidden: [] }) })
+    addShape(m, label, join ? 'separate' : 'replace')
   }
   return (
     <>
@@ -283,10 +269,11 @@ export function AdjustLast({ bare }: { bare?: boolean } = {}) {
 function SizeInfo({ mesh }: { mesh: Mesh }) {
   const b = meshBounds(mesh)
   const size = [b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]]
+  const [lock, setLock] = useState(false)
   const scaleTo = (axis: number, v: number) => {
     if (!(v > 0) || size[axis] <= 0) return
     const k = v / size[axis]
-    runOp('Resize', (m) => ({ mesh: moveVerts(m, m.verts.map((_, i) => i), (p) => [b.centre[0] + (p[0] - b.centre[0]) * k, b.min[1] + (p[1] - b.min[1]) * k, b.centre[2] + (p[2] - b.centre[2]) * k] as V3), sel: noSel() }))
+    runOp('Resize', (m) => resizeMesh(m, b, [0, 1, 2].map((i) => (lock || i === axis ? k : 1)) as V3), undefined, 'stretch')
   }
   return (
     <>
@@ -294,11 +281,13 @@ function SizeInfo({ mesh }: { mesh: Mesh }) {
         {['Width', 'Height', 'Depth'].map((l, i) => (
           <label key={l} className="field">
             <span>{l}</span>
-            <InchInput value={size[[0, 1, 2][i]]} onChange={(v) => scaleTo(i, v)} />
+            <InchInput value={size[i]} onChange={(v) => scaleTo(i, v)} />
           </label>
         ))}
       </div>
-      <p className="hint">Changing one size scales the whole object evenly. G, R and S in the view move, turn and scale it freely.</p>
+      <label className="chk-row">
+        <input type="checkbox" checked={lock} onChange={(e) => setLock(e.target.checked)} /> Keep proportions
+      </label>
     </>
   )
 }

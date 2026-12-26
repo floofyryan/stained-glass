@@ -100,8 +100,8 @@ export function rebase(steps: Step[], start: Project): Step[] {
 }
 
 /** Carry a step's geometry through a mapping (lines or seeds that can't be carried are left out). */
-export function mapDiff(d: Diff, line: (l: LeadLine) => LeadLine | null, point: (q: PieceAssignment['seed']) => PieceAssignment['seed'] | null): Diff {
-  const lines = (ls: LeadLine[]) => ls.map(line).filter((l): l is LeadLine => !!l)
+export function mapDiff(d: Diff, line: (l: LeadLine) => LeadLine[], point: (q: PieceAssignment['seed']) => PieceAssignment['seed'] | null): Diff {
+  const lines = (ls: LeadLine[]) => ls.flatMap(line)
   const seeds = (as: PieceAssignment[]) => as.flatMap((a) => {
     const s = point(a.seed)
     return s ? [{ ...a, seed: s }] : []
