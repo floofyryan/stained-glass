@@ -58,6 +58,7 @@ export function viewItems(): MenuItem[] {
     { label: 'Tool shelf', key: 'T', checked: s.shelfOpen, run: () => s.set({ shelfOpen: !s.shelfOpen }) },
     { label: 'Side panel', key: 'N', checked: s.panelOpen, run: () => s.set({ panelOpen: !s.panelOpen }) },
     { label: 'Statistics', checked: s.statsOn, run: () => s.set({ statsOn: !s.statsOn }) },
+    { label: 'Measurements', checked: s.measure, run: () => s.set({ measure: !s.measure }), hint: 'Edge lengths on the selection' },
     { label: 'Adjust last operation', key: 'F9', checked: s.redoOpen, run: () => s.set({ redoOpen: !s.redoOpen }) },
     'sep',
     { label: 'All keys', key: '?', run: () => s.set({ helpOpen: true }) },
@@ -447,7 +448,9 @@ export function ToolShelf() {
           className={tool === t ? 'active' : ''}
           aria-pressed={tool === t}
           aria-label={`${TOOL_INFO[t][0]} (${TOOL_INFO[t][1]})`}
-          title={`${TOOL_INFO[t][0]} (${TOOL_INFO[t][1]}): ${TOOL_INFO[t][2]}`}
+          data-tip-title={TOOL_INFO[t][0]}
+          data-tip-key={TOOL_INFO[t][1]}
+          data-tip={TOOL_INFO[t][2]}
           data-gap={i === 2 || i === 5 ? '' : undefined}
           onClick={() => {
             md().set({ tool: t, shelfTool: t })
@@ -494,7 +497,7 @@ export function QuickStart() {
           <b>Look around:</b> drag with the middle button, or Alt + drag, or drag the axis ball. Scroll to zoom, Shift + drag to pan. <kbd>`</kbd> picks a view.
         </li>
         <li>
-          <b>Change the shape:</b> press <kbd>Tab</kbd>, click a face, then drag it with the <b>Move</b> tool on the left (or press <kbd>G</kbd>).
+          <b>Change the shape:</b> double-click a face (or press <kbd>Tab</kbd> and click one), then drag it with the <b>Move</b> tool on the left (or press <kbd>G</kbd>).
         </li>
         <li>
           <b>What can I do?</b> Right-click for a menu of what fits what you’ve selected. <kbd>Shift A</kbd> adds a shape. <kbd>F3</kbd> finds any command.

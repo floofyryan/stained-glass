@@ -2763,3 +2763,49 @@ kbd {
 .model-header > * {
   flex-shrink: 0;
 }
+
+/* ---- the selection's action bar and shelf tips ---- */
+.sel-bar {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  background: rgba(43, 42, 40, 0.92);
+  border-radius: 8px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
+  white-space: nowrap;
+}
+.sel-bar button {
+  border: none;
+  background: none;
+  color: #eee;
+  font-size: 12px;
+  padding: 3px 8px;
+  border-radius: 5px;
+}
+.sel-bar button:hover {
+  background: #4772b3;
+}
+.tool-shelf button[data-tip]:hover::after {
+  content: attr(data-tip-title) '  ·  ' attr(data-tip-key) '\A' attr(data-tip);
+  white-space: pre-wrap;
+  position: absolute;
+  left: 46px;
+  width: 220px;
+  background: #2b2a28;
+  color: #eee;
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: left;
+  padding: 6px 9px;
+  border-radius: 6px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
+  pointer-events: none;
+  z-index: 10;
+}
+.tool-shelf button {
+  position: relative;
+}

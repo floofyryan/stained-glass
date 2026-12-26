@@ -21,8 +21,9 @@ const KEYS: [string, [string, string][]][] = [
     ['Right-click (or W)', 'What you can do with the selection'],
     ['Shift+A', 'Add a shape at the 3D cursor'],
     ['Shift+S', 'Snap pie: cursor and selection'],
-    ['F3', 'Search for a command'],
+    ['F3', 'Search for a command (recent first)'],
     ['F9', 'Adjust last operation'],
+    ['Shift+R', 'Repeat the last command'],
     ['Hold a pie key, point, let go', 'Pick from a pie quickly'],
   ]],
   ['Modes', [
@@ -34,6 +35,7 @@ const KEYS: [string, [string, string][]][] = [
     ['Click, Shift-click', 'Select, add or remove'],
     ['Drag in the view', 'Box select (Shift adds, Ctrl removes)'],
     ['Alt-click an edge', 'Edge loop (faces: a ring of faces)'],
+    ['Ctrl-click', 'Select the shortest path to here'],
     ['Ctrl+Alt-click an edge', 'Edge ring'],
     ['A / Alt+A / Ctrl+I', 'All / none / invert'],
     ['L (pointer over it) / Ctrl+L', 'Select a connected part'],
@@ -64,7 +66,7 @@ const KEYS: [string, [string, string][]][] = [
     ['Ctrl+E', 'Mark or clear seams'],
     ['Ctrl+T', 'Split into triangles'],
     ['Alt+N / Shift+N', 'Flip faces / point every face out'],
-    ['Ctrl+Z / Ctrl+Shift+Z', 'Undo / redo'],
+    ['Ctrl+Z / Ctrl+Shift+Z', 'Undo / redo (while moving: cancel)'],
     ['F3', 'Search for a command'],
   ]],
 ]
@@ -102,6 +104,22 @@ export function HelpOverlay({ onClose }: { onClose: () => void }) {
   )
 }
 
+const RECENT = 'gs-model-recent'
+function readRecent(): string[] {
+  try {
+    return JSON.parse(localStorage.getItem(RECENT) ?? '[]')
+  } catch {
+    return []
+  }
+}
+function writeRecent(id: string) {
+  try {
+    localStorage.setItem(RECENT, JSON.stringify([id, ...readRecent().filter((x) => x !== id)].slice(0, 8)))
+  } catch {
+    /* not remembered */
+  }
+}
+
 /** F3: find any command by name and run it. */
 export function OpSearch({ onClose }: { onClose: () => void }) {
   const [q, setQ] = useState('')
@@ -111,12 +129,17 @@ export function OpSearch({ onClose }: { onClose: () => void }) {
   useEffect(() => input.current?.focus(), [])
   const list = useMemo(() => {
     const t = q.trim().toLowerCase()
-    return OPERATORS.filter((o) => (edit || !o.edit) && (!t || `${o.label} ${o.group} ${o.hint ?? ''}`.toLowerCase().includes(t))).slice(0, 12)
+    const ok = OPERATORS.filter((o) => (edit || !o.edit) && (!t || `${o.label} ${o.group} ${o.hint ?? ''}`.toLowerCase().includes(t)))
+    // what you used last comes first
+    const recent = readRecent()
+    const rank = (id: string) => (recent.includes(id) ? recent.indexOf(id) : 99)
+    return [...ok].sort((a, b) => rank(a.id) - rank(b.id)).slice(0, 12)
   }, [q, edit])
   const run = (k: number) => {
     const o = list[k]
     if (!o) return
     onClose()
+    writeRecent(o.id)
     o.run()
   }
   return (
@@ -142,7 +165,10 @@ export function OpSearch({ onClose }: { onClose: () => void }) {
       <ul role="listbox">
         {list.map((o, k) => (
           <li key={o.id} role="option" aria-selected={k === i} className={k === i ? 'active' : ''} onMouseEnter={() => setI(k)} onClick={() => run(k)}>
-            <span>{o.label}</span>
+            <span>
+              {o.label}
+              {!q && readRecent().includes(o.id) && <span className="muted"> · recent</span>}
+            </span>
             <span className="muted">
               {o.group}
               {o.key ? ` · ${o.key}` : ''}

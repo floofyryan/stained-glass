@@ -43,7 +43,14 @@ Blender. Every face is one flat piece of glass.
   less the further they are; scroll while moving to change how far.
 - **Adjust last operation** (F9): a floating panel to change the distance, width
   or count after the fact.
-- Statistics in the corner, key hints in the status bar, N hides the side panel,
+- **Quicker editing**: double-click a face to start editing it; whatever the
+  pointer is over is highlighted before you click; a small bar above the
+  selection offers its most useful commands (⋯ for the rest); edge lengths are
+  shown on the selection as you work; the value of a move or extrude shows by
+  the pointer; Ctrl+click selects the shortest path; Shift+R repeats the last
+  command (extrude again, rotate again); Ctrl+Z while moving cancels the move;
+  F3 lists your recent commands first; hovering a shelf tool explains it.
+- Statistics in the corner (with sizes), key hints in the status bar, N hides the side panel,
   and a quick-start card the first time.
 - **Glass check**: bent faces (washed red), pieces too big for your largest
   sheet, tiny or sliver pieces, joints too sharp to solder, open rims, with

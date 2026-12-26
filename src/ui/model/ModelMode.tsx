@@ -9,6 +9,7 @@ import { DesignToolbar, designKey, useDesignTool, type DesignMode } from '../vie
 import { makeEditTool, meshDisplay } from './editTool'
 import { AdjustLast, ModelPanel } from './ModelPanel'
 import { MenuBar, QuickStart, ToolShelf, ViewPopup, toolName } from './Menus'
+import { opById } from './operators'
 import { fmtIn } from '../../model/units'
 import { HelpOverlay, OpSearch } from './ModelHelp'
 
@@ -18,6 +19,13 @@ const VIEW_BUTTONS: { name: ViewName; label: string; key: string }[] = [
   { name: 'top', label: 'Top', key: 'Numpad 7' },
   { name: 'home', label: 'Fit', key: 'Home' },
 ]
+
+/** The few commands most worth a click, on the bar above the selection. */
+const SEL_ACTIONS: Record<SelectMode, string[]> = {
+  face: ['extrude', 'inset', 'delete'],
+  edge: ['bevel', 'seam', 'delete'],
+  vert: ['merge', 'connect', 'delete'],
+}
 
 const SELECT_MODES: { id: SelectMode; label: string; key: string }[] = [
   { id: 'vert', label: 'Corners', key: '1' },
@@ -36,6 +44,7 @@ export function ModelMode() {
   const set = useStore((s) => s.set)
   const { pieces, assigned } = usePieces()
   const md = useModel()
+  const lastStepId = useStore((s) => (s.cursor === s.steps.length ? (s.steps[s.cursor - 1]?.id ?? null) : null))
   const [design, setDesign] = useState<DesignMode>('orbit')
   const [view, setView] = useState<ViewJump | undefined>()
   const holder = useRef<HTMLDivElement>(null)
@@ -53,7 +62,7 @@ export function ModelMode() {
     const on = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement
       if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement) return
-      if (t.closest?.('.model-viewport, [role="dialog"], .modal') || document.querySelector('.modal-backdrop')) return
+      if (t.closest?.('.viewer3d-canvas, [role="dialog"], [role="menu"], .modal') || document.querySelector('.modal-backdrop')) return
       if ((e.ctrlKey || e.metaKey) && /^[zy]$/i.test(e.key)) return
       if (['Tab', 'Enter', ' ', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) return
       const cv = holder.current?.querySelector<HTMLCanvasElement>('.viewer3d-canvas')
@@ -80,7 +89,24 @@ export function ModelMode() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [saved])
 
-  const editTool = useMemo(() => makeEditTool({ edit: true }), [])
+  // the action bar that follows the selection: moved straight from the view's drawing, not through React
+  const selBar = useRef<HTMLDivElement>(null)
+  const editTool = useMemo(
+    () =>
+      makeEditTool({
+        edit: true,
+        anchor: (p) => {
+          const el = selBar.current
+          if (!el) return
+          if (!p) el.style.visibility = 'hidden'
+          else {
+            el.style.visibility = 'visible'
+            el.style.transform = `translate(${Math.round(p.x)}px, ${Math.round(Math.max(36, p.y - 18))}px) translate(-50%, -100%)`
+          }
+        },
+      }),
+    [],
+  )
   const objectTool = useMemo(() => makeEditTool({ edit: false }), [])
   const designTool = useDesignTool(design, () => setDesign('orbit'))
   const tool = md.edit ? editTool : design !== 'orbit' ? designTool : objectTool
@@ -134,9 +160,17 @@ export function ModelMode() {
   const hints = md.hints.length ? md.hints : toolHints
   const stats = (() => {
     const E = edges(mesh).size
-    if (!md.edit) return [`${mesh.faces.length} pieces`, `${mesh.verts.length} corners`]
+    const size = (vs: number[]) => {
+      if (vs.length < 2) return null
+      const ps = vs.map((v) => mesh.verts[v])
+      const d = [0, 1, 2].map((i) => Math.max(...ps.map((p) => p[i])) - Math.min(...ps.map((p) => p[i])))
+      return `${fmtIn(d[0], 8)} × ${fmtIn(d[1], 8)} × ${fmtIn(d[2], 8)}`
+    }
+    if (!md.edit) return [`${mesh.faces.length} pieces`, `${mesh.verts.length} corners`, `Size ${size(mesh.verts.map((_, i) => i)) ?? ''} (w × h × d)`]
     const s = md.sel
-    return [`Corners ${s.verts.length}/${mesh.verts.length}`, `Edges ${s.edges.length}/${E}`, `Faces ${s.faces.length}/${mesh.faces.length}`]
+    const vs = md.selectMode === 'face' ? [...new Set(mesh.faces.filter((f) => s.faces.includes(f.id)).flatMap((f) => f.loop))] : md.selectMode === 'edge' ? [...new Set(s.edges.flatMap(edgeEnds))] : s.verts
+    const sz = size(vs)
+    return [`Corners ${s.verts.length}/${mesh.verts.length}`, `Edges ${s.edges.length}/${E}`, `Faces ${s.faces.length}/${mesh.faces.length}`, ...(sz ? [`Selection ${sz}`] : [])]
   })()
   const toggle = (on: boolean, label: string, title: string, flip: () => void) => (
     <button className={`toggle ${on ? 'on' : ''}`} aria-pressed={on} title={title} onClick={flip}>
@@ -235,7 +269,7 @@ export function ModelMode() {
             spin={false}
             label="Model view. Middle-drag or drag the axis ball to orbit, Shift-drag to pan, scroll to zoom. Tab switches object and edit mode. Right-click for a menu. Press ? for every key."
           />
-          {md.lastOp && (
+          {md.lastOp && lastStepId === md.lastOp.stepId && (
             <div className={`redo-panel ${md.redoOpen ? 'open' : ''}`}>
               <button className="redo-head" aria-expanded={md.redoOpen} onClick={() => md.set({ redoOpen: !md.redoOpen })} title="Adjust last operation (F9)">
                 <span aria-hidden>{md.redoOpen ? '▾' : '▸'}</span> {md.lastOp.label}
@@ -247,6 +281,25 @@ export function ModelMode() {
             <button className="panel-reopen" title="Show the side panel (N)" onClick={() => md.set({ panelOpen: true })}>
               ‹ Panel
             </button>
+          )}
+          {md.edit && (
+            <div className="sel-bar" ref={selBar} style={{ visibility: 'hidden' }} role="toolbar" aria-label="Quick actions for the selection" onMouseDown={(e) => e.preventDefault()}>
+              {SEL_ACTIONS[md.selectMode].map((id) => {
+                const o = opById(id)
+                return (
+                  <button key={id} title={`${o.hint ?? o.label}${o.key ? ` (${o.key})` : ''}`} onClick={() => o.run()}>
+                    {o.label}
+                  </button>
+                )
+              })}
+              <button title="Everything you can do with this (right-click)" aria-label="More" onClick={() => {
+                const r = selBar.current!.getBoundingClientRect()
+                const h = holder.current!.getBoundingClientRect()
+                md.set({ popup: { kind: 'context', x: r.right - h.left - 20, y: r.bottom - h.top + 4 } })
+              }}>
+                ⋯
+              </button>
+            </div>
           )}
           <ViewPopup w={box.w} h={box.h} />
           <QuickStart />

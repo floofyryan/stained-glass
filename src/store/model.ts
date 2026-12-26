@@ -49,6 +49,10 @@ type ModelState = {
   shelfOpen: boolean
   redoOpen: boolean
   statsOn: boolean
+  /** edge lengths drawn on the selection */
+  measure: boolean
+  /** the last command run on the selection, for Shift+R */
+  lastRun: { label: string; fn: (m: Mesh, sel: Sel) => OpResult } | null
   /** key hints for the status bar while an operation is in progress */
   hints: [string, string][]
   xMirror: boolean
@@ -78,6 +82,8 @@ export const useModel = create<ModelState>((set) => ({
   shelfOpen: true,
   redoOpen: true,
   statsOn: true,
+  measure: true,
+  lastRun: null,
   hints: [],
   xMirror: false,
   snap: 'off',
@@ -145,6 +151,7 @@ export function runOp(label: string, fn: (m: Mesh, sel: Sel) => OpResult, adjust
   if (r.mesh === m) return false
   const id = commitMesh(r.mesh, label)
   if (!id) return false
+  md.set({ lastRun: { label, fn } })
   md.set({ sel: r.sel, preview: null, lastOp: adjust ? { label, before: m, params: adjust.params, fields: adjust.fields, run: adjust.run, stepId: id } : null })
   return true
 }
@@ -165,4 +172,24 @@ export function adjustLast(params: Record<string, number>) {
   const r = op.run(op.before, params)
   const id = commitMesh(r.mesh, op.label)
   md.set({ sel: r.sel, lastOp: { ...op, params, stepId: id } })
+}
+
+/** Shift+R: do the last thing again (an extrude again from the new faces, say). */
+export function repeatLast() {
+  const md = useModel.getState()
+  const m = currentMesh()
+  if (!m) return
+  const op = md.lastOp
+  if (op) {
+    const r = op.run(m, op.params)
+    if (r.mesh === m || r.mesh.faces.length === 0) return toast(`Can’t repeat ${op.label.toLowerCase()} here.`)
+    const id = commitMesh(r.mesh, op.label)
+    if (id) md.set({ sel: r.sel, lastOp: { ...op, before: m, stepId: id } })
+    return
+  }
+  if (md.lastRun) {
+    runOp(md.lastRun.label, md.lastRun.fn)
+    return
+  }
+  toast('Nothing to repeat yet.')
 }
