@@ -10,6 +10,7 @@ import { applyAffine, clipLinesToPanel, dedupeLines, symmetricCopies, type Affin
 import type { Panel } from './outline'
 import { flattenLine } from './bezier'
 import { cube } from '../mesh/shapes'
+import { evalModifiers } from '../mesh/modifiers'
 import { edges as meshEdges, faceLabel } from '../mesh/mesh'
 import type { Mesh } from '../model/types'
 
@@ -713,7 +714,7 @@ function tidyNoTurn(net: Pt[][]): { net: Pt[][]; width: number; height: number }
 export function buildObject(p: ObjectParams): BuiltObject {
   if (p.kind === 'mesh') {
     if (!p.mesh || !p.mesh.faces.length) throw new Error('The model has no faces.')
-    const solid = meshSolid(p.mesh)
+    const solid = meshSolid(evalModifiers(p.mesh, p.modifiers))
     const tries = [solid.parent, ...(solid.alts ?? [])].map((pref) => {
       const u = unfoldGreedy(solid, pref, false)
       return { ...buildFrom(p, solid, u.net, u.parts > 1), parts: u.parts }

@@ -12,8 +12,9 @@ import {
   edgesOfVerts, type KnifePoint, type Sel,
 } from '../../mesh/ops'
 import { rotateAbout, vadd, vdot, vlerp, vmean, vnorm, vscale, vsub } from '../../mesh/v3'
-import type { Mesh, Pt, V3 } from '../../model/types'
-import { commitMesh, currentMesh, repeatLast, runOp, useModel, type EditTool, type OpField, type PopupKind, type SelectMode } from '../../store/model'
+import type { Mesh, Modifier, Pt, V3 } from '../../model/types'
+import { evalModifiers } from '../../mesh/modifiers'
+import { commitMesh, currentMesh, currentModifiers, repeatLast, runOp, useModel, type EditTool, type OpField, type PopupKind, type SelectMode } from '../../store/model'
 import type { PointerInfo, ViewCtx, ViewTool } from '../viewport/types'
 
 type ModalKind = 'grab' | 'rotate' | 'scale' | 'inset' | 'bevel' | 'bevelv'
@@ -86,7 +87,20 @@ export function pivotOf(m: Mesh, verts: number[]): V3 {
 }
 
 /** Can the eye see this face's outside (or is X-ray on)? */
-const visibleFaces = (ctx: ViewCtx) => ctx.faces.map((f) => f.facing || md().xray)
+/** Faces hidden with H, as indices into the mesh. */
+const hiddenIdx = (m: Mesh | null): Set<number> => {
+  const h = md().hidden
+  if (!m || !h.length) return new Set()
+  const ids = new Set(h)
+  return new Set(m.faces.map((f, i) => (ids.has(f.id) ? i : -1)).filter((i) => i >= 0))
+}
+const visibleFaces = (ctx: ViewCtx) => {
+  const m = working()
+  const hid = hiddenIdx(m)
+  // copies made by modifiers come after the mesh's own faces: never picked
+  const n = m ? m.faces.length : ctx.faces.length
+  return ctx.faces.map((f, i) => i < n && !hid.has(i) && (f.facing || md().xray))
+}
 
 /** The shortest chain of corners from a to b along edges (Ctrl+click). */
 function vertPath(m: Mesh, a: number, b: number): number[] {
@@ -209,14 +223,28 @@ export function makeEditTool(opts: EditToolOpts): ViewTool {
     }
     return best
   }
-  const pickFace = (ctx: ViewCtx, q: Pt): number | null => ctx.hit(q)?.face ?? null
+  const pickFace = (ctx: ViewCtx, q: Pt): number | null => {
+    const f = ctx.hit(q)?.face ?? null
+    const m = working()
+    return f === null || !m || f >= m.faces.length || hiddenIdx(m).has(f) ? null : f
+  }
 
   // ---- modal operations -----------------------------------------------------
   const inchPerPx = (ctx: ViewCtx, p: V3) => ctx.dpr / (ctx.cam.scale * ctx.cam.depth(p).k)
 
   /** Move the selected corners, and with proportional editing on, the ones near them part of the way. */
   const applyMove = (M: Modal, fn: (p: V3) => V3): Mesh => {
-    const mesh = moveVerts(M.base, M.verts, fn)
+    let mesh = moveVerts(M.base, M.verts, fn)
+    // a mirror modifier with clipping: corners on the mirror plane stay on it
+    const clips = edit ? currentModifiers().filter((x) => x.kind === 'mirror' && x.on && x.clip) : []
+    if (clips.length) {
+      const verts = mesh.verts.slice()
+      for (const c of clips) {
+        const ax = (c as { axis: 0 | 2 }).axis
+        for (const v of M.verts) if (Math.abs(M.base.verts[v][ax]) < 1e-4) verts[v] = verts[v].map((x, k) => (k === ax ? 0 : x)) as V3
+      }
+      mesh = { ...mesh, verts }
+    }
     M.propUsed = false
     // not for an extrude or a duplicate: new geometry moves alone
     if (!edit || !md().prop || M.base !== M.before || (M.kind !== 'grab' && M.kind !== 'rotate' && M.kind !== 'scale')) return mesh
@@ -248,7 +276,15 @@ export function makeEditTool(opts: EditToolOpts): ViewTool {
       toast('Select something first.')
       return
     }
-    const pivot = extra.pivot ?? pivotOf(base, verts)
+    let pivot = extra.pivot ?? pivotOf(base, verts)
+    // the whole object turns and scales about the middle of its live copies, so they stay joined
+    if (!edit && !extra.pivot && md().pivot !== 'cursor') {
+      for (const x of currentModifiers()) {
+        if (!x.on) continue
+        if (x.kind === 'radial') pivot = [0, pivot[1], 0]
+        if (x.kind === 'mirror') pivot = pivot.map((c, k) => (k === x.axis ? 0 : c)) as V3
+      }
+    }
     modal = { kind, label, base, before: extra.before ?? base, verts, pivot, start: lastQ, axis: null, along: null, typed: '', sel: md().sel, amount: 0, ...extra }
     update(ctx, lastQ, false, false)
   }
@@ -542,7 +578,12 @@ export function makeEditTool(opts: EditToolOpts): ViewTool {
     const s = md().sel
     if (k === 'KeyA' && !ctrl) {
       if (e.altKey) md().set({ sel: noSel() })
-      else setSel(m, sm, { verts: m.verts.map((_, i) => i), edges: [...edges(m).keys()], faces: m.faces.map((f) => f.id) })
+      else {
+        const hid = hiddenIdx(m)
+        const fs = m.faces.filter((_, i) => !hid.has(i))
+        const vs = [...new Set(fs.flatMap((f) => f.loop))]
+        setSel(m, sm, { verts: vs, edges: edgesOfVerts(m, vs), faces: fs.map((f) => f.id) })
+      }
       return true
     }
     if (k === 'KeyI' && ctrl) {
@@ -929,6 +970,11 @@ export function makeEditTool(opts: EditToolOpts): ViewTool {
       if (k === 'KeyO' && plain && edit) return md().set({ prop: !md().prop }), true
       if (k === 'F9') return md().set({ redoOpen: true }), true
       if (k === 'KeyR' && e.shiftKey && !e.ctrlKey) return repeatLast(), true
+      if (k === 'KeyH' && edit && !e.ctrlKey) {
+        if (e.altKey) revealAll()
+        else hideFaces(!e.shiftKey)
+        return true
+      }
       if (selKey(e, ctx)) return true
       if (opKey(e, ctx)) return true
       if (k === 'Escape' && edit && md().sel.verts.length) {
@@ -954,11 +1000,12 @@ export function makeEditTool(opts: EditToolOpts): ViewTool {
       const vf = vertexFaces(m)
       const s = md().sel
       const sm = mode()
+      const hid = hiddenIdx(m)
       if (edit) {
         // selected faces
         const fsel = new Set(s.faces)
         m.faces.forEach((f, fi) => {
-          if (!fsel.has(f.id)) return
+          if (!fsel.has(f.id) || hid.has(fi)) return
           g.beginPath()
           f.loop.forEach((v, k) => {
             const q = S(m.verts[v])
@@ -973,6 +1020,7 @@ export function makeEditTool(opts: EditToolOpts): ViewTool {
         const esel = new Set(s.edges)
         const seams = new Set(m.seams ?? [])
         for (const [k, e] of edges(m)) {
+          if (hid.size && e.faces.every((fi) => hid.has(fi))) continue
           const front = e.faces.some((fi) => vis[fi])
           const a = S(m.verts[e.a]), b = S(m.verts[e.b])
           g.beginPath()
@@ -990,6 +1038,7 @@ export function makeEditTool(opts: EditToolOpts): ViewTool {
           const vsel = new Set(s.verts)
           m.verts.forEach((p, i) => {
             const front = vf[i].some((fi) => vis[fi])
+            if (hid.size && vf[i].length && vf[i].every((fi) => hid.has(fi))) return
             if (!front && !vsel.has(i)) return
             const q = S(p)
             g.beginPath()
@@ -1184,15 +1233,26 @@ function segDist(p: Pt, a: Pt, b: Pt) {
 }
 
 /** The mesh's faces as the 3D view shows them in edit mode, with bent ones washed red. */
-export function meshDisplay(m: Mesh, tol = 1 / 32) {
-  const faces = m.faces.map((f) => faceAsObjectFace(m, f))
-  const tints = m.faces.map((f) => {
+export function meshDisplay(m: Mesh, tol = 1 / 32, hidden: string[] = [], mods: Modifier[] = []) {
+  const hid = new Set(hidden)
+  // a hidden face is squashed to a point, so it isn't drawn (the faces keep their places for picking)
+  const faces = m.faces.map((f) => {
+    const of = faceAsObjectFace(m, f)
+    if (!hid.has(f.id)) return of
+    const c = vmean(of.xyz)
+    return { ...of, net: of.net.map(() => of.net[0]), xyz: of.xyz.map(() => c) }
+  })
+  // copies made by live modifiers, shown pale after the mesh's own faces
+  const ids = new Set(m.faces.map((f) => f.id))
+  const ev = mods.some((x) => x.on) ? evalModifiers(m, mods) : null
+  const ghosts = ev ? ev.faces.filter((f) => !ids.has(f.id)).map((f) => faceAsObjectFace(ev, f)) : []
+  const tints = [...m.faces.map((f) => {
     const ps = faceVerts(m, f)
     const n = vnorm(regionNormalOf(ps))
     const c = vmean(ps)
     return ps.some((p) => Math.abs(vdot(vsub(p, c), n)) > tol) ? '#d23c3c' : null
-  })
-  return { faces, tints }
+  }), ...ghosts.map(() => '#9db4d6')]
+  return { faces: [...faces, ...ghosts], tints }
 }
 function regionNormalOf(ps: V3[]): V3 {
   let n: V3 = [0, 0, 0]
@@ -1241,4 +1301,25 @@ export function altClick(p: PointerInfo, ctx: ViewCtx): boolean {
     setSel(m, 'vert', { verts: p.shift ? [...new Set([...s.verts, ...vs])] : vs })
   }
   return true
+}
+
+/** H: hide the selected faces (Shift+H: everything else). */
+export function hideFaces(selected = true) {
+  const m = currentMesh()
+  if (!m) return
+  const st = useModel.getState()
+  const sel = new Set(st.sel.faces)
+  const ids = selected ? [...sel] : m.faces.map((f) => f.id).filter((id) => !sel.has(id))
+  if (!ids.length) return toast(selected ? 'Select faces to hide (in Faces mode, or select all their corners).' : 'Select the faces to keep.')
+  const hidden = [...new Set([...st.hidden, ...ids])]
+  st.set({ hidden, sel: selected ? noSel() : st.sel })
+}
+
+/** Alt+H: show every hidden face again, selected. */
+export function revealAll() {
+  const m = currentMesh()
+  const st = useModel.getState()
+  if (!m || !st.hidden.length) return
+  const ids = st.hidden.filter((id) => m.faces.some((f) => f.id === id))
+  st.set({ hidden: [], sel: selFrom(m, 'face', { faces: ids }), selectMode: st.selectMode === 'face' ? 'face' : st.selectMode })
 }

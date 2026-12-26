@@ -2809,3 +2809,31 @@ kbd {
 .tool-shelf button {
   position: relative;
 }
+
+/* ---- live modifiers ---- */
+.live-mod {
+  border: 1px solid var(--line, #ddd);
+  border-radius: 6px;
+  padding: 6px 8px;
+  margin-bottom: 6px;
+}
+.live-mod.off {
+  opacity: 0.6;
+}
+.live-mod-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.live-mod .row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin: 4px 0;
+}
+.live-mods .row.wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}

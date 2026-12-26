@@ -7,7 +7,8 @@ import { create } from 'zustand'
 import { defaultParams } from '../geometry/object3d'
 import { meshFromObject } from '../mesh/mesh'
 import { noSel, type OpResult, type Sel } from '../mesh/ops'
-import type { Mesh, Object3D, V3 } from '../model/types'
+import type { Mesh, Modifier, Object3D, V3 } from '../model/types'
+import { evalModifiers } from '../mesh/modifiers'
 import { applyObject } from './features'
 import { useStore } from './store'
 
@@ -51,6 +52,8 @@ type ModelState = {
   statsOn: boolean
   /** edge lengths drawn on the selection */
   measure: boolean
+  /** faces hidden while editing (H), by id; Alt+H shows them again */
+  hidden: string[]
   /** the last command run on the selection, for Shift+R */
   lastRun: { label: string; fn: (m: Mesh, sel: Sel) => OpResult } | null
   /** key hints for the status bar while an operation is in progress */
@@ -83,6 +86,7 @@ export const useModel = create<ModelState>((set) => ({
   redoOpen: true,
   statsOn: true,
   measure: true,
+  hidden: [],
   lastRun: null,
   hints: [],
   xMirror: false,
@@ -114,11 +118,11 @@ export function currentMesh(): Mesh | null {
 const toast = (msg: string) => window.dispatchEvent(new CustomEvent('gs-toast', { detail: msg }))
 
 /** Save a new mesh as a timeline step; the design follows faces that keep their name and shape. Returns the step id, or null. */
-export function commitMesh(mesh: Mesh, label: string): string | null {
+export function commitMesh(mesh: Mesh, label: string, modifiers?: Modifier[]): string | null {
   const st = useStore.getState()
   const o = st.project.shape?.object
   const base = o?.params.kind === 'mesh' ? o.params : { ...defaultParams('mesh'), top: o?.params.top ?? true, bottom: o?.params.bottom ?? true }
-  const params = { ...base, kind: 'mesh' as const, mesh }
+  const params = { ...base, kind: 'mesh' as const, mesh, modifiers: modifiers ?? base.modifiers }
   let failed: string | null = null
   const prevId = st.steps[st.cursor - 1]?.id ?? null
   st.update(
@@ -192,4 +196,32 @@ export function repeatLast() {
     return
   }
   toast('Nothing to repeat yet.')
+}
+
+/** The live modifiers on the model (mirror, repeats). */
+export function currentModifiers(): Modifier[] {
+  const o = useStore.getState().project.shape?.object
+  return o?.params.kind === 'mesh' ? (o.params.modifiers ?? []) : []
+}
+
+/** Save a new list of modifiers (the mesh stays as it is). */
+export function commitModifiers(mods: Modifier[], label: string) {
+  const m = currentMesh()
+  if (m) commitMesh(m, label, mods)
+}
+
+/** The model with its modifiers worked out: what becomes glass. */
+export function evaluatedMesh(): Mesh | null {
+  const m = currentMesh()
+  return m ? evalModifiers(m, currentModifiers()) : null
+}
+
+/** Make the modifiers part of the mesh, so their copies can be edited one by one. */
+export function applyModifiers(): boolean {
+  const mods = currentModifiers()
+  const m = currentMesh()
+  if (!m || !mods.length) return false
+  const id = commitMesh(evalModifiers(m, mods), 'Apply modifiers', [])
+  if (id) useModel.getState().set({ sel: noSel(), lastOp: null })
+  return !!id
 }

@@ -12,9 +12,12 @@ import {
 import { triangulateBent } from '../../mesh/shapes'
 import { vadd, vmean, vscale, vsub } from '../../mesh/v3'
 import type { Mesh, V3 } from '../../model/types'
-import { currentMesh, runOp, useModel } from '../../store/model'
+import { applyModifiers, commitModifiers, currentMesh, currentModifiers, runOp, useModel } from '../../store/model'
+import { MODIFIER_NAMES, newModifier } from '../../mesh/modifiers'
+import { hideFaces, revealAll } from './editTool'
+import type { Modifier } from '../../model/types'
 
-export type OpGroup = 'Mesh' | 'Faces' | 'Edges' | 'Corners' | 'Glass' | 'Select' | 'Shape' | 'Snap' | 'Transform'
+export type OpGroup = 'Mesh' | 'Faces' | 'Edges' | 'Corners' | 'Glass' | 'Select' | 'Shape' | 'Snap' | 'Transform' | 'Show' | 'Live'
 export type Operator = { id: string; label: string; key?: string; group: OpGroup; edit: boolean; hint?: string; run: () => void }
 
 const md = () => useModel.getState()
@@ -160,6 +163,17 @@ export const OPERATORS: Operator[] = [
     id: 'array-line', label: 'Repeat in a row', group: 'Mesh', edit: false,
     run: () => runOp('Repeat in a row', (m) => arrayLinear(m, 3, [meshBounds(m).max[0] - meshBounds(m).min[0], 0, 0]), { params: { count: 3, gap: 0 }, fields: [{ key: 'count', label: 'Copies', step: 1, min: 2, max: 30, unit: '' }, { key: 'gap', label: 'Gap', step: 1 / 16, unit: IN }], run: (m, p) => arrayLinear(m, p.count, [meshBounds(m).max[0] - meshBounds(m).min[0] + p.gap, 0, 0]) }),
   },
+  // showing and hiding
+  { id: 'hide', label: 'Hide selected', key: 'H', group: 'Show', edit: true, hint: 'Get faces out of the way to reach what is behind them', run: () => hideFaces(true) },
+  { id: 'hide-others', label: 'Hide everything else', key: 'Shift H', group: 'Show', edit: true, run: () => hideFaces(false) },
+  { id: 'reveal', label: 'Show hidden', key: 'Alt H', group: 'Show', edit: true, run: () => revealAll() },
+  // live modifiers: edit one part, the copies follow
+  { id: 'live-mirror', label: 'Live mirror', group: 'Live', edit: false, hint: 'Edit one half (x > 0); the other half follows', run: () => addLive('mirror') },
+  { id: 'live-radial', label: 'Live repeat round', group: 'Live', edit: false, hint: 'Edit one slice; the copies round the middle follow', run: () => addLive('radial') },
+  { id: 'live-linear', label: 'Live repeat in a row', group: 'Live', edit: false, run: () => addLive('linear') },
+  { id: 'keep-half', label: 'Keep the right half', group: 'Live', edit: false, hint: 'Delete faces left of the middle, ready for a live mirror', run: () => runOp('Keep right half', (m) => keepWhere(m, (c) => c[0] > -1e-4)) },
+  { id: 'keep-slice', label: 'Keep one slice', group: 'Live', edit: false, hint: 'Keep one wedge of a round shape, ready for a live repeat', run: () => keepSlice() },
+  { id: 'apply-live', label: 'Apply live changes', group: 'Live', edit: false, hint: 'Make the copies real, to edit them one by one', run: () => (applyModifiers() ? toast('The copies are now part of the model.') : toast('No live changes to apply.')) },
   // glass
   { id: 'planarize', label: 'Make every face flat', group: 'Glass', edit: false, hint: 'Nudge corners until every face is flat glass', run: () => runOp('Make faces flat', (m) => planarize(m)) },
   { id: 'flatten', label: 'Flatten selected faces', group: 'Glass', edit: true, run: () => runOp('Flatten faces', (m, s) => flattenFaces(m, s.faces.length ? s.faces : m.faces.map((f) => f.id), 60)) },
@@ -271,3 +285,47 @@ OPERATORS.push(
 )
 
 export const opById = (id: string) => OPERATORS.find((o) => o.id === id)!
+
+function addLive(kind: Modifier['kind']) {
+  const mods = currentModifiers()
+  if (mods.some((x) => x.kind === kind)) return toast(`${MODIFIER_NAMES[kind]} is already on: change it under Live changes.`)
+  let mod = newModifier(kind, mods)
+  if (kind === 'radial') {
+    const n = sliceCount()
+    if (n) mod = { ...mod, count: n } as Modifier
+  }
+  commitModifiers([...mods, mod], `Live ${MODIFIER_NAMES[kind].toLowerCase()}`)
+  md().set({ panelOpen: true })
+}
+
+/** Keep the faces whose middle passes the test. */
+function keepWhere(m: Mesh, keep: (c: V3) => boolean) {
+  const faces = m.faces.filter((f) => keep(vmean(f.loop.map((v) => m.verts[v]))))
+  if (!faces.length || faces.length === m.faces.length) return { mesh: m, sel: noSel(), note: 'Nothing to take away here.' }
+  return { mesh: weld({ ...m, faces }, 1e-6), sel: noSel() }
+}
+
+/** How many equal wedges a round shape seems to be made of: the faces round its middle. */
+function sliceCount(): number | null {
+  const m = currentMesh()
+  if (!m) return null
+  const live = currentModifiers().find((x) => x.kind === 'radial')
+  if (live && live.kind === 'radial') return live.count
+  const angles = new Set(m.faces.map((f) => {
+    const c = vmean(f.loop.map((v) => m.verts[v]))
+    return Math.hypot(c[0], c[2]) < 1e-3 ? null : Math.round((Math.atan2(c[2], c[0]) * 180) / Math.PI)
+  }).filter((a) => a !== null))
+  return angles.size >= 3 && angles.size <= 64 ? angles.size : null
+}
+
+function keepSlice() {
+  const n = sliceCount()
+  if (!n) return toast('This shape doesn’t look round: it needs faces spaced evenly round the middle.')
+  const half = Math.PI / n
+  runOp('Keep one slice', (m) => keepWhere(m, (c) => {
+    if (Math.hypot(c[0], c[2]) < 1e-3) return false
+    const a = Math.atan2(c[2], c[0])
+    return a >= -half - 1e-6 && a < half - 1e-6
+  }))
+  toast(`Kept 1 of ${n} slices. Add Live repeat round (${n} copies) to build the rest.`)
+}

@@ -86,6 +86,8 @@ export function meshItems(edit: boolean): MenuItem[] {
       ...ops('cursor-to-selected', 'cursor-origin', 'sel-to-floor'),
       { heading: 'Shape' },
       ...ops('mirror', 'array-radial', 'array-line', 'recalc'),
+      { heading: 'Live (copies follow your edits)' },
+      ...ops('live-mirror', 'live-radial', 'live-linear', 'keep-half', 'keep-slice', 'apply-live'),
       { heading: 'Glass' },
       ...ops('planarize', 'tri-bent'),
     ]
@@ -101,6 +103,8 @@ export function meshItems(edit: boolean): MenuItem[] {
     ...group('Corners'),
     { heading: 'Snap' },
     ...ops('cursor-to-selected', 'sel-to-cursor', 'cursor-origin'),
+    { heading: 'Show' },
+    ...ops('hide', 'hide-others', 'reveal'),
     { heading: 'Clean up' },
     ...ops('recalc', 'merge-dist', 'delete'),
     { heading: 'Glass' },

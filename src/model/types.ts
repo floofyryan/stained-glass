@@ -91,7 +91,14 @@ export type ObjectParams = {
   tiers?: ObjectTier[]
   /** mesh: the modelled shape (the Model step) */
   mesh?: Mesh
+  /** mesh: live changes worked out from it each time (mirror, repeats), as Blender's modifiers */
+  modifiers?: Modifier[]
 }
+/** A live change to a model: you edit the original and the copies follow. */
+export type Modifier =
+  | { id: string; kind: 'mirror'; on: boolean; axis: 0 | 2; clip: boolean }
+  | { id: string; kind: 'radial'; on: boolean; count: number }
+  | { id: string; kind: 'linear'; on: boolean; count: number; gap: number }
 export type Object3D = { params: ObjectParams; faces: ObjectFace[] }
 /** A piece of a custom outline: straight, or cubic with c1/c2. */
 export type PathSeg = { p0: Pt; p1: Pt; c1?: Pt; c2?: Pt }

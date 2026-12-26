@@ -7,7 +7,9 @@ import { buildSurface, primitive, PRIMITIVES, PROFILE_NAMES, radiusForSide, type
 import { vadd, vdist, vmean, vsub } from '../../mesh/v3'
 import type { Mesh, V3 } from '../../model/types'
 import { fmtIn } from '../../model/units'
-import { adjustLast, commitMesh, runOp, useModel } from '../../store/model'
+import { adjustLast, applyModifiers, commitMesh, commitModifiers, runOp, useModel } from '../../store/model'
+import { evalModifiers, MODIFIER_NAMES } from '../../mesh/modifiers'
+import type { Modifier } from '../../model/types'
 import { useStore } from '../../store/store'
 import { InchInput } from '../InchInput'
 import { NextStep } from '../NextStep'
@@ -26,7 +28,10 @@ export function ModelPanel({ mesh, onFrame }: { mesh: Mesh; onFrame: (face: numb
     const big = library.filter((g) => !g.isScrap).sort((a, b) => b.width * b.height - a.width * a.height)[0]
     return big ? [Math.max(big.width, big.height), Math.min(big.width, big.height)] : [6, 4]
   }, [library])
-  const issues = useMemo(() => checkMesh(mesh, { ...DEFAULT_CHECK, sheet }), [mesh, sheet])
+  const mods = object?.params.kind === 'mesh' ? object.params.modifiers : undefined
+  // the glass is checked as it will be made: with the live copies
+  const full = useMemo(() => evalModifiers(mesh, mods), [mesh, mods])
+  const issues = useMemo(() => checkMesh(full, { ...DEFAULT_CHECK, sheet }), [full, sheet])
   const parts = useMemo(() => {
     if (object?.params.kind !== 'mesh') return null
     try {
@@ -49,14 +54,17 @@ export function ModelPanel({ mesh, onFrame }: { mesh: Mesh; onFrame: (face: numb
         </Section>
       )}
       <Section id="model-sel" title={md.edit ? 'Selection' : 'Size'}>
-        {md.edit ? <SelectionInfo mesh={mesh} sheet={sheet} onFrame={onFrame} /> : <SizeInfo mesh={mesh} />}
+        {md.edit ? <SelectionInfo mesh={mesh} sheet={sheet} onFrame={onFrame} /> : <SizeInfo mesh={full} />}
+      </Section>
+      <Section id="model-live" title="Live changes" defaultOpen={!!mods?.length} badge={mods?.some((x) => x.on) ? <span className="tab-badge">{mods.filter((x) => x.on).length}</span> : undefined}>
+        <LiveChanges mods={mods ?? []} />
       </Section>
       <Section id="model-check" title="Glass check" badge={issues.filter((i) => i.severity === 'error').length ? <span className="tab-badge todo">{issues.filter((i) => i.severity === 'error').length}</span> : undefined}>
-        <GlassCheck mesh={mesh} issues={issues} sheet={sheet} />
+        <GlassCheck mesh={full} issues={issues} sheet={sheet} />
       </Section>
       <Section id="model-pattern" title="Pattern" defaultOpen={false}>
         <p className="small">
-          {mesh.faces.length} faces · {(mesh.seams ?? []).length} marked seam{(mesh.seams ?? []).length === 1 ? '' : 's'}
+          {full.faces.length} faces · {(mesh.seams ?? []).length} marked seam{(mesh.seams ?? []).length === 1 ? '' : 's'}
           {parts !== null && <> · the flat pattern is in {parts} part{parts === 1 ? '' : 's'}</>}
         </p>
         <p className="hint">The flat pattern is unfolded for you, folding along the longest edges. Mark seams (Edit mode, select edges, Ctrl+E) where you want it cut apart.</p>
@@ -93,7 +101,8 @@ function AddShapes() {
         next = weld({ verts: [...old.verts, ...m.verts.map((p) => [p[0] + dx, p[1], p[2]] as V3)], faces: [...old.faces, ...m.faces.map((f) => ({ ...f, id: `f${++k}`, loop: f.loop.map((v) => v + off) }))], seams: old.seams })
       }
     }
-    if (commitMesh(next, join ? `Add ${label.toLowerCase()}` : `Shape: ${label}`)) cur.set({ sel: noSel(), lastOp: null })
+    // a new shape starts without live copies or hidden faces
+    if (commitMesh(next, join ? `Add ${label.toLowerCase()}` : `Shape: ${label}`, join ? undefined : [])) cur.set({ sel: noSel(), lastOp: null, ...(join ? {} : { hidden: [] }) })
   }
   return (
     <>
@@ -447,3 +456,75 @@ function FileTools({ mesh }: { mesh: Mesh }) {
 }
 
 export { vsub }
+
+const LIVE_HINT: Record<Modifier['kind'], string> = {
+  mirror: 'Edit one side; the other side copies it. Corners on the middle line stay on it.',
+  radial: 'Edit one slice; the copies round the middle follow.',
+  linear: 'Edit the first one; the copies in the row follow.',
+}
+
+/** Live modifiers: the copies follow every edit until you apply them. */
+function LiveChanges({ mods }: { mods: Modifier[] }) {
+  const set = (i: number, patch: Partial<Modifier>, label: string) => commitModifiers(mods.map((x, k) => (k === i ? ({ ...x, ...patch } as Modifier) : x)), label)
+  const has = (k: Modifier['kind']) => mods.some((x) => x.kind === k)
+  const add = (id: string) => OPERATORS.find((o) => o.id === id)?.run()
+  return (
+    <div className="live-mods">
+      {!mods.length && <p className="hint">Make one part and let the rest copy it. Edit a half and see the whole: change one panel of a lampshade and every panel changes with it.</p>}
+      {mods.map((x, i) => (
+        <div key={x.id} className={`live-mod ${x.on ? '' : 'off'}`}>
+          <div className="live-mod-head">
+            <label>
+              <input type="checkbox" checked={x.on} onChange={() => set(i, { on: !x.on }, x.on ? `Turn off ${MODIFIER_NAMES[x.kind].toLowerCase()}` : `Turn on ${MODIFIER_NAMES[x.kind].toLowerCase()}`)} />
+              <b>{MODIFIER_NAMES[x.kind]}</b>
+            </label>
+            <button className="link" title="Remove (the copies go; your part stays)" onClick={() => commitModifiers(mods.filter((_, k) => k !== i), `Remove ${MODIFIER_NAMES[x.kind].toLowerCase()}`)}>
+              Remove
+            </button>
+          </div>
+          {x.kind === 'mirror' && (
+            <div className="row">
+              <span className="small">Across</span>
+              <select value={x.axis} onChange={(e) => set(i, { axis: Number(e.target.value) as 0 | 2 }, 'Mirror axis')}>
+                <option value={0}>left–right</option>
+                <option value={2}>front–back</option>
+              </select>
+              <label className="small">
+                <input type="checkbox" checked={x.clip} onChange={() => set(i, { clip: !x.clip }, 'Mirror clipping')} /> keep the middle joined
+              </label>
+            </div>
+          )}
+          {x.kind === 'radial' && (
+            <div className="row">
+              <span className="small">Copies</span>
+              <input type="number" min={2} max={64} value={x.count} onChange={(e) => Number(e.target.value) >= 2 && set(i, { count: Math.min(64, Math.round(Number(e.target.value))) }, 'Repeat round copies')} style={{ width: 60 }} />
+            </div>
+          )}
+          {x.kind === 'linear' && (
+            <div className="row">
+              <span className="small">Copies</span>
+              <input type="number" min={2} max={40} value={x.count} onChange={(e) => Number(e.target.value) >= 2 && set(i, { count: Math.min(40, Math.round(Number(e.target.value))) }, 'Repeat copies')} style={{ width: 60 }} />
+              <span className="small">Gap</span>
+              <InchInput value={x.gap} onChange={(v) => set(i, { gap: v }, 'Repeat gap')} />
+            </div>
+          )}
+          <p className="hint">{LIVE_HINT[x.kind]}</p>
+        </div>
+      ))}
+      <div className="row wrap">
+        {!has('mirror') && <button onClick={() => add('live-mirror')}>+ Mirror</button>}
+        {!has('radial') && <button onClick={() => add('live-radial')}>+ Repeat round</button>}
+        {!has('linear') && <button onClick={() => add('live-linear')}>+ Repeat in a row</button>}
+      </div>
+      <div className="row wrap">
+        <button className="link" title="Delete faces left of the middle, ready for a live mirror" onClick={() => add('keep-half')}>Keep the right half</button>
+        <button className="link" title="Keep one wedge of a round shape, ready for a live repeat" onClick={() => add('keep-slice')}>Keep one slice</button>
+        {mods.length > 0 && (
+          <button className="link" title="Make the copies part of the model, to edit them one by one" onClick={() => applyModifiers()}>
+            Apply (make copies real)
+          </button>
+        )}
+      </div>
+    </div>
+  )
+}

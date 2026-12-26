@@ -24,6 +24,7 @@ const KEYS: [string, [string, string][]][] = [
     ['F3', 'Search for a command (recent first)'],
     ['F9', 'Adjust last operation'],
     ['Shift+R', 'Repeat the last command'],
+    ['H / Shift+H / Alt+H', 'Hide selected / hide the rest / show all'],
     ['Hold a pie key, point, let go', 'Pick from a pie quickly'],
   ]],
   ['Modes', [

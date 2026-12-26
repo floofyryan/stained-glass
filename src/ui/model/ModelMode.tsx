@@ -112,7 +112,8 @@ export function ModelMode() {
   const tool = md.edit ? editTool : design !== 'orbit' ? designTool : objectTool
 
   const showMesh = md.edit || !!md.preview
-  const display = useMemo(() => (showMesh && mesh ? meshDisplay(mesh) : undefined), [showMesh, mesh])
+  const mods = object?.params.kind === 'mesh' ? object.params.modifiers : undefined
+  const display = useMemo(() => (showMesh && mesh ? meshDisplay(mesh, 1 / 32, md.edit ? md.hidden : [], mods) : undefined), [showMesh, mesh, md.edit, md.hidden, mods])
   const frameFaces = useMemo(() => (saved ? saved.faces.map((f) => faceAsObjectFace(saved, f)) : undefined), [saved])
   const vp = useMemo(() => {
     const lib = new Map(library.map((g) => [g.id, g]))
@@ -170,7 +171,7 @@ export function ModelMode() {
     const s = md.sel
     const vs = md.selectMode === 'face' ? [...new Set(mesh.faces.filter((f) => s.faces.includes(f.id)).flatMap((f) => f.loop))] : md.selectMode === 'edge' ? [...new Set(s.edges.flatMap(edgeEnds))] : s.verts
     const sz = size(vs)
-    return [`Corners ${s.verts.length}/${mesh.verts.length}`, `Edges ${s.edges.length}/${E}`, `Faces ${s.faces.length}/${mesh.faces.length}`, ...(sz ? [`Selection ${sz}`] : [])]
+    return [`Corners ${s.verts.length}/${mesh.verts.length}`, `Edges ${s.edges.length}/${E}`, `Faces ${s.faces.length}/${mesh.faces.length}`, ...(sz ? [`Selection ${sz}`] : []), ...(md.hidden.length ? [`${md.hidden.length} hidden · Alt+H shows`] : [])]
   })()
   const toggle = (on: boolean, label: string, title: string, flip: () => void) => (
     <button className={`toggle ${on ? 'on' : ''}`} aria-pressed={on} title={title} onClick={flip}>

@@ -50,6 +50,13 @@ Blender. Every face is one flat piece of glass.
   the pointer; Ctrl+click selects the shortest path; Shift+R repeats the last
   command (extrude again, rotate again); Ctrl+Z while moving cancels the move;
   F3 lists your recent commands first; hovering a shelf tool explains it.
+- **Hide (H)**: hide faces to reach the inside of a closed shape; Shift+H hides
+  everything else, Alt+H shows them all again.
+- **Live changes** (Object menu, or the side panel): a live mirror, repeat round
+  or repeat in a row. Edit one half, or one slice of a lampshade, and the copies
+  follow every edit; they show pale while you edit. "Keep the right half" and
+  "Keep one slice" cut a shape down ready for them; "Apply" makes the copies
+  real when you want to change them one by one.
 - Statistics in the corner (with sizes), key hints in the status bar, N hides the side panel,
   and a quick-start card the first time.
 - **Glass check**: bent faces (washed red), pieces too big for your largest
