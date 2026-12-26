@@ -90,6 +90,20 @@ in Model, run any modelling command. **Projects** opens on big start tiles
 projects as a grid, most recent first. Print ends with a way on to the next
 project.
 
+Panels only show what the moment needs. Projects opens by itself only on your
+first visit. Sections open when they're wanted and fold away after, showing a
+one-line summary when folded:
+- Draw: panel size, symmetry and pictures until you've drawn something.
+- Model: the shape list until you've edited the shape, and the glass check
+  only when there's a problem.
+- Glass: the glass-needed list only when you're short of some glass.
+- Check: open lead only when there is some.
+
+Advanced settings (Check limits, Sheets cutting room, Print paper and labels)
+start folded. Teaching hints go once they're no longer needed. The floating 3D
+view and its button aren't shown in Model, Sheets or Print. The "adjust last
+operation" panel goes once you select something else (F9 brings it back).
+
 - **Draw**: set the panel size and draw straight lines, curves, and Bézier paths
   with the Pen tool (click for a corner, drag for a smooth point). Line ends
   snap together. Gaps and loose lines are highlighted.

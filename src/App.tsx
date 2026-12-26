@@ -261,7 +261,7 @@ export default function App() {
             <span>Search</span>
             <kbd>Ctrl K</kbd>
           </button>
-          {has3d && (
+          {has3d && mode !== 'model' && mode !== 'layout' && mode !== 'print' && (
             <button className={show3d ? 'active' : ''} onClick={() => set({ show3d: !show3d })}>
               3D view
             </button>

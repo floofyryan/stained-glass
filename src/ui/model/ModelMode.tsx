@@ -45,6 +45,10 @@ export function ModelMode() {
   const { pieces, assigned } = usePieces()
   const md = useModel()
   const lastStepId = useStore((s) => (s.cursor === s.steps.length ? (s.steps[s.cursor - 1]?.id ?? null) : null))
+  // the adjust-last panel is for the step just done: it goes once you select something else or change mode
+  const opMark = useRef<{ id: string | null; sel: unknown; edit: boolean; ping: number }>({ id: null, sel: null, edit: false, ping: 0 })
+  if (md.lastOp && (opMark.current.id !== md.lastOp.stepId || opMark.current.ping !== md.redoPing)) opMark.current = { id: md.lastOp.stepId, sel: md.sel, edit: md.edit, ping: md.redoPing }
+  const opFresh = !!md.lastOp && opMark.current.sel === md.sel && opMark.current.edit === md.edit
   const [design, setDesign] = useState<DesignMode>('orbit')
   const [view, setView] = useState<ViewJump | undefined>()
   const holder = useRef<HTMLDivElement>(null)
@@ -270,7 +274,7 @@ export function ModelMode() {
             spin={false}
             label="Model view. Middle-drag or drag the axis ball to orbit, Shift-drag to pan, scroll to zoom. Tab switches object and edit mode. Right-click for a menu. Press ? for every key."
           />
-          {md.lastOp && lastStepId === md.lastOp.stepId && (
+          {md.lastOp && lastStepId === md.lastOp.stepId && opFresh && (
             <div className={`redo-panel ${md.redoOpen ? 'open' : ''}`}>
               <button className="redo-head" aria-expanded={md.redoOpen} onClick={() => md.set({ redoOpen: !md.redoOpen })} title="Adjust last operation (F9)">
                 <span aria-hidden>{md.redoOpen ? '▾' : '▸'}</span> {md.lastOp.label}

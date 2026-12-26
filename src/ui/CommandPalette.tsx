@@ -90,8 +90,8 @@ export function CommandPalette({ onClose, onLibrary }: { onClose: () => void; on
     c.run()
   }
   return (
-    <div className="palette-backdrop" onMouseDown={onClose}>
-      <div className="palette" role="dialog" aria-label="Search everything" onMouseDown={(e) => e.stopPropagation()}>
+    <div className="cmdk-backdrop" onMouseDown={onClose}>
+      <div className="cmdk" role="dialog" aria-label="Search everything" onMouseDown={(e) => e.stopPropagation()}>
         <input
           ref={input}
           value={q}
@@ -123,7 +123,7 @@ export function CommandPalette({ onClose, onLibrary }: { onClose: () => void; on
           ))}
           {!list.length && <li className="muted">Nothing matches “{q}”.</li>}
         </ul>
-        <div className="palette-foot muted">↑↓ to choose · Enter to go · Esc to close</div>
+        <div className="cmdk-foot muted">↑↓ to choose · Enter to go · Esc to close</div>
       </div>
     </div>
   )

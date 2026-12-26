@@ -31,6 +31,8 @@ export function ModelPanel({ mesh, onFrame }: { mesh: Mesh; onFrame: (face: numb
   const mods = object?.params.kind === 'mesh' ? object.params.modifiers : undefined
   // the glass is checked as it will be made: with the live copies
   const full = useMemo(() => evalModifiers(mesh, mods), [mesh, mods])
+  // until you change the shape itself, picking a starting shape is the first thing to do
+  const untouched = useStore((s) => s.steps.slice(0, s.cursor).every((st) => st.label.startsWith('Shape') || st.label.startsWith('New')))
   const issues = useMemo(() => checkMesh(full, { ...DEFAULT_CHECK, sheet }), [full, sheet])
   const parts = useMemo(() => {
     if (object?.params.kind !== 'mesh') return null
@@ -44,22 +46,22 @@ export function ModelPanel({ mesh, onFrame }: { mesh: Mesh; onFrame: (face: numb
   return (
     <div className="side-panel model-panel">
       <h2>Model</h2>
-      <p className="hint">Shape the object here, then design its glass in Draw. Every face is one flat piece of glass.</p>
-      <Section id="model-add" title="Start from a shape" defaultOpen={!md.edit}>
+      {untouched && <p className="hint">Shape the object here, then design its glass in Draw. Every face is one flat piece of glass.</p>}
+      <Section id="model-add" title={untouched ? 'Start from a shape' : 'New shape'} openWhen={untouched && !md.edit} note={untouched ? undefined : 'replaces the model'}>
         <AddShapes />
       </Section>
       {md.edit && (
-        <Section id="model-tools" title="Tools">
+        <Section id="model-tools2" title="All tools" defaultOpen={false} note="as in the menus">
           <Tools />
         </Section>
       )}
       <Section id="model-sel" title={md.edit ? 'Selection' : 'Size'}>
         {md.edit ? <SelectionInfo mesh={mesh} sheet={sheet} onFrame={onFrame} /> : <SizeInfo mesh={full} />}
       </Section>
-      <Section id="model-live" title="Live changes" defaultOpen={!!mods?.length} badge={mods?.some((x) => x.on) ? <span className="tab-badge">{mods.filter((x) => x.on).length}</span> : undefined}>
+      <Section id="model-live" title="Live changes" openWhen={!!mods?.length} badge={mods?.some((x) => x.on) ? <span className="tab-badge">{mods.filter((x) => x.on).length}</span> : undefined}>
         <LiveChanges mods={mods ?? []} />
       </Section>
-      <Section id="model-check" title="Glass check" badge={issues.filter((i) => i.severity === 'error').length ? <span className="tab-badge todo">{issues.filter((i) => i.severity === 'error').length}</span> : undefined}>
+      <Section id="model-check" title="Glass check" openWhen={issues.some((i) => i.severity === 'error')} note={issues.some((i) => i.severity === 'error') ? undefined : issues.length ? `${issues.length} to consider` : 'all good'} badge={issues.filter((i) => i.severity === 'error').length ? <span className="tab-badge todo">{issues.filter((i) => i.severity === 'error').length}</span> : undefined}>
         <GlassCheck mesh={full} issues={issues} sheet={sheet} />
       </Section>
       <Section id="model-pattern" title="Pattern" defaultOpen={false}>

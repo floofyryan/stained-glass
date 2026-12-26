@@ -42,7 +42,8 @@ export function ObjectView() {
   const [mode, setMode] = useState<DesignMode>('orbit')
   const tool = useDesignTool(mode, () => setMode('orbit'))
   const lines = useStore((s) => s.project.lines)
-  const inModel = useStore((s) => s.mode === 'model')
+  // Model has its own 3D view; Sheets and Print are about flat glass and paper
+  const inModel = useStore((s) => s.mode === 'model' || s.mode === 'layout' || s.mode === 'print')
   const vp = useMemo(() => {
     const lib = new Map(library.map((g) => [g.id, g]))
     return viewPieces(pieces, (id) => lib.get(assigned.get(id)?.glassId ?? '')?.color ?? null)

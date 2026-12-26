@@ -968,7 +968,7 @@ export function makeEditTool(opts: EditToolOpts): ViewTool {
       if (k === 'KeyN' && plain) return md().set({ panelOpen: !md().panelOpen }), true
       if (k === 'KeyT' && plain) return md().set({ shelfOpen: !md().shelfOpen }), true
       if (k === 'KeyO' && plain && edit) return md().set({ prop: !md().prop }), true
-      if (k === 'F9') return md().set({ redoOpen: true }), true
+      if (k === 'F9') return md().set({ redoOpen: true, redoPing: Date.now() }), true
       if (k === 'KeyR' && e.shiftKey && !e.ctrlKey) return repeatLast(), true
       if (k === 'KeyH' && edit && !e.ctrlKey) {
         if (e.altKey) revealAll()

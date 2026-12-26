@@ -24,7 +24,11 @@ const lineLength = (l: LeadLine) => {
   return s
 }
 
+/** Nothing drawn yet: the panel's size, symmetry and pictures are what you want first. */
+const useFresh = () => useStore((s) => s.project.lines.length === 0 && !(s.project.traces ?? []).length)
+
 export function DrawPanel() {
+  const fresh = useFresh()
   const project = useStore((s) => s.project)
   const selection = useStore((s) => s.selection)
   const snapGrid = useStore((s) => s.snapGrid)
@@ -147,11 +151,11 @@ export function DrawPanel() {
       <section>
         <h3>Pieces</h3>
         <p className="stat big">{pieces.length}</p>
-        <p className="hint">Every closed region is a piece, numbered top to bottom, left to right.</p>
+        {pieces.length <= 1 && <p className="hint">Every closed region is a piece, numbered top to bottom, left to right.</p>}
         <OpenLead />
       </section>
 
-      <Section id="panel" title="Panel shape & size">
+      <Section id="panel" title="Panel shape & size" openWhen={fresh} note={`${fmtIn(project.width)} × ${fmtIn(project.height)}`}>
         {project.shape?.object ? <ObjectSection /> : <PanelShapePicker />}
         {project.shape?.kind === 'custom' ? (
           <p className="hint">
@@ -298,13 +302,14 @@ const SYM_MODES: { id: SymmetryMode; label: string; title: string }[] = [
 ]
 
 function SymmetrySection() {
+  const fresh = useFresh()
   const symmetry = useStore((s) => s.symmetry)
   const is3d = useStore((s) => !!s.project.shape?.object)
   const { set } = useStore.getState()
   const setSym = (patch: Partial<typeof symmetry>) => set({ symmetry: { ...symmetry, ...patch } })
   const modes = is3d ? [...SYM_MODES, { id: 'faces' as const, label: 'Faces', title: 'Repeat on every matching face of the 3D object' }] : SYM_MODES
   return (
-    <Section id="symmetry" title="Symmetry" badge={symmetry.mode !== 'off' ? <span className="fold-badge">On</span> : null}>
+    <Section id="symmetry" title="Symmetry" openWhen={fresh} badge={symmetry.mode !== 'off' ? <span className="fold-badge">On</span> : null}>
       <div className="seg">
         {modes.map((m) => (
           <button key={m.id} className={symmetry.mode === m.id ? 'active' : ''} title={m.title} onClick={() => setSym({ mode: m.id })}>
@@ -345,6 +350,8 @@ function SymmetrySection() {
 }
 
 function PicturesSection() {
+  const fresh = useStore((s) => s.project.lines.length === 0)
+  const tool = useStore((s) => s.tool)
   const traces = useStore((s) => s.project.traces) ?? []
   const selectedTrace = useStore((s) => s.selectedTrace)
   const { update, set } = useStore.getState()
@@ -367,7 +374,7 @@ function PicturesSection() {
       return { ...p, traces: list }
     })
   return (
-    <Section id="pictures" title="Pictures &amp; drawings" badge={traces.length ? <span className="fold-badge">{traces.length}</span> : null}>
+    <Section id="pictures" title="Pictures &amp; drawings" openWhen={fresh || tool === 'image'} badge={traces.length ? <span className="fold-badge">{traces.length}</span> : null}>
       <label className="button file">
         Add picture or drawing…
         <input

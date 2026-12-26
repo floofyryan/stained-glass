@@ -49,6 +49,8 @@ type ModelState = {
   panelOpen: boolean
   shelfOpen: boolean
   redoOpen: boolean
+  /** F9 pressed: show the adjust-last panel again */
+  redoPing: number
   statsOn: boolean
   /** edge lengths drawn on the selection */
   measure: boolean
@@ -84,6 +86,7 @@ export const useModel = create<ModelState>((set) => ({
   panelOpen: true,
   shelfOpen: true,
   redoOpen: true,
+  redoPing: 0,
   statsOn: true,
   measure: true,
   hidden: [],

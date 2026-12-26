@@ -59,7 +59,7 @@ export function viewItems(): MenuItem[] {
     { label: 'Side panel', key: 'N', checked: s.panelOpen, run: () => s.set({ panelOpen: !s.panelOpen }) },
     { label: 'Statistics', checked: s.statsOn, run: () => s.set({ statsOn: !s.statsOn }) },
     { label: 'Measurements', checked: s.measure, run: () => s.set({ measure: !s.measure }), hint: 'Edge lengths on the selection' },
-    { label: 'Adjust last operation', key: 'F9', checked: s.redoOpen, run: () => s.set({ redoOpen: !s.redoOpen }) },
+    { label: 'Adjust last operation', key: 'F9', checked: s.redoOpen, run: () => s.set({ redoOpen: true, redoPing: Date.now() }) },
     'sep',
     { label: 'All keys', key: '?', run: () => s.set({ helpOpen: true }) },
     { label: 'Search commands', key: 'F3', run: () => s.set({ searchOpen: true }) },

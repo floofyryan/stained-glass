@@ -114,12 +114,13 @@ export async function initPersistence() {
       await loadTimeline()
     } else {
       loadProject(newProject())
-      set({ projectsOpen: true }) // first visit: offer the samples
+      // the very first visit offers the samples; after that you go straight to work
+      if (!welcomed()) set({ projectsOpen: true })
     }
     set({ loaded: true, saveState: 'saved' })
   } catch (e) {
     console.warn('Could not open local storage', e)
-    set({ loaded: true, saveState: 'error', projectsOpen: true })
+    set({ loaded: true, saveState: 'error', projectsOpen: !welcomed() })
   }
 
   // autosave
@@ -156,4 +157,15 @@ export async function initPersistence() {
       void run()
     }
   })
+}
+
+/** Has the start screen been shown before? (Asking marks it as shown.) */
+function welcomed(): boolean {
+  try {
+    if (localStorage.getItem('gs-welcomed')) return true
+    localStorage.setItem('gs-welcomed', '1')
+  } catch {
+    /* no storage at all: show it */
+  }
+  return false
 }

@@ -1,4 +1,6 @@
+import { Section } from './Section'
 import { useState } from 'react'
+import { useQuickStatus } from './workflow'
 import { defaultGrainAngle, grainAngleOf, TYPE_LABEL } from '../model/glass'
 import { fmtArea } from '../model/units'
 import { usePieces } from '../store/analysis'
@@ -8,6 +10,7 @@ import { LibraryDialog, sizeLabel, Swatch } from './LibraryDialog'
 import { NextStep } from './NextStep'
 
 export function GlassPanel() {
+  const quick = useQuickStatus()
   const library = useStore((s) => s.library)
   const active = useStore((s) => s.activeGlass)
   const lit = useStore((s) => s.litPreview)
@@ -36,6 +39,11 @@ export function GlassPanel() {
   const pieceGlass = pieceAssign?.glassId ? lib.get(pieceAssign.glassId) : undefined
   const angle = grainAngleOf(pieceAssign, pieceGlass)
 
+  // kinds of glass you don't have enough of
+  const short = [...usage.entries()].filter(([id, u]) => {
+    const g = lib.get(id)
+    return g && u.area > g.width * g.height * g.quantity
+  }).length
   return (
     <div className="side-panel">
       <section>
@@ -44,7 +52,7 @@ export function GlassPanel() {
           <span className="track" />
           Lit from behind
         </label>
-        <p className="hint">Preview the panel with light shining through it.</p>
+        {!lit && quick.unassigned === 0 && <p className="hint">Preview the panel with light shining through it.</p>}
       </section>
 
       <section>
@@ -54,7 +62,7 @@ export function GlassPanel() {
             Manage my glass…
           </button>
         </h3>
-        <p className="hint">Pick a glass, then click pieces to fill them. Shift-click a piece to pick up its glass.</p>
+        {quick.unassigned > 0 && <p className="hint">Pick a glass, then click pieces to fill them. Shift-click a piece to pick up its glass.</p>}
         <div className="palette">
           <button className={`pal-item ${active === '' ? 'active' : ''}`} onClick={() => set({ activeGlass: active === '' ? null : '' })} title="Clear glass from pieces">
             <span className="swatch eraser" style={{ width: 30, height: 30 }} />
@@ -119,8 +127,7 @@ export function GlassPanel() {
         </section>
       )}
 
-      <section>
-        <h3>Glass needed</h3>
+      <Section id="glass-needed" title="Glass needed" openWhen={short > 0} note={short ? undefined : usage.size ? `${usage.size} kinds, enough of each` : 'nothing yet'} badge={short ? <span className="tab-badge todo">{short} short</span> : undefined}>
         {[...usage.entries()].map(([id, u]) => {
           const g = lib.get(id)!
           const owned = g.width * g.height * g.quantity
@@ -137,7 +144,7 @@ export function GlassPanel() {
         {unassigned > 0 && <p className="hint warn-text">{unassigned} piece{unassigned > 1 ? 's have' : ' has'} no glass yet.</p>}
         {!usage.size && <p className="hint">Nothing assigned yet.</p>}
         <p className="hint">Area shown is finished piece area; the Sheets tab works out exactly what fits.</p>
-      </section>
+      </Section>
       {showLib && <LibraryDialog onClose={() => setShowLib(false)} />}
       <NextStep mode="glass" />
     </div>

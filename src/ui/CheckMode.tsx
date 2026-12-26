@@ -1,4 +1,6 @@
 import { OpenLead } from './OpenLead'
+import { Section } from './Section'
+import { useQuickStatus } from './workflow'
 import { useState } from 'react'
 import { ISSUE_LABEL, type Issue, type IssueKind } from '../geometry/checks'
 import { shapeToSvgPath } from '../geometry/polygon'
@@ -53,6 +55,7 @@ function CheckOverlay({ issues, selected }: { issues: Issue[]; selected: string 
 }
 
 export function CheckMode() {
+  const quick = useQuickStatus()
   const issues = useIssues()
   const { pieces } = usePieces()
   const checks = useStore((s) => s.project.checks)
@@ -117,9 +120,9 @@ export function CheckMode() {
               )}
             </>
           )}
-          <p className="hint">Dashed blue lines are suggested splits. Click one in the list to apply it. You can undo.</p>
+          {issues.some((i) => i.split) && <p className="hint">Dashed blue lines are suggested splits. Click one in the list to apply it. You can undo.</p>}
         </section>
-        <section className="issue-list">
+        {(issues.length > 0 || selPiece) && <section className="issue-list">
           <h3>
             {selPiece ? `Piece ${pieces.find((p) => p.id === selPiece)?.number ?? ''}` : 'All issues'}
             {selPiece && (
@@ -156,13 +159,14 @@ export function CheckMode() {
               )}
             </div>
           ))}
-        </section>
-        <section>
-          <h3>Open lead</h3>
-          <OpenLead />
-        </section>
-        <section>
-          <h3>Limits</h3>
+        </section>}
+        {quick.open > 0 && (
+          <section>
+            <h3>Open lead</h3>
+            <OpenLead />
+          </section>
+        )}
+        <Section id="check-limits" title="Limits" defaultOpen={false} note="what counts as a problem">
           <div className="row">
             <label>Min area</label>
             <input
@@ -202,7 +206,7 @@ export function CheckMode() {
             An inside curve is flagged when it is deeper than {checks.maxCurveDepth.toFixed(2)}× its opening. A half circle is 0.5×. Size checks use
             your glass library and the Sheets cutting room.
           </p>
-        </section>
+        </Section>
         <NextStep mode="check" />
       </div>
     </>

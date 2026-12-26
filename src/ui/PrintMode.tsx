@@ -1,3 +1,4 @@
+import { Section } from './Section'
 import { NextStep } from './NextStep'
 import { useMemo, useState } from 'react'
 import { assemblyPages, defaultPageSpec, PAPERS, patternDrawing, templatePages, tiledPages, type Drawing, type Page, type PrintSource } from '../print/layout'
@@ -186,8 +187,7 @@ export function PrintMode() {
             </>
           )}
         </section>
-        <section>
-          <h3>Paper</h3>
+        <Section id="print-paper" title="Paper" defaultOpen={false} note={PAPERS.find((p) => p.id === paperId)?.label}>
           <select value={paperId} onChange={(e) => setPaperId(e.target.value)} className="wide-select">
             {PAPERS.map((p) => (
               <option key={p.id} value={p.id}>
@@ -200,9 +200,8 @@ export function PrintMode() {
             <InchInput value={overlap} min={0.25} max={1.5} onChange={setOverlap} />
           </label>
           <p className="hint">Neighbouring pages repeat this much. Line up the crosshairs in the overlap, then tape.</p>
-        </section>
-        <section>
-          <h3>Labels</h3>
+        </Section>
+        <Section id="print-labels" title="Labels" defaultOpen={false} note={[glassNames && 'names', grain && 'grain', tint && 'tint'].filter(Boolean).join(' · ') || 'none'}>
           <label className="row">
             <input type="checkbox" checked={glassNames} onChange={(e) => setGlassNames(e.target.checked)} />
             <span>Glass names on the pattern</span>
@@ -215,7 +214,7 @@ export function PrintMode() {
             <input type="checkbox" checked={tint} onChange={(e) => setTint(e.target.checked)} />
             <span>Tint pieces with glass colour</span>
           </label>
-        </section>
+        </Section>
         <NextStep mode="print" />
       </div>
     </>

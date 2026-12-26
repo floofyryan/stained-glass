@@ -1,3 +1,4 @@
+import { Section } from './Section'
 import { useState } from 'react'
 import type { GlassPlan, SheetLayout } from '../geometry/nesting'
 import { polyToSvgPath } from '../geometry/polygon'
@@ -228,8 +229,7 @@ export function LayoutMode() {
           </button>
           {done && <div className="ok-note">{done}</div>}
         </section>
-        <section>
-          <h3>Cutting</h3>
+        <Section id="sheets-cutting" title="Cutting" defaultOpen={false} note={`${fmtIn(L.cuttingRoom)} between pieces`}>
           <label className="row">
             <span>Cutting room</span>
             <InchInput value={L.cuttingRoom} min={0} max={1} onChange={(v) => setLayout({ cuttingRoom: v })} />
@@ -249,7 +249,7 @@ export function LayoutMode() {
             <span>Rotate pieces on glass with no grain</span>
           </label>
           <p className="hint">Pieces on grained glass always follow the grain you set in the Glass tab.</p>
-        </section>
+        </Section>
         <section>
           <h3>View</h3>
           <div className="seg">
