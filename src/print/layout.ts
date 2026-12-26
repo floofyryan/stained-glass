@@ -212,6 +212,8 @@ export type PrintSource = {
   leadWidth: number
   /** 3D objects: letters on the edges that solder together but are apart in the layout */
   seamTags?: { label: string; at: Pt }[]
+  /** where hangers are soldered on a flat panel */
+  hangers?: Pt[]
 }
 
 export type DrawOptions = { tint: boolean; glassNames: boolean; grain: boolean }
@@ -275,6 +277,10 @@ export function patternDrawing(src: PrintSource, o: DrawOptions): Drawing {
   for (const t of src.seamTags ?? []) {
     prims.push({ kind: 'circle', x: t.at.x, y: t.at.y, r: 0.13, stroke: INK, width: 0.012, fill: '#ffffff' })
     prims.push({ kind: 'text', x: t.at.x, y: t.at.y + 0.05, size: t.label.length > 1 ? 0.1 : 0.14, text: t.label, anchor: 'middle', bold: true })
+  }
+  for (const h of src.hangers ?? []) {
+    prims.push({ kind: 'poly', pts: [{ x: h.x, y: h.y }, { x: h.x - 0.09, y: h.y + 0.2 }, { x: h.x + 0.09, y: h.y + 0.2 }], closed: true, fill: INK })
+    prims.push({ kind: 'text', x: h.x, y: h.y + 0.33, size: 0.1, text: 'hanger', anchor: 'middle' })
   }
   return { width: src.width, height: src.height, prims }
 }
@@ -482,6 +488,7 @@ export type AssemblyInfo = {
   jointLength: number
   angles: { angle: number; count: number }[]
   seams: { label: string; a: string; b: string; length: number; angle: number | null }[]
+  hardware?: { name: string; detail: string; count: number }[]
 }
 
 /** A sheet for the bench: the angles to prop panels at, and which lettered edges join. */
@@ -516,6 +523,16 @@ export function assemblyPages(info: AssemblyInfo, spec: PageSpec, fmt: (inches: 
   }
   text(b.x, 'Measured inside the object. Prop panels at this angle while you tack-solder.', 0.11, false, '#555555')
   next(0.45)
+  if (info.hardware?.length) {
+    text(b.x, 'Hardware', 0.15, true)
+    next()
+    for (const h of info.hardware) {
+      text(b.x, `${h.count} ×  ${h.name}: ${h.detail}`)
+      next()
+    }
+    text(b.x, 'Solder hinges, loops and feet to the metal seams, never to foil on a loose edge alone.', 0.11, false, '#555555')
+    next(0.45)
+  }
   if (info.seams.length) {
     text(b.x, 'Edges that join (apart on the pattern, same letter twice)', 0.15, true)
     next()

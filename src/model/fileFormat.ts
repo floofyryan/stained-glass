@@ -4,7 +4,8 @@
  * whole glass library. Imports are checked and filled in with defaults.
  */
 import { defaultChecks, defaultLayout, defaultSeams, uid } from './defaults'
-import { GLASS_TYPES, type Body, type Sketch, type SketchCurve, type GlassSheet, type Mesh, type Modifier, type LeadLine, type Object3D, type ObjectFace, type ObjectKind, type ObjectParams, type PanelShape, type PathSeg, type V3, type PieceAssignment, type Project, type Pt, type TraceImage } from './types'
+import { KINDS } from '../hardware/hardware'
+import { GLASS_TYPES, type Body, type Hardware, type Sketch, type SketchCurve, type GlassSheet, type Mesh, type Modifier, type LeadLine, type Object3D, type ObjectFace, type ObjectKind, type ObjectParams, type PanelShape, type PathSeg, type V3, type PieceAssignment, type Project, type Pt, type TraceImage } from './types'
 
 export const FILE_APP = 'glass-studio'
 export const FILE_VERSION = 1
@@ -98,6 +99,7 @@ export function readProject(v: unknown): Project {
       maxCurveDepth: num(checks.maxCurveDepth, dc.maxCurveDepth, 0, 10),
       hingeLength: num(checks.hingeLength, dc.hingeLength!, 0, 240),
     },
+    ...(isObj(v.hangers) ? { hangers: { kind: v.hangers.kind === 'chain' ? 'chain' : 'ring', count: Math.round(num(v.hangers.count, 2, 1, 6)), inset: num(v.hangers.inset, 1, 0, 120), size: num(v.hangers.size, 0.5, 0.1, 4) } } : {}),
     createdAt: num(v.createdAt, now),
     updatedAt: num(v.updatedAt, now),
   }
@@ -160,7 +162,17 @@ export function readMesh(v: unknown): Mesh | undefined {
   if (seams) out.seams = seams
   if (Array.isArray(v.bodies)) out.bodies = v.bodies.filter((b): b is Body => isObj(b) && typeof b.id === 'string').map((b) => ({ id: b.id, name: str(b.name, 'Part').slice(0, 60), ...(b.hidden === true ? { hidden: true } : {}) }))
   if (Array.isArray(v.sketches)) out.sketches = v.sketches.map(readSketch).filter((s): s is Sketch => !!s)
+  if (Array.isArray(v.hardware)) out.hardware = v.hardware.map(readHardware).filter((h): h is Hardware => !!h)
   return out
+}
+
+function readHardware(v: unknown): Hardware | null {
+  if (!isObj(v) || typeof v.id !== 'string' || !isObj(v.face) || typeof v.face.id !== 'string') return null
+  const at = v3(v.face.at), n = v3(v.face.n), p = pt(v.p)
+  const kind = KINDS.find((k) => k === v.kind), where = (['edge', 'corner', 'face'] as const).find((k) => k === v.at)
+  if (!at || !n || !p || !kind || !where) return null
+  const finish = (['brass', 'black', 'silver', 'copper'] as const).find((k) => k === v.finish) ?? 'brass'
+  return { id: v.id, kind, at: where, face: { id: v.face.id, at, n }, p, t: num(v.t, 0.5, 0, 1), size: num(v.size, 0.5, 0.05, 48), finish, count: Math.round(num(v.count, 1, 1, 12)), length: num(v.length, 6, 0.5, 240), ...(v.all === true ? { all: true } : {}), ...(v.upright === true ? { upright: true } : {}) }
 }
 
 function readCurve(c: unknown, deep = 0): SketchCurve | null {

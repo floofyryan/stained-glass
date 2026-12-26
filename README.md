@@ -34,6 +34,13 @@ and join them. Every face is one flat piece of glass.
   line, smooth curve, arc, rectangle, circle, slot and trim; pick a drawing
   there to offset or mirror it. A rectangle's card rounds its corners. Curves
   are made of flat sections, as glass is; their card sets how many.
+- **Hardware** (the Hardware menu, or the ring on the toolbar): hanging rings,
+  chain, hinges, clasps, locks, knobs, handles and feet. Pick one, then click
+  an edge, corner or face (or select the place first). Its card sets the size,
+  how many, where and the metal; Delete takes it off. A chain on a corner can
+  go up from every corner to one ring, for a lantern or a shade. It keeps its place when
+  the shape changes, and the assembly sheet lists what to buy. A flat panel's
+  hangers are in Draw, under *Hangers*, and are marked on the printed pattern.
 - **Where there's no glass** is hatched in red and labelled, and the count is by
   the size (View → *Mark places with no glass* turns the marks off). Glass with
   no colour chosen yet is pale blue.

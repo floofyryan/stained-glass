@@ -1,6 +1,7 @@
 /** What steps are called, and the settings of each that can be changed. */
 import type { Pt, SketchCurve } from '../model/types'
 import { formatFraction } from '../model/units'
+import { FINISHES, HARDWARE, hardwareName } from '../hardware/hardware'
 import { isClosedCurve } from './curves'
 import type { Feature, RunResult, SolidOp } from './types'
 
@@ -39,6 +40,8 @@ export function featureName(f: Feature, op?: RunResult['op']): string {
     case 'bevel': return `Bevel ${inch(f.w)}`
     case 'erase': return 'Delete drawing'
     case 'trim': return 'Trim'
+    case 'hardware': return hardwareName({ ...f.item, id: '' })
+    case 'unhardware': return 'Remove hardware'
     case 'remove': return 'Delete part'
     case 'rename': return `Name: ${f.name}`
     case 'open': return f.open ? 'Remove glass' : 'Put glass back'
@@ -74,6 +77,19 @@ export function fieldsOf(f: Feature): Field[] {
       if (c.kind === 'poly') return [{ key: 'dia', label: 'Across corners', type: 'in', value: c.r * 2 }, { key: 'sides', label: 'Sides', type: 'num', value: c.sides, min: 3, max: 64, step: 1 }, { key: 'turn', label: 'Turned', type: 'deg', value: c.turn, min: -360, max: 360 }, { key: 'x', label: 'Across', type: 'in', value: c.x, min: -500 }, { key: 'y', label: 'Up', type: 'in', value: c.y, min: -500 }, lift, guide]
       const own = c.kind === 'curve' ? [{ ...flats(c.sides, 16), label: 'Sections between points' }] : c.pts.length > 2 ? round(c) : []
       return c.pts.length > 8 ? [...own, lift, guide] : [...own, lift, guide, ...c.pts.flatMap((p, i): Field[] => [{ key: `px${i}`, label: `Point ${i + 1} across`, type: 'in', value: p.x, min: -500 }, { key: `py${i}`, label: 'up', type: 'in', value: p.y, min: -500 }])]
+    }
+    case 'hardware': {
+      const h = f.item
+      return [
+        { key: 'size', label: HARDWARE[h.kind].sizeName, type: 'in', value: h.size, min: 0.1 },
+        ...(h.kind === 'chain' ? [{ key: 'length', label: 'Chain length', type: 'in', value: h.length, min: 0.5 } as Field] : []),
+        ...(h.at === 'edge' ? [{ key: 'count', label: 'How many', type: 'num', value: h.count, min: 1, max: 12, step: 1 } as Field] : []),
+        ...(h.at === 'edge' && h.count === 1 ? [{ key: 'along', label: 'Along edge %', type: 'num', value: Math.round(h.t * 100), min: 0, max: 100, step: 5 } as Field] : []),
+        ...(h.at === 'corner' ? [{ key: 'all', label: h.kind === 'chain' ? 'From every corner to one ring' : 'Every corner at this height', type: 'check', value: !!h.all } as Field] : []),
+        ...(h.at === 'face' ? [{ key: 'x', label: 'Across', type: 'in', value: h.p.x, min: -500 } as Field, { key: 'y', label: 'Up', type: 'in', value: h.p.y, min: -500 } as Field] : []),
+        ...(h.kind === 'handle' ? [{ key: 'upright', label: 'Upright', type: 'check', value: !!h.upright } as Field] : []),
+        { key: 'finish', label: 'Metal', type: 'choice', value: h.finish, options: Object.entries(FINISHES).map(([k, [n]]) => [k, n]) },
+      ]
     }
     case 'pull': return [
       ...(f.extent.to === 'distance' ? [{ key: 'd', label: 'Distance', type: 'in', value: f.d, min: -500 } as Field] : []),
@@ -115,6 +131,12 @@ export function setField(f: Feature, key: string, v: number | string | boolean):
     } else if (key === 'dia' && c.kind === 'poly') curve = { ...c, r: n / 2 }
     else curve = { ...c, [key]: key === 'sides' ? Math.round(n) : n } as SketchCurve
     return { ...f, sketch: { ...f.sketch, curve }, pins: undefined }
+  }
+  if (f.kind === 'hardware') {
+    const h = f.item
+    if (key === 'along') return { ...f, item: { ...h, t: Math.max(0, Math.min(1, n / 100)) } }
+    if (key === 'x' || key === 'y') return { ...f, item: { ...h, p: { ...h.p, [key]: n } } }
+    return { ...f, item: { ...h, [key]: key === 'finish' || typeof v === 'boolean' ? v : key === 'count' ? Math.round(n) : n } }
   }
   const slot = /^(at|d)([012])$/.exec(key)
   if (slot && (f.kind === 'shape' || f.kind === 'move')) {

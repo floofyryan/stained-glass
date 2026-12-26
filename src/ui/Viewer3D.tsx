@@ -4,7 +4,8 @@ import { camera, faceOnView, frameOf, splitByFace, type CamView } from '../geome
 import { faceNormal, faceTo3D } from '../geometry/object3d'
 import { pointInPolygon } from '../geometry/polygon'
 import type { Piece } from '../geometry/regions'
-import type { LeadLine, Object3D, ObjectFace, Pt, V3 } from '../model/types'
+import { hardwareSolids } from '../hardware/shapes'
+import type { LeadLine, Mesh, Object3D, ObjectFace, Pt, V3 } from '../model/types'
 import { drawGaps } from './viewport/drawGaps'
 import { CLEAR, createGlassScene, type GlassScene, type SceneData, type SceneFace } from './viewport/glassScene'
 import type { PointerInfo, ScreenFace, ViewCtx, ViewTool } from './viewport/types'
@@ -65,6 +66,9 @@ type Props = {
   view?: ViewJump
   /** places with no glass, to mark */
   gaps?: V3[][]
+  /** the model whose hinges, hangers and so on are shown (else the object's own), and the one picked */
+  hardware?: Mesh | null
+  pickedHardware?: string | null
   /** a tool that takes clicks and keys first (draw, paint, modelling) */
   tool?: ViewTool | null
   /** number keys 1, 3, 7 pick views (the numpad always does) */
@@ -160,6 +164,13 @@ export function Viewer3D(props: Props) {
     glass.current?.setData(shown.scene)
   }, [shown])
 
+  const own = object?.params.kind === 'mesh' && fold === 1 ? object.params.mesh : null
+  const metalOf = props.hardware === undefined ? own : props.hardware
+  const metal = useMemo(() => (metalOf ? hardwareSolids(metalOf, props.pickedHardware) : null), [metalOf, props.pickedHardware])
+  const metalRef = useRef(metal)
+  metalRef.current = metal
+  useEffect(() => glass.current?.setMetal(metal), [metal])
+
   const goTo = (name: ViewName, keepZoom = true) => {
     const v = view.current
     const t = VIEWS[name]
@@ -216,6 +227,7 @@ export function Viewer3D(props: Props) {
     const g = glCanvas.current ? createGlassScene(glCanvas.current) : null
     glass.current = g
     if (g) g.setData(data.current.shown.scene)
+    g?.setMetal(metalRef.current)
     return () => {
       g?.dispose()
       glass.current = null

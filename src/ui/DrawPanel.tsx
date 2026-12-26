@@ -1,5 +1,5 @@
 import { insidePanel, loopFromLines, outlineLines, outlinePath, panelOf, shapeParams, SHAPE_LABELS } from '../geometry/outline'
-import type { PanelShape } from '../model/types'
+import type { PanelHangers, PanelShape } from '../model/types'
 import { flattenLine, isCurve, quadToCubic, splitLine } from '../geometry/bezier'
 import { dist, lerp, perp, sub, norm, add, scale } from '../geometry/vec'
 import type { LeadLine } from '../model/types'
@@ -203,6 +203,7 @@ export function DrawPanel() {
       </Section>
       <SymmetrySection />
       <PicturesSection />
+      <HangersSection />
       <BorderSection />
       <Section id="snap" title="Snapping & view" defaultOpen={false}>
         <label className="check">
@@ -300,6 +301,48 @@ const SYM_MODES: { id: SymmetryMode; label: string; title: string }[] = [
   { id: 'mirror-xy', label: '⊞', title: 'Mirror four ways' },
   { id: 'radial', label: '✳', title: 'Rotate around the centre' },
 ]
+
+/** Rings or chain to hang a flat panel by. (A 3D object's are put on in Model.) */
+function HangersSection() {
+  const project = useStore((s) => s.project)
+  if (project.shape?.object) return null
+  const h = project.hangers
+  const put = (hangers: PanelHangers | undefined) => useStore.getState().update((p) => {
+    const { hangers: _, ...rest } = p
+    return hangers ? { ...rest, hangers } : rest
+  }, { label: hangers ? 'Hangers' : 'Remove hangers', kind: 'settings' })
+  const start: PanelHangers = h ?? { kind: 'ring', count: 2, inset: Math.min(1, project.width / 4), size: 0.5 }
+  return (
+    <Section id="hangers" title="Hangers" defaultOpen={false} note={h ? `${h.count} ${h.kind === 'ring' ? (h.count > 1 ? 'rings' : 'ring') : h.count > 1 ? 'chains' : 'chain'}` : 'none'}>
+      <div className="seg">
+        {([[undefined, 'None'], ['ring', 'Rings'], ['chain', 'Chain']] as const).map(([k, label]) => (
+          <button key={label} className={h?.kind === k ? 'active' : ''} onClick={() => put(k && { ...start, kind: k })}>
+            {label}
+          </button>
+        ))}
+      </div>
+      {h && (
+        <>
+          <div className="row">
+            <label>How many</label>
+            <input type="number" aria-label="How many hangers" min={1} max={6} value={h.count} onChange={(e) => put({ ...h, count: Math.max(1, Math.min(6, Math.round(+e.target.value) || 1)) })} />
+          </div>
+          {h.count > 1 && (
+            <div className="row">
+              <label>In from the sides</label>
+              <InchInput value={h.inset} min={0} max={project.width / 2} onChange={(inset) => put({ ...h, inset })} />
+            </div>
+          )}
+          <div className="row">
+            <label>Ring size</label>
+            <InchInput value={h.size} min={0.1} max={4} onChange={(size) => put({ ...h, size })} />
+          </div>
+          <p className="hint">Marked on the printed pattern. Solder them where a lead line or the border seam meets the top, not to a plain edge.</p>
+        </>
+      )}
+    </Section>
+  )
+}
 
 function SymmetrySection() {
   const fresh = useFresh()

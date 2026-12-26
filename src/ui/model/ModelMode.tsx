@@ -321,6 +321,8 @@ export function ModelMode() {
             onPick={(f) => !md.edit && set({ pickedFace: f })}
             onHover={(f) => !md.edit && set({ hoverFace: f })}
             view={view}
+            hardware={mesh}
+            pickedHardware={md.edit ? md.hw : null}
             gaps={md.gaps && !md.preview && on < 0 ? gaps : undefined}
             tool={tool}
             digitViews={!md.edit}

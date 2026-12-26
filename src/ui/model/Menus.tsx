@@ -86,6 +86,9 @@ export function selectItems(): MenuItem[] {
 }
 
 /** Everything for making the shape, and the corner-by-corner tools under More. */
+export function hardwareItems(): MenuItem[] {
+  return [{ heading: 'Hang it' }, ...ops('hw-hanger', 'hw-chain'), { heading: 'Open and close it' }, ...ops('hw-hinge', 'hw-clasp', 'hw-lock', 'hw-knob', 'hw-handle'), { heading: 'Stand it' }, ...ops('hw-foot')]
+}
 export function shapeItems(): MenuItem[] {
   const s = md()
   return [
@@ -130,12 +133,13 @@ export function contextItems(): MenuItem[] {
   const s = md()
   const more: MenuItem[] = ['sep', { label: s.points ? 'Leave Edit points' : 'Edit points…', run: () => setPoints(!s.points) }]
   if (!s.edit) return [{ label: 'Change the shape', key: keyText('design'), run: () => s.set({ edit: true }) }]
+  if (s.hw) return [{ heading: 'Hardware' }, { label: 'Remove it', key: keyText('delete'), run: () => command('delete') }]
   if (s.regions.length) return [{ heading: s.regions.length > 1 ? 'Drawn areas' : 'Drawn area' }, ...ops('pull', 'glass-cut', 'opening', 'to-lead', ...(s.regions.length === 2 ? ['loft'] : ['revolve'])), 'sep', ...ops('sk-offset', 'sk-mirror', 'sk-mirror-up'), { label: 'Change the drawing…', run: editDrawing }, { label: 'Delete the drawing', key: keyText('delete'), run: () => command('delete') }]
   if (s.curves.length) return [{ heading: 'Drawn line' }, { label: 'Lift into a ridge', key: keyText('pull'), run: () => command('pull') }, ...ops('glass-cut', 'to-lead'), 'sep', ...ops('sk-offset', 'sk-mirror', 'sk-mirror-up'), { label: 'Change the drawing…', run: editDrawing }, { label: 'Delete the drawing', key: keyText('delete'), run: () => command('delete') }]
   if (s.body !== null) return [{ heading: partName(s.body) }, ...ops('move', 'rotate', 'scale', 'sel-to-floor'), 'sep', ...(bodyIds(currentMesh()!).length > 1 ? ops('join', 'cut-away', 'overlap') : []), ...ops('mirror', 'array-radial', 'array-line', 'slice'), 'sep', { label: 'Delete this part', key: keyText('delete'), run: () => command('delete') }]
   if (!s.sel.verts.length) return [{ heading: 'Draw' }, ...ops('rect', 'circle', 'line', 'arc', 'curve', 'slot'), { label: 'Add a ready-made shape…', key: keyText('add'), run: () => command('add') }, 'sep', ...ops('slice', 'measure', 'select-all'), ...more]
-  if (s.selectMode === 'vert') return [{ heading: 'Corners' }, ...ops('move', 'scale'), 'sep', ...ops('merge', 'connect', 'bevel-verts', 'fill', 'dissolve-verts'), 'sep', ...ops('select-linked', 'delete'), ...more]
-  if (s.selectMode === 'edge') return [{ heading: 'Edges' }, ...ops('bevel', 'move', 'rotate', 'scale'), 'sep', ...ops('loopcut', 'bridge', 'fill', 'seam', 'unseam', 'dissolve-edges'), 'sep', ...ops('select-loop', 'select-ring'), ...more]
+  if (s.selectMode === 'vert') return [{ heading: 'Corners' }, ...ops('move', 'scale'), 'sep', ...ops('hw-hanger', 'hw-chain', 'hw-foot'), 'sep', ...ops('merge', 'connect', 'bevel-verts', 'fill', 'dissolve-verts'), 'sep', ...ops('select-linked', 'delete'), ...more]
+  if (s.selectMode === 'edge') return [{ heading: 'Edges' }, ...ops('bevel', 'move', 'rotate', 'scale'), 'sep', ...ops('hw-hinge', 'hw-clasp', 'hw-lock', 'hw-hanger', 'hw-chain'), 'sep', ...ops('loopcut', 'bridge', 'fill', 'seam', 'unseam', 'dissolve-edges'), 'sep', ...ops('select-loop', 'select-ring'), ...more]
   const open = currentMesh()?.faces.some((f) => f.open && s.sel.faces.includes(f.id))
   return [
     { heading: 'Faces' }, ...(open || s.sel.faces.length !== 1 ? [] : ops('sketch')), ...ops('pull', 'border', open ? 'glass-back' : 'no-glass', 'bevel'), 'sep', ...ops('move', 'rotate', 'scale'), 'sep', ...ops('mirror', 'array-radial', 'array-line'),
@@ -212,7 +216,7 @@ export function MenuBar() {
   }, [open])
   const menus: { label: string; items: () => MenuItem[] }[] = [
     { label: 'View', items: viewItems },
-    ...(edit ? [{ label: 'Select', items: selectItems }, { label: 'Add', items: addItems }, { label: 'Shape', items: shapeItems }] : []),
+    ...(edit ? [{ label: 'Select', items: selectItems }, { label: 'Add', items: addItems }, { label: 'Shape', items: shapeItems }, { label: 'Hardware', items: hardwareItems }] : []),
   ]
   return (
     <div className="menu-bar" role="menubar" aria-label="Model menus" ref={bar}>
@@ -506,6 +510,12 @@ const ICONS: Record<EditTool, ReactNode> = {
       <circle cx="20" cy="18" r="1.4" />
     </I>
   ),
+  hardware: (
+    <I>
+      <circle cx="12" cy="8" r="5" />
+      <path d="M12 13v3M6 20v-4h12v4" />
+    </I>
+  ),
   slot: (
     <I>
       <rect x="3" y="8" width="18" height="8" rx="4" />
@@ -528,6 +538,7 @@ const TOOL_INFO: Record<EditTool, [string, string, string]> = {
   sketch: ['Draw on a face', 'sketch', 'Click a face. The view turns square to it, and what you draw stays on it.'],
   curve: ['Smooth curve', 'curve', 'Click points for it to pass through. Enter to finish; the first point closes it.'],
   arc: ['Arc', 'arc', 'Click its two ends, then how high it goes. ↑ ↓ change how many flat sections.'],
+  hardware: ['Hardware', '', 'Hinges, clasps, locks, hangers, chain, knobs, handles and feet.'],
   slot: ['Slot', 'slot', 'Click the middle of each round end, then how wide.'],
   trim: ['Trim', 'trim', 'Click a part of a drawn line to take it away, as far as the next line.'],
   select: ['Select', 'Esc', 'Click a face, edge, corner or drawing. Double-click for the whole part.'],
@@ -579,13 +590,14 @@ export function ToolShelf() {
   const tool = useModel((s) => s.tool)
   const points = useModel((s) => s.points)
   const [more, setMore] = useState(false)
+  const [hw, setHw] = useState(false)
   const box = useRef<HTMLDivElement>(null)
   useEffect(() => {
-    if (!more) return
-    const close = (e: PointerEvent) => !box.current?.contains(e.target as Node) && setMore(false)
+    if (!more && !hw) return
+    const close = (e: PointerEvent) => !box.current?.contains(e.target as Node) && (setMore(false), setHw(false))
     window.addEventListener('pointerdown', close)
     return () => window.removeEventListener('pointerdown', close)
-  }, [more])
+  }, [more, hw])
   const button = (t: EditTool, gap: boolean) => (
     <button
       key={t}
@@ -610,7 +622,11 @@ export function ToolShelf() {
     <div className="tool-shelf" role="toolbar" aria-label="Tools" aria-orientation="vertical" ref={box}>
       {TOOLS.flatMap((g, i) => g.map((t, k) => button(t, i > 0 && k === 0)))}
       {points && POINT_TOOLS.map((t, k) => button(t, k === 0))}
-      <button data-gap="" className={`more ${points ? 'on' : ''}`} aria-haspopup="menu" aria-expanded={more} aria-label="More tools" data-tip-title="More" data-tip="Tools for single corners and edges" onClick={() => setMore(!more)}>
+      <button className={tool === 'hardware' ? 'active' : ''} aria-haspopup="menu" aria-expanded={hw} aria-label="Hardware" data-tip-title={hw ? undefined : 'Hardware'} data-tip={hw ? undefined : TOOL_INFO.hardware[2]} onClick={() => (setMore(false), setHw(!hw))}>
+        {ICONS.hardware}
+      </button>
+      {hw && <MenuList items={hardwareItems()} label="Hardware" onDone={() => setHw(false)} style={{ position: 'absolute', left: '100%', top: 'auto', bottom: 0, marginLeft: 6, width: 200, height: 'max-content' }} />}
+      <button data-gap="" className={`more ${points ? 'on' : ''}`} aria-haspopup="menu" aria-expanded={more} aria-label="More tools" data-tip-title="More" data-tip="Tools for single corners and edges" onClick={() => (setHw(false), setMore(!more))}>
         ⋯
       </button>
       {more && <MenuList items={moreItems()} label="More tools" onDone={() => setMore(false)} style={{ position: 'absolute', left: '100%', top: 'auto', bottom: 0, marginLeft: 6, width: 230, height: 'max-content', maxHeight: 460, overflowY: 'auto' }} />}

@@ -5,6 +5,7 @@
  * follow their faces. A step that no longer makes sense is skipped and says why
  * (`problem`), and comes back by itself if a later change makes it possible.
  */
+import { keepHardware } from '../hardware/hardware'
 import { designMap } from '../geometry/carry'
 import { featureName } from '../features/describe'
 import type { Feature } from '../features/types'
@@ -21,10 +22,10 @@ export function movePoints(a: Mesh, b: Mesh, now: Mesh): Mesh | null {
   if (a === now) return b
   const same = a.verts.length === now.verts.length && a.faces.length === now.faces.length && a.faces.every((f, i) => f.id === now.faces[i].id && f.loop.length === now.faces[i].loop.length && f.loop.every((v, k) => v === now.faces[i].loop[k]))
   if (!same) return null
-  const extra = { ...(now.bodies ? { bodies: now.bodies } : {}), ...(now.sketches ? { sketches: now.sketches } : {}) }
+  const extra = { ...(now.bodies ? { bodies: now.bodies } : {}), ...(now.sketches ? { sketches: now.sketches } : {}), ...(now.hardware ? { hardware: now.hardware } : {}) }
   // only corners moved: move them by the same amount
   if (b.verts.length === a.verts.length && b.faces.length === a.faces.length && b.faces.every((f, i) => f.loop.length === a.faces[i].loop.length && f.loop.every((v, k) => v === a.faces[i].loop[k])))
-    return { ...b, ...extra, verts: now.verts.map((p, i) => [0, 1, 2].map((k) => p[k] + b.verts[i][k] - a.verts[i][k]) as V3) }
+    return keepHardware(now, { ...b, ...extra, verts: now.verts.map((p, i) => [0, 1, 2].map((k) => p[k] + b.verts[i][k] - a.verts[i][k]) as V3) })
   // cut up or joined: carried over if the shape underneath was only resized
   const p = meshBounds(a), q = meshBounds(now)
   const k = [0, 1, 2].map((i) => (p.max[i] - p.min[i] > 1e-9 ? (q.max[i] - q.min[i]) / (p.max[i] - p.min[i]) : 1))

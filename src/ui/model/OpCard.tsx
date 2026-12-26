@@ -12,7 +12,7 @@ import { fmtIn } from '../../model/units'
 import { currentMesh, useModel } from '../../store/model'
 import { change, closeCard, readField } from '../../store/session'
 import { useStore } from '../../store/store'
-import { repeat } from './formOps'
+import { pickHardware, remove, repeat } from './formOps'
 import { TONE } from './formTool'
 
 const problems = (m: Mesh) => checkMesh({ ...m, faces: m.faces.filter((f) => !f.open) }).filter((i) => i.severity === 'error')
@@ -57,6 +57,11 @@ export function OpCard({ at, w, h }: { at: { x: number; y: number } | null; w: n
           {info.more ? ` (${info.more > 0 ? '+' : '−'}${Math.abs(info.more)})` : ''}
           {info.bad && <span className="warn-text"> · {info.bad}</span>}
         </p>
+      )}
+      {!s.live && s.feature.kind === 'hardware' && (
+        <div className="op-card-more">
+          <button onClick={() => (pickHardware(s.feature.key), remove())}>Remove</button>
+        </div>
       )}
       {!s.live && ['pull', 'shape', 'bevel'].includes(s.feature.kind) && (
         <div className="op-card-more">

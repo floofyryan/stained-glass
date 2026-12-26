@@ -9,6 +9,8 @@ import { leadWidth } from './glassLayers'
 import { InchInput } from './InchInput'
 import { panelOf } from '../geometry/outline'
 import { hosted, saveFileOrWarn } from './save'
+import { hardwareList } from '../hardware/hardware'
+import { hangerSpots } from '../hardware/panel'
 import { angleGroups, jointTotals, objectJoints, seamTags } from '../geometry/assembly'
 import { fmtIn } from '../model/units'
 
@@ -48,8 +50,8 @@ export function PrintMode() {
   const paper = PAPERS.find((p) => p.id === paperId) ?? PAPERS[0]
   const spec = useMemo(() => ({ ...defaultPageSpec(paper), overlap }), [paper, overlap])
   const src: PrintSource = useMemo(
-    () => ({ width: project.width, height: project.height, outline: project.shape && project.shape.kind !== 'rect' ? panelOf(project.width, project.height, project.shape).lines : undefined, lines: [...panelOf(project.width, project.height, project.shape).folds, ...project.lines], pieces, cutting, assigned, library, leadWidth: leadWidth(project.seams.method), seamTags: project.shape?.object && seamLetters ? seamTags(project.shape.object, 0.3) : undefined }),
-    [project.width, project.height, project.shape, project.lines, project.seams.method, pieces, cutting, assigned, library, seamLetters],
+    () => ({ width: project.width, height: project.height, outline: project.shape && project.shape.kind !== 'rect' ? panelOf(project.width, project.height, project.shape).lines : undefined, lines: [...panelOf(project.width, project.height, project.shape).folds, ...project.lines], pieces, cutting, assigned, library, leadWidth: leadWidth(project.seams.method), seamTags: project.shape?.object && seamLetters ? seamTags(project.shape.object, 0.3) : undefined, hangers: hangerSpots(project) }),
+    [project.width, project.height, project.shape, project.lines, project.seams.method, project.hangers, pieces, cutting, assigned, library, seamLetters],
   )
   const o = useMemo(() => ({ tint, glassNames, grain }), [tint, glassNames, grain])
   const pattern: Drawing = useMemo(() => patternDrawing(src, o), [src, o])
@@ -62,7 +64,7 @@ export function PrintMode() {
       const seams = objectJoints(object)
         .filter((j) => j.kind === 'seam')
         .map((j) => ({ label: j.label!, a: object.faces[j.a].name, b: object.faces[j.b!].name, length: j.length, angle: j.angle }))
-      out.push(...assemblyPages({ name: project.name, panels: object.faces.length, joints: tot.joints, jointLength: tot.jointLength, angles: angleGroups(object), seams }, spec, (v) => fmtIn(v, 16)))
+      out.push(...assemblyPages({ name: project.name, panels: object.faces.length, joints: tot.joints, jointLength: tot.jointLength, angles: angleGroups(object), seams, hardware: object.params.mesh ? hardwareList(object.params.mesh) : [] }, spec, (v) => fmtIn(v, 16)))
     }
     return out
   }, [pattern, src, o, spec, withPattern, withTemplates, project.name, object, withAssembly])

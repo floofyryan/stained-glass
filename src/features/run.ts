@@ -5,6 +5,7 @@ import { newell, rotateAbout, vadd, vcross, vdist, vdot, vmean, vnorm, vscale, v
 import { offsetPolygon } from '../geometry/offset'
 import { pointInPolygon } from '../geometry/polygon'
 import { combine, isClosed, NOT_READY, type BoolOp, type SolidError } from '../solid/boolean'
+import { keepHardware, spotsOf } from '../hardware/hardware'
 import { solid } from '../solid/engine'
 import { splitHoles } from '../solid/splitHoles'
 import { stitch } from '../solid/stitch'
@@ -19,7 +20,7 @@ const AXES: V3[] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
 const isErr = (x: unknown): x is SolidError => !!x && typeof x === 'object' && 'error' in x
 
 /** Steps that need the solid engine to be loaded. */
-export const needsSolid = (f: Feature) => !['erase', 'trim', 'remove', 'rename', 'sketch', 'imprint', 'ridge', 'move', 'border', 'open'].includes(f.kind) && !(f.kind === 'shape' && f.op === 'new')
+export const needsSolid = (f: Feature) => !['erase', 'trim', 'hardware', 'unhardware', 'remove', 'rename', 'sketch', 'imprint', 'ridge', 'move', 'border', 'open'].includes(f.kind) && !(f.kind === 'shape' && f.op === 'new')
 
 export function runFeature(m: Mesh, f: Feature, ctx: RunContext = {}): RunOut {
   if (needsSolid(f) && !solid()) return NOT_READY
@@ -51,6 +52,11 @@ export function runFeature(m: Mesh, f: Feature, ctx: RunContext = {}): RunOut {
       case 'bevel': return runBevel(m, f)
       case 'open': return runOpen(m, f)
       case 'trim': return runTrim(m, f)
+      case 'hardware': {
+        const h = { ...f.item, id: f.key }
+        return spotsOf(m, h) ? { mesh: { ...m, hardware: [...(m.hardware ?? []), h] }, sel: [] } : { error: 'The face this was fixed to is gone. Delete this step and put it somewhere else.' }
+      }
+      case 'unhardware': return { mesh: { ...m, hardware: (m.hardware ?? []).filter((h) => !f.ids.includes(h.id)) }, sel: [] }
       case 'erase': return { mesh: { ...m, sketches: (m.sketches ?? []).map((s) => (f.sketches.includes(s.id) ? { ...s, used: true } : s)) }, sel: [] }
       case 'remove': return bodyIds(m).includes(f.body) ? { mesh: putBody(m, f.body, null), sel: [] } : { error: 'That part is already gone.' }
       case 'rename': return bodyIds(m).includes(f.body) ? { mesh: { ...m, bodies: [...(m.bodies ?? []).filter((b) => b.id !== f.body), { id: f.body, name: f.name }] }, sel: [] } : { error: 'That part is gone.' }
@@ -561,7 +567,7 @@ function runMove(m: Mesh, f: FeatureOf<'move'>): RunOut {
     sketches: m.sketches?.map((s) => (f.body === null || onBody(m, s, f.body) ? { ...s, frame: { o: go(s.frame.o), u: dir(s.frame.u), v: dir(s.frame.v), n: dir(s.frame.n) } } : s)),
   }
   if (!mesh.sketches) delete mesh.sketches
-  return { mesh, sel: m.faces.filter((x) => f.body === null || bodyId(x) === f.body).map((x) => x.id) }
+  return { mesh: keepHardware(m, mesh), sel: m.faces.filter((x) => f.body === null || bodyId(x) === f.body).map((x) => x.id) }
 }
 /** Is a drawing on this face (its middle, at least)? */
 function liesOn(m: Mesh, x: MeshFace, s: Sketch): boolean {

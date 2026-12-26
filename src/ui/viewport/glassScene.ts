@@ -8,6 +8,7 @@ import {
   BufferGeometry, Color, DoubleSide, BackSide, FrontSide, Float32BufferAttribute, Group, Matrix4, Mesh as TMesh, MeshBasicMaterial, PerspectiveCamera, Scene, ShapeUtils, Vector2, WebGLRenderer,
 } from 'three'
 import type { Camera } from '../../geometry/camera3d'
+import type { Solids } from '../../hardware/shapes'
 import { faceTo3D } from '../../geometry/object3d'
 import type { Pt, V3 } from '../../model/types'
 import { newell, vcross, vdot, vnorm, vsub } from '../../mesh/v3'
@@ -23,6 +24,7 @@ const LIGHT = vnorm([-0.4, 0.7, 0.6])
 
 export type GlassScene = {
   setData: (d: SceneData) => void
+  setMetal: (s: Solids | null) => void
   render: (cam: Camera, W: number, H: number) => void
   dispose: () => void
 }
@@ -48,6 +50,22 @@ export function createGlassScene(canvas: HTMLCanvasElement): GlassScene | null {
   const leadMat = new MeshBasicMaterial({ color: new Color('#2a2725'), side: DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4 })
   const tintMat = new MeshBasicMaterial({ vertexColors: true, transparent: true, side: DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8 })
   let geoms: BufferGeometry[] = []
+  const metal = new Group()
+  scene.add(metal)
+  const metalMat = new MeshBasicMaterial({ vertexColors: true, side: DoubleSide })
+  let metalGeom: BufferGeometry | null = null
+  const setMetal = (s: Solids | null) => {
+    metal.clear()
+    metalGeom?.dispose()
+    metalGeom = null
+    if (!s) return
+    metalGeom = new BufferGeometry()
+    metalGeom.setAttribute('position', new Float32BufferAttribute(s.pos, 3))
+    metalGeom.setAttribute('color', new Float32BufferAttribute(s.col, 4))
+    const t = new TMesh(metalGeom, metalMat)
+    t.frustumCulled = false
+    metal.add(t)
+  }
 
   const setData = (d: SceneData) => {
     group.clear()
@@ -154,7 +172,9 @@ export function createGlassScene(canvas: HTMLCanvasElement): GlassScene | null {
     back.dispose()
     leadMat.dispose()
     tintMat.dispose()
+    metalMat.dispose()
+    metalGeom?.dispose()
     renderer.dispose()
   }
-  return { setData, render, dispose }
+  return { setData, setMetal, render, dispose }
 }

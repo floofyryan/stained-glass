@@ -1,3 +1,4 @@
+import { hangerSpots } from '../hardware/panel'
 import { outlinePath, panelOf } from '../geometry/outline'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { isCurve, lineToSvgPath, nearestOnLine, quadControlThrough, quadToCubic } from '../geometry/bezier'
@@ -695,6 +696,17 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
                   ))}
                 </g>
                 <path className="panel-edge" d={outlineD} />
+                {hangerSpots(project).map((h, i) => {
+                  const { size, kind } = project.hangers!
+                  return (
+                    <g key={i} className="hanger" pointerEvents="none">
+                      <rect x={h.x - size * 0.3} y={h.y - 0.09} width={size * 0.6} height={0.12} rx={0.05} />
+                      {Array.from({ length: kind === 'chain' ? 4 : 1 }, (_, k) => (
+                        <ellipse key={k} cx={h.x} cy={h.y - 0.06 - size / 2 - k * size * 0.8} rx={k % 2 ? size * 0.12 : size * (kind === 'chain' ? 0.32 : 0.5)} ry={size / 2} />
+                      ))}
+                    </g>
+                  )
+                })}
                 {selected.map((l) => (
                   <g key={l.id} className="handles">
                     {isCurve(l) && (

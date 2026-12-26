@@ -244,7 +244,7 @@ function regroup(verts0: V3[], tris0: [number, number, number][], faceOf0: numbe
     })
   }
   for (const f of faces) if (f.name === undefined) delete f.name
-  let mesh: Mesh = cleanup(stitch({ ...(a.bodies ? { bodies: a.bodies } : {}), ...(a.sketches ? { sketches: a.sketches } : {}), verts, faces })).mesh
+  let mesh: Mesh = cleanup(stitch({ ...(a.bodies ? { bodies: a.bodies } : {}), ...(a.sketches ? { sketches: a.sketches } : {}), ...(a.hardware ? { hardware: a.hardware } : {}), verts, faces })).mesh
   mesh = { ...mesh, seams: carrySeams([a, b], mesh) }
   return mesh
 }

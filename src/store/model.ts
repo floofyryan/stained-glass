@@ -5,11 +5,12 @@
  */
 import { create } from 'zustand'
 import { noSel, type OpResult, type Sel } from '../mesh/ops'
-import type { Mesh, Modifier, Project, V3 } from '../model/types'
+import type { HardwareKind, Mesh, Modifier, Project, V3 } from '../model/types'
 import { evalModifiers } from '../mesh/modifiers'
 import { featureName } from '../features/describe'
 import type { Feature, RegionRef, RunResult } from '../features/types'
 import { uid } from '../model/defaults'
+import { keepHardware } from '../hardware/hardware'
 import { applyFeature, applyObject, meshOf, meshParams } from './features'
 import { sourceIn } from './replay'
 import type { StepMeta } from './timeline'
@@ -18,7 +19,7 @@ import { useStore } from './store'
 
 export type SelectMode = 'vert' | 'edge' | 'face'
 /** The tool shelf, as Blender's toolbar: what a left-drag in the view does. */
-export type EditTool = 'sketch' | 'arc' | 'curve' | 'slot' | 'trim' | 'pull' | 'line' | 'rect' | 'circle' | 'slice' | 'combine' | 'measure' | 'select' | 'cursor' | 'move' | 'rotate' | 'scale' | 'extrude' | 'inset' | 'bevel' | 'loopcut' | 'knife'
+export type EditTool = 'sketch' | 'hardware' | 'arc' | 'curve' | 'slot' | 'trim' | 'pull' | 'line' | 'rect' | 'circle' | 'slice' | 'combine' | 'measure' | 'select' | 'cursor' | 'move' | 'rotate' | 'scale' | 'extrude' | 'inset' | 'bevel' | 'loopcut' | 'knife'
 /** Menus that open over the view: right-click, Shift+A, and the pie menus. */
 export type PopupKind = 'context' | 'add' | 'pie-view' | 'pie-snap' | 'pie-select' | 'pie-shade' | 'length'
 export type Popup = { kind: PopupKind; x: number; y: number; edge?: string }
@@ -70,6 +71,9 @@ type ModelState = {
   sketch: string | null
   /** places with no glass are marked */
   gaps: boolean
+  /** the piece of hardware picked, and the kind being placed */
+  hw: string | null
+  hwKind: HardwareKind
   /** the corner-by-corner tools are showing */
   points: boolean
   nav: NavPreset
@@ -138,6 +142,8 @@ export const useModel = create<ModelState>((set) => ({
   session: null,
   sketch: null,
   gaps: true,
+  hw: null,
+  hwKind: 'hanger',
   points: false,
   nav: readNav(),
   lastPull: null,
@@ -168,7 +174,7 @@ export const useModel = create<ModelState>((set) => ({
   helpOpen: false,
   searchOpen: false,
   // choosing corners, edges or faces lets go of anything else that was chosen
-  set: (p) => set('sel' in p ? { ...('body' in p ? {} : { body: null }), ...('regions' in p ? {} : { regions: [] }), ...('curves' in p ? {} : { curves: [] }), ...p } : p),
+  set: (p) => set('sel' in p ? { ...('body' in p ? {} : { body: null }), ...('hw' in p ? {} : { hw: null }), ...('regions' in p ? {} : { regions: [] }), ...('curves' in p ? {} : { curves: [] }), ...p } : p),
 }))
 
 /** The mesh being modelled: the saved model, or the current object turned into one. */
@@ -179,6 +185,10 @@ const toast = (msg: string) => window.dispatchEvent(new CustomEvent('gs-toast', 
 /** Save a new mesh as a timeline step; the design follows its faces. fresh: a whole new shape. Returns the step id, or null. */
 export function commitMesh(mesh: Mesh, label: string, modifiers?: Modifier[], carry?: CarryMode, fresh?: boolean): string | null {
   const p0 = useStore.getState().project
+  // drawings and hardware stay on when the shape under them is worked on
+  const was = fresh ? null : meshOf(p0)
+  if (was?.sketches && !mesh.sketches) mesh = { ...mesh, sketches: was.sketches }
+  if (was?.hardware && !mesh.hardware) mesh = keepHardware(was, { ...mesh, hardware: was.hardware })
   const base = meshParams(p0, mesh)
   const params = { ...base, modifiers: modifiers ?? base.modifiers }
   return save((p) => applyObject(p, params, carry), { label, kind: 'object', edit: { kind: 'object', params, ...(carry ? { carry } : {}), ...(fresh ? { fresh } : {}) } })

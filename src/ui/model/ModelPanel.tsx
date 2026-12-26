@@ -17,7 +17,8 @@ import { NextStep } from '../NextStep'
 import { Section } from '../Section'
 import { bodyId, bodyIds, bodyName } from '../../features/refs'
 import { make } from '../../store/session'
-import { combineParts, selectBody } from './formOps'
+import { HARDWARE, hardwareDetail, hardwareList, spotsOf } from '../../hardware/hardware'
+import { combineParts, pickHardware, remove, selectBody } from './formOps'
 import { opById, OPERATORS, viewKey } from './operators'
 
 const r3 = (x: number) => Math.round(x * 1000) / 1000
@@ -72,6 +73,27 @@ export function ModelPanel({ mesh }: { mesh: Mesh }) {
       <Section id="model-live" title="Live mirror and repeats" defaultOpen={false} openWhen={!!mods?.length} badge={mods?.some((x) => x.on) ? <span className="tab-badge">{mods.filter((x) => x.on).length}</span> : undefined}>
         <LiveChanges mods={mods ?? []} />
       </Section>
+      {!!mesh.hardware?.length && (
+        <Section id="model-hardware" title="Hardware" note={String(hardwareList(mesh).reduce((n, x) => n + x.count, 0))}>
+          <ul className="hardware-list">
+            {mesh.hardware.map((h) => {
+              const n = spotsOf(mesh, h)?.length ?? 0
+              return (
+                <li key={h.id} className={md.hw === h.id ? 'on' : ''}>
+                  <button className="link" onClick={() => (md.set({ edit: true }), pickHardware(h.id))}>
+                    {n > 1 ? `${n} ${HARDWARE[h.kind].many.toLowerCase()}` : HARDWARE[h.kind].name}
+                  </button>
+                  <span className={n ? 'muted small' : 'warn-text small'}>{n ? hardwareDetail(h) : 'the glass it was on is gone'}</span>
+                  <button className="link" aria-label={`Remove ${HARDWARE[h.kind].name.toLowerCase()}`} onClick={() => (pickHardware(h.id), remove())}>
+                    ✕
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+          <p className="hint">The assembly sheet in Print lists what to buy.</p>
+        </Section>
+      )}
       <Section id="model-check" title="Glass check" openWhen={issues.some((i) => i.severity === 'error')} note={issues.some((i) => i.severity === 'error') ? undefined : issues.length ? `${issues.length} to consider` : 'all good'} badge={issues.filter((i) => i.severity === 'error').length ? <span className="tab-badge todo">{issues.filter((i) => i.severity === 'error').length}</span> : undefined}>
         <GlassCheck mesh={full} issues={issues} sheet={sheet} />
       </Section>

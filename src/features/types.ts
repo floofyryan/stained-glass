@@ -3,7 +3,7 @@
  * pull that by 2", cut here. The timeline keeps these, so an early step can be
  * changed and everything after it follows.
  */
-import type { Mesh, Pt, Sketch, V3 } from '../model/types'
+import type { Hardware, Mesh, Pt, Sketch, V3 } from '../model/types'
 
 /** A face as a later step remembers it: by name, and by where it was, in case the name is gone. */
 export type FaceRef = { id: string; at: V3; n: V3 }
@@ -37,6 +37,8 @@ export type FeatureBody =
   | { kind: 'erase'; sketches: string[] }
   /** the part of a drawing under a point goes, as far as the next line each way */
   | { kind: 'trim'; sketch: string; at: Pt }
+  | { kind: 'hardware'; item: Omit<Hardware, 'id'> }
+  | { kind: 'unhardware'; ids: string[] }
   | { kind: 'remove'; body: string }
   | { kind: 'rename'; body: string; name: string }
 

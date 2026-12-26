@@ -65,7 +65,34 @@ export type ObjectKind = 'box' | 'lantern' | 'lampshade' | 'pyramid' | 'terrariu
 /** A face of a modelled mesh: its corners (vertex indices), counter-clockwise seen from outside. The id stays with the face through edits and carries its design. open: no glass here (it still closes the solid). body: which solid it belongs to. */
 export type MeshFace = { id: string; loop: number[]; name?: string; open?: boolean; body?: string }
 /** A polygon mesh in inches, y up. seams: edges ("a-b", smaller index first) never folded in the pattern. Two faces lying flush in one plane are a deliberate glass cut: operations tidy away any they make by accident. */
-export type Mesh = { verts: V3[]; faces: MeshFace[]; seams?: string[]; bodies?: Body[]; /** shapes drawn on faces or the floor */ sketches?: Sketch[] }
+export type Mesh = { verts: V3[]; faces: MeshFace[]; seams?: string[]; bodies?: Body[]; /** shapes drawn on faces or the floor */ sketches?: Sketch[]; /** hinges, hangers and other metal parts */ hardware?: Hardware[] }
+export type HardwareKind = 'hanger' | 'chain' | 'hinge' | 'clasp' | 'lock' | 'knob' | 'handle' | 'foot'
+export type HardwareFinish = 'brass' | 'black' | 'silver' | 'copper'
+/**
+ * p: where on its face. For a face, inches from its middle; for an edge or a
+ * corner, 0 to 1 across and up the face (an edge by its middle). t: how far
+ * along the edge a single one is.
+ */
+export type Hardware = {
+  id: string
+  kind: HardwareKind
+  at: 'edge' | 'corner' | 'face'
+  face: { id: string; at: V3; n: V3 }
+  p: Pt
+  t: number
+  size: number
+  finish: HardwareFinish
+  /** spaced evenly along the edge */
+  count: number
+  /** chain only (in) */
+  length: number
+  /** at every corner of the part at the same height */
+  all?: boolean
+  /** a handle that runs up the face */
+  upright?: boolean
+}
+/** Rings or chains along the top of a flat panel. */
+export type PanelHangers = { kind: 'ring' | 'chain'; count: number; inset: number; size: number }
 /** A flat place in space: its middle, level direction, direction up it, and the way it faces. */
 export type Frame = { o: V3; u: V3; v: V3; n: V3 }
 /** Something drawn, in inches on its plane. */
@@ -151,6 +178,7 @@ export type Project = {
   assignments: PieceAssignment[]
   /** pictures to trace over, bottom first */
   traces?: TraceImage[]
+  hangers?: PanelHangers
   seams: SeamSettings
   layout: LayoutSettings
   checks: CheckSettings

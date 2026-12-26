@@ -13,14 +13,16 @@ import { pointInPolygon } from '../../geometry/polygon'
 import { edgeEnds, edges, faceArea, faceCentre, faceLabel, faceVerts } from '../../mesh/mesh'
 import { noSel, selFrom } from '../../mesh/ops'
 import { newell, vadd, vcross, vdist, vdot, vlerp, vmean, vnorm, vscale, vsub } from '../../mesh/v3'
-import type { Frame, Mesh, Pt, Sketch, SketchCurve, V3 } from '../../model/types'
+import type { Frame, Hardware, HardwareKind, Mesh, MeshFace, Pt, Sketch, SketchCurve, V3 } from '../../model/types'
 import { fmtIn, parseInches } from '../../model/units'
 import { currentMesh, repeatLast, useModel, type EditTool, type Filter, type SelectMode } from '../../store/model'
 import { begin, cancel, change, closeCard, confirm, make, typeKey } from '../../store/session'
 import { useStore } from '../../store/store'
 import type { ViewCtx, ViewTool } from '../viewport/types'
+import { HARDWARE, hardwareName, onCorner, onEdge, onFace, spotsOf } from '../../hardware/hardware'
+import { hardwareMiddles } from '../../hardware/shapes'
 import { hideFaces, makeEditTool, revealAll } from './editTool'
-import { bevelEdges, combineParts, facesChosen, pickDrawn, remove, selectBody } from './formOps'
+import { bevelEdges, combineParts, facesChosen, pickDrawn, pickHardware, remove, selectBody } from './formOps'
 import { commandFor } from './keymap'
 import { opById, setGuides } from './operators'
 import { drawnRegions, facePlane, ippAt, neatStep, onPlane, openPlane, pickCurve, pickRegion, segDist, snapTo, type Plane, type ShownRegion, type Snap } from './tools/plane'
@@ -105,6 +107,7 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
   let sizes: { w?: number; h?: number; dia?: number; bulge?: number } = {}
   /** the last thing drawn on the face, picked when you finish */
   let drew: string | null = null
+  let fitting: { item: Omit<Hardware, 'id'>; mark: V3[] } | null = null
   let trimming: { sketch: Sketch; at: Pt; gone: Pt[] } | null = null
   // measuring and joining
   let marks: Mark[] = []
@@ -750,6 +753,7 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
       }
       case 'frame': case 'fit': case 'front': case 'side': case 'top': case 'ortho': case 'undo': case 'redo': return false
     }
+    if (id.startsWith('hw-')) return startHardware(ctx, m, id.slice(3) as HardwareKind), true
     const o = opById(id)
     if (!o) return false
     o.run()
@@ -773,6 +777,7 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
     toast(`Select something to repeat “${last.label}” on.`)
   }
   function leaveTool() {
+    fitting = null
     trimming = null
     if (lead) drop()
     if (drawing()) stopDrawing()
@@ -820,6 +825,77 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
     else md().set({ selectMode: 'face', sel: selFrom(m, 'face', { faces: t.faces }) })
   }
 
+  // ---- hardware --------------------------------------------------------------------
+
+  const newHardware = (kind: HardwareKind, on: Pick<Hardware, 'at' | 'face' | 'p' | 't'>): Omit<Hardware, 'id'> => ({ kind, ...on, size: HARDWARE[kind].size, finish: finishUsed(), count: kind === 'hinge' ? 2 : 1, length: 6, ...(kind === 'foot' ? { all: true } : {}) })
+  /** the metal of the last one put on */
+  const finishUsed = () => currentMesh()?.hardware?.slice(-1)[0]?.finish ?? 'brass'
+  /** The glass a piece on an edge or corner belongs to: the face pointed at if it's one of them. */
+  const holder = (ctx: ViewCtx, m: Mesh, faces: number[]): MeshFace | null => {
+    const glass = faces.filter((i) => !m.faces[i].open)
+    // a latch goes on the side, not the lid
+    const level = (x: number) => Math.abs(newell(faceVerts(m, m.faces[x]))[1])
+    if (['clasp', 'lock'].includes(md().hwKind) && glass.length > 1 && Math.abs(level(glass[0]) - level(glass[1])) > 0.05) return m.faces[level(glass[0]) < level(glass[1]) ? glass[0] : glass[1]]
+    const i = glass.find((x) => x === base.pickFace(ctx, q)) ?? glass.find((x) => ctx.faces[x]?.facing) ?? glass[0]
+    return i === undefined ? null : m.faces[i]
+  }
+  /** Where the piece being placed would go. */
+  function aimHardware(ctx: ViewCtx, m: Mesh) {
+    fitting = null
+    const kind = md().hwKind, where = HARDWARE[kind].where
+    if (where.includes('corner')) {
+      const v = base.pickVert(ctx, m, q, where.length > 1 ? 14 : 40)
+      const f = v === null ? null : holder(ctx, m, m.faces.flatMap((x, i) => (x.loop.includes(v) ? [i] : [])))
+      if (f) return void (fitting = { item: newHardware(kind, onCorner(m, f, v!)), mark: [m.verts[v!]] })
+    }
+    if (where.includes('edge')) {
+      const e = base.pickEdge(ctx, m, q, 26)
+      const f = e && holder(ctx, m, edges(m).get(e.key)!.faces)
+      if (!e || !f) return
+      const t = Math.abs(e.t - 0.5) < 0.1 ? 0.5 : Math.round(e.t * 20) / 20
+      fitting = { item: newHardware(kind, onEdge(m, f, e.key, t)), mark: edgeEnds(e.key).map((v) => m.verts[v]) }
+    } else if (where.includes('face')) {
+      const i = base.pickFace(ctx, q)
+      if (i === null || !m.faces[i] || m.faces[i].open) return
+      plane = facePlane(m, i)
+      const s = snapTo(ctx, m, plane.frame, q, {})
+      if (s) fitting = { item: newHardware(kind, onFace(m, m.faces[i], to3(plane.frame, s.p))), mark: faceVerts(m, m.faces[i]) }
+    }
+  }
+  function putHardware(items: Omit<Hardware, 'id'>[]) {
+    const keys = items.flatMap((item) => (make({ kind: 'hardware', item }) ? [md().session!.feature.key] : []))
+    fitting = null
+    md().set({ tool: 'select', shelfTool: 'select', hints: [], status: '', session: null })
+    if (keys.length) pickHardware(keys[keys.length - 1])
+  }
+  /** Put it on the edges, corners or face selected, or wait for a click. */
+  function startHardware(ctx: ViewCtx, m: Mesh, kind: HardwareKind) {
+    const s = md(), where = HARDWARE[kind].where
+    md().set({ hwKind: kind })
+    const on = (f: MeshFace | null, get: (f: MeshFace) => Pick<Hardware, 'at' | 'face' | 'p' | 't'>) => (f ? [newHardware(kind, get(f))] : [])
+    let items: Omit<Hardware, 'id'>[] = []
+    if (s.selectMode === 'edge' && where.includes('edge')) items = s.sel.edges.flatMap((k) => on(holder(ctx, m, edges(m).get(k)?.faces ?? []), (f) => onEdge(m, f, k, 0.5)))
+    else if (s.selectMode === 'vert' && where.includes('corner')) items = s.sel.verts.flatMap((v) => on(holder(ctx, m, m.faces.flatMap((x, i) => (x.loop.includes(v) ? [i] : []))), (f) => onCorner(m, f, v)))
+    else if (where.includes('face') && s.body === null) items = m.faces.filter((f) => facesChosen().includes(f.id) && !f.open).map((f) => newHardware(kind, { ...onFace(m, f, [0, 0, 0]), p: { x: 0, y: 0 } }))
+    if (items.length > 1) items = items.map((x) => ({ ...x, all: undefined }))
+    if (items.length && !s.sketch) return putHardware(items)
+    pickTool('hardware')
+    md().set({ hints: [['Click', where.map((x) => (x === 'edge' ? 'an edge' : x === 'corner' ? 'a corner' : 'a face')).join(' or ')], ['Esc', 'stop']] })
+  }
+  /** The piece of hardware under the pointer. */
+  const hardwareAt = (ctx: ViewCtx, m: Mesh): Hardware | null => {
+    let best: Hardware | null = null
+    let bd = 16
+    for (const h of m.hardware ?? []) for (const p of hardwareMiddles(m, h)) {
+      const s = ctx.toScreen(p)
+      const d = Math.hypot(s.x - q.x, s.y - q.y)
+      const hit = ctx.hit(s)
+      // not through the glass in front of it
+      if (d < bd && (!hit || ctx.cam.depth(p).z > ctx.cam.depth(hit.xyz).z - 0.1)) (bd = d), (best = h)
+    }
+    return best
+  }
+
   /** The part of a drawing that trimming would take from under the pointer. */
   const aimTrim = (ctx: ViewCtx, m: Mesh) => {
     trimming = null
@@ -833,7 +909,7 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
       const t = md().tool
       if (lead) return 'ns-resize'
       if (DRAWS.includes(t) || t === 'measure') return 'crosshair'
-      if (t === 'sketch' || t === 'trim') return 'pointer'
+      if (t === 'sketch' || t === 'trim' || t === 'hardware') return 'pointer'
       if (arrow && segDist(q, arrow.a, arrow.b) < 9) return 'ns-resize'
       if (PRESS.includes(t) || t === 'combine') return 'pointer'
       return base.cursor?.() ?? 'default'
@@ -902,6 +978,12 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
           return true
         }
       }
+      if (t === 'hardware') {
+        aimHardware(ctx, m)
+        if (fitting) putHardware([(fitting as NonNullable<typeof fitting>).item])
+        else toast(`Click ${HARDWARE[md().hwKind].where.map((x) => (x === 'edge' ? 'an edge' : x === 'corner' ? 'a corner' : 'a face')).join(' or ')} with glass.`)
+        return true
+      }
       if (t === 'sketch') {
         const f = base.pickFace(ctx, q)
         if (f === null || !m.faces[f] || m.faces[f].open) return toast('Click a face with glass to draw on it. To draw on the floor, choose a drawing tool instead.'), true
@@ -957,6 +1039,11 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
           md().set({ tool: 'select', shelfTool: 'select' })
         }
         return true
+      }
+      if (t === 'select' && !md().sketch) {
+        const h = hardwareAt(ctx, m)
+        if (h) return pickHardware(h.id), true
+        if (md().hw) md().set({ hw: null })
       }
       if (md().session && !md().session!.live) closeCard()
       hover(ctx, m)
@@ -1029,6 +1116,10 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
       if (t === 'trim') {
         aimTrim(ctx, m)
         return true
+      }
+      if (t === 'hardware') {
+        aimHardware(ctx, m)
+        return !dragging
       }
       if (t === 'measure') {
         markHover = markAt(ctx, m)
@@ -1143,7 +1234,7 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
       if (DRAWS.includes(md().tool) && drawKey(e, ctx, m)) return true
       if (k === 'Escape') {
         const s = md()
-        if (s.session) closeCard()
+        if (s.session || s.hw) closeCard(), s.set({ hw: null })
         else if (marks.length) (marks = []), s.set({ status: '' })
         else if (!nothing()) s.set({ sel: noSel() })
         else if (s.tool !== 'select') pickTool('select')
@@ -1258,6 +1349,13 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
         for (const [a, b] of segmentsIn(sk.frame, sk)) stroke([to3(sk.frame, a), to3(sk.frame, b)], on ? PICK : hot ? '#3d9bff' : sk.guide ? 'rgba(138,79,199,0.8)' : LINE, on || hot ? 3.2 : 2, sk.guide ? [7, 5] : undefined)
       }
 
+      if (t === 'hardware' && fitting) {
+        const { item, mark } = fitting
+        if (mark.length === 1) dot(g, S(mark[0]), 7 * dpr, PICK)
+        else stroke(mark, PICK, 4, undefined, mark.length > 2)
+        for (const p of spotsOf(m, { ...item, id: '' }) ?? []) dot(g, S(p.o), 5 * dpr, PICK)
+        tag(g, hardwareName({ ...item, id: '' }), (q.x + 14) * dpr, (q.y + 24) * dpr, dpr, true)
+      }
       if (t === 'trim' && trimming) {
         const { gone, sketch } = trimming
         stroke(gone.map((p) => to3(sketch.frame, p)), TONE.cut, 4)

@@ -16,7 +16,7 @@ import { edgesOfVerts, moveVerts, noSel, selFrom } from '../../mesh/ops'
 import { newell, vadd, vdist, vdot, vnorm, vscale, vsub } from '../../mesh/v3'
 import type { LeadLine, Mesh, Pt, Sketch, SketchCurve, V3 } from '../../model/types'
 import { commitMesh, currentMesh, useModel } from '../../store/model'
-import { begin, make } from '../../store/session'
+import { begin, make, openStep } from '../../store/session'
 import { newLineId, useStore } from '../../store/store'
 
 const md = () => useModel.getState()
@@ -36,6 +36,14 @@ export const selectedFaces = (m: Mesh) => m.faces.filter((f) => md().sel.faces.i
 
 /** The faces a pull works on: only when faces, not edges or corners, are what's selected. */
 export const facesChosen = () => (md().selectMode === 'face' ? md().sel.faces : [])
+
+/** Pick a piece of hardware and show its card. */
+export function pickHardware(id: string) {
+  const step = useStore.getState().steps.find((x) => x.edit?.kind === 'feature' && x.edit.feature.key === id)
+  md().set({ sel: noSel(), body: null, session: null })
+  if (step) openStep(step.id)
+  md().set({ hw: id })
+}
 
 export function selectBody(id: string | null) {
   const m = currentMesh()
@@ -212,7 +220,10 @@ export function remove(): boolean {
   const s = md()
   const m = currentMesh()
   if (!m) return true
-  if (s.regions.length || s.curves.length) {
+  if (s.hw) {
+    make({ kind: 'unhardware', ids: [s.hw] })
+    md().set({ session: null, hw: null })
+  } else if (s.regions.length || s.curves.length) {
     make({ kind: 'erase', sketches: drawings() })
     md().set({ session: null })
   } else if (s.body !== null) make({ kind: 'remove', body: s.body }) && md().set({ session: null })
