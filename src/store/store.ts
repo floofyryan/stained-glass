@@ -31,7 +31,7 @@ function editLabel(e: StepEdit, old: string): string {
   return old
 }
 
-export type Mode = 'draw' | 'glass' | 'check' | 'seams' | 'layout' | 'print'
+export type Mode = 'model' | 'draw' | 'glass' | 'check' | 'seams' | 'layout' | 'print'
 export type Tool = 'select' | 'line' | 'curve' | 'pen' | 'shape' | 'pan' | 'image'
 
 /** An SVG waiting in the import dialog. */

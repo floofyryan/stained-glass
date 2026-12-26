@@ -1,0 +1,143 @@
+/**
+ * The Model step's editor state: object or edit mode, what's selected, the
+ * preview of an operation in progress, and the last operation (so its numbers
+ * can be changed afterwards, as Blender's "Adjust last operation").
+ */
+import { create } from 'zustand'
+import { defaultParams } from '../geometry/object3d'
+import { meshFromObject } from '../mesh/mesh'
+import { noSel, type OpResult, type Sel } from '../mesh/ops'
+import type { Mesh, Object3D, V3 } from '../model/types'
+import { applyObject } from './features'
+import { useStore } from './store'
+
+export type SelectMode = 'vert' | 'edge' | 'face'
+export type EditTool = 'select' | 'knife' | 'loopcut'
+export type Pivot = 'median' | 'cursor' | 'active'
+export type SnapMode = 'off' | 'increment' | 'vertex'
+
+export type OpField = { key: string; label: string; step: number; min?: number; max?: number; unit?: 'in' | '°' | '×' | '' }
+export type LastOp = {
+  label: string
+  before: Mesh
+  params: Record<string, number>
+  fields: OpField[]
+  run: (m: Mesh, params: Record<string, number>) => OpResult
+  /** the timeline step it made */
+  stepId: string | null
+}
+
+type ModelState = {
+  edit: boolean
+  selectMode: SelectMode
+  sel: Sel
+  /** the mesh while an operation is in progress (shown instead of the saved one) */
+  preview: Mesh | null
+  tool: EditTool
+  xray: boolean
+  xMirror: boolean
+  snap: SnapMode
+  pivot: Pivot
+  cursor3d: V3
+  lastOp: LastOp | null
+  /** what an operation in progress is doing (for the status bar) */
+  status: string
+  helpOpen: boolean
+  searchOpen: boolean
+  set: (p: Partial<ModelState>) => void
+}
+
+export const useModel = create<ModelState>((set) => ({
+  edit: false,
+  selectMode: 'face',
+  sel: noSel(),
+  preview: null,
+  tool: 'select',
+  xray: false,
+  xMirror: false,
+  snap: 'off',
+  pivot: 'median',
+  cursor3d: [0, 0, 0],
+  lastOp: null,
+  status: '',
+  helpOpen: false,
+  searchOpen: false,
+  set: (p) => set(p),
+}))
+
+const fromObject = new WeakMap<Object3D, Mesh>()
+
+/** The mesh being modelled: the saved model, or the current object turned into one. */
+export function currentMesh(): Mesh | null {
+  const o = useStore.getState().project.shape?.object
+  if (!o) return null
+  if (o.params.kind === 'mesh' && o.params.mesh) return o.params.mesh
+  let m = fromObject.get(o)
+  if (!m) {
+    m = meshFromObject(o)
+    fromObject.set(o, m)
+  }
+  return m
+}
+
+const toast = (msg: string) => window.dispatchEvent(new CustomEvent('gs-toast', { detail: msg }))
+
+/** Save a new mesh as a timeline step; the design follows faces that keep their name and shape. Returns the step id, or null. */
+export function commitMesh(mesh: Mesh, label: string): string | null {
+  const st = useStore.getState()
+  const o = st.project.shape?.object
+  const base = o?.params.kind === 'mesh' ? o.params : { ...defaultParams('mesh'), top: o?.params.top ?? true, bottom: o?.params.bottom ?? true }
+  const params = { ...base, kind: 'mesh' as const, mesh }
+  let failed: string | null = null
+  const prevId = st.steps[st.cursor - 1]?.id ?? null
+  st.update(
+    (p) => {
+      const r = applyObject(p, params)
+      if ('error' in r) {
+        failed = r.error
+        return p
+      }
+      return r
+    },
+    { label, kind: 'object', edit: { kind: 'object', params } },
+  )
+  if (failed) {
+    toast(failed)
+    return null
+  }
+  const after = useStore.getState()
+  const id = after.steps[after.cursor - 1]?.id ?? null
+  return id !== prevId ? id : null
+}
+
+/** Run an operation on the current mesh and save it. */
+export function runOp(label: string, fn: (m: Mesh, sel: Sel) => OpResult, adjust?: { params: Record<string, number>; fields: OpField[]; run: LastOp['run'] }): boolean {
+  const m = currentMesh()
+  if (!m) return false
+  const md = useModel.getState()
+  const r = fn(m, md.sel)
+  if (r.note) toast(r.note)
+  if (r.mesh === m) return false
+  const id = commitMesh(r.mesh, label)
+  if (!id) return false
+  md.set({ sel: r.sel, preview: null, lastOp: adjust ? { label, before: m, params: adjust.params, fields: adjust.fields, run: adjust.run, stepId: id } : null })
+  return true
+}
+
+/** Change the last operation's numbers: it is undone and run again. */
+export function adjustLast(params: Record<string, number>) {
+  const md = useModel.getState()
+  const op = md.lastOp
+  if (!op) return
+  const st = useStore.getState()
+  const last = st.steps[st.cursor - 1]
+  if (!last || last.id !== op.stepId || st.cursor !== st.steps.length) {
+    md.set({ lastOp: null })
+    return
+  }
+  st.undo()
+  useStore.getState().discardAfterMarker()
+  const r = op.run(op.before, params)
+  const id = commitMesh(r.mesh, op.label)
+  md.set({ sel: r.sel, lastOp: { ...op, params, stepId: id } })
+}

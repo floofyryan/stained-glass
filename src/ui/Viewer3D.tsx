@@ -1,11 +1,14 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { foldedFaces, seamTags } from '../geometry/assembly'
+import { camera, faceOnView, frameOf, splitByFace, type CamView } from '../geometry/camera3d'
 import { faceNormal, faceTo3D } from '../geometry/object3d'
 import { pointInPolygon } from '../geometry/polygon'
 import type { Piece } from '../geometry/regions'
-import type { Object3D, ObjectFace, Pt, V3 } from '../model/types'
+import type { LeadLine, Object3D, ObjectFace, Pt, V3 } from '../model/types'
+import { createGlassScene, type GlassScene, type SceneData, type SceneFace } from './viewport/glassScene'
+import type { PointerInfo, ScreenFace, ViewCtx, ViewTool } from './viewport/types'
 
-export type ViewPiece = { outer: Pt[]; color: string | null }
+export type ViewPiece = { id?: string; outer: Pt[]; holes?: Pt[][]; color: string | null }
 
 const CLEAR = '#dfe8ea'
 
@@ -25,35 +28,54 @@ export const VIEWS = {
   home: { yaw: -0.6, pitch: 0.45 },
 }
 export type ViewName = keyof typeof VIEWS
+export type ViewJump = { name?: ViewName; face?: number; point?: V3; n: number }
+
+/** What to show: an object in its glass, or bare faces (a mesh being modelled). */
+export type Display = {
+  faces: ObjectFace[]
+  /** pieces in net coordinates (glass), drawn on the faces they lie in */
+  pieces?: ViewPiece[]
+  /** lead lines in net coordinates */
+  lines?: LeadLine[]
+  /** a colour wash per face (e.g. picked, bent) */
+  tints?: (string | null)[]
+}
 
 type Props = {
-  object: Object3D
-  pieces: ViewPiece[]
+  /** an object (glass view) … */
+  object?: Object3D
+  pieces?: ViewPiece[]
+  lines?: LeadLine[]
+  /** … or faces to show directly (the Model step's edit mode) */
+  display?: Display
+  /** faces used to place the camera (so editing doesn't move the view) */
+  frameFaces?: ObjectFace[]
   size?: number
+  width?: number
+  height?: number
   /** 1 = folded up, 0 = laid flat */
   fold?: number
   /** letters on the edges that are apart in the flat layout */
   seamLabels?: boolean
-  /** a face to outline (hovered in the net, or picked) */
   highlight?: number | null
   picked?: number | null
   onPick?: (face: number | null) => void
   onHover?: (face: number | null) => void
-  /** bump to jump to a named view from outside */
-  view?: { name: ViewName; n: number }
+  view?: ViewJump
+  /** a tool that takes clicks and keys first (draw, paint, modelling) */
+  tool?: ViewTool | null
+  /** number keys 1, 3, 7 pick views (the numpad always does) */
+  digitViews?: boolean
+  /** start turning slowly until touched */
+  spin?: boolean
+  className?: string
+  label?: string
 }
 
-type View = {
-  yaw: number
-  pitch: number
-  zoom: number
-  panX: number
-  panY: number
-  ortho: boolean
+type View = CamView & {
   spinning: boolean
-  /** where a smooth view change is heading */
   to: { yaw: number; pitch: number; zoom: number; panX: number; panY: number } | null
-  drag: null | { x: number; y: number; yaw: number; pitch: number; panX: number; panY: number; pan: boolean; moved: boolean }
+  drag: null | { x: number; y: number; yaw: number; pitch: number; panX: number; panY: number; pan: boolean; moved: boolean; byTool: boolean; gizmo?: boolean }
 }
 
 const GIZMO = [
@@ -62,178 +84,249 @@ const GIZMO = [
   { axis: 'z', label: 'Z', v: [0, 0, 1] as V3, color: '#3d7fd6', view: 'front' as ViewName },
 ]
 
+function shortWay(from: number, to: number) {
+  while (to - from > Math.PI) to -= 2 * Math.PI
+  while (from - to > Math.PI) to += 2 * Math.PI
+  return to
+}
+
+/** Lead lines and pieces sorted onto the faces they lie on. */
+function sceneFor(faces: ObjectFace[], netFaces: ObjectFace[], pieces: ViewPiece[], lines: LeadLine[], tints?: (string | null)[]): SceneData {
+  const o = { params: {} as Object3D['params'], faces: netFaces }
+  const perFace: Pt[][][] = faces.map(() => [])
+  for (const l of lines) for (const part of splitByFace(o, l)) perFace[part.face]?.push(part.pts)
+  const sf: SceneFace[] = faces.map((f, i) => {
+    const net = netFaces[i].net
+    const mine = pieces.filter((p) => {
+      const q = p.outer.reduce((a, b) => ({ x: a.x + b.x / p.outer.length, y: a.y + b.y / p.outer.length }), { x: 0, y: 0 })
+      return pointInPolygon(q, net) || p.outer.every((w) => pointInPolygon(w, net))
+    })
+    return { net, xyz: f.xyz, pieces: mine.length ? mine : [{ outer: net, color: null }], lines: perFace[i], tint: tints?.[i] ?? null }
+  })
+  let size = 1
+  const pts = faces.flatMap((f) => f.xyz)
+  if (pts.length) size = Math.max(...[0, 1, 2].map((k) => Math.max(...pts.map((p) => p[k])) - Math.min(...pts.map((p) => p[k]))))
+  return { faces: sf, lead: Math.max(0.07, size * 0.006), edge: Math.max(0.11, size * 0.01) }
+}
+
 /**
- * The object in 3D, drawn on a 2D canvas: faces back to front, each piece in
- * its glass colour (translucent, lit from the upper left), lead in dark grey.
- * Works like a 3D viewport: drag to orbit, Shift-drag or right-drag to pan,
- * scroll to zoom, number keys for views, click a face to pick it.
+ * The object in 3D: WebGL glass with a 2D layer on top for letters, the axis
+ * gizmo and tool handles (a plain 2D drawing where WebGL is missing). Works
+ * like Blender's viewport: middle-drag or drag on the gizmo to orbit,
+ * Shift-drag or right-drag to pan, scroll to zoom, numpad keys for views.
  */
-export function Viewer3D({ object, pieces, size = 280, fold = 1, seamLabels = false, highlight = null, picked = null, onPick, onHover, view: jump }: Props) {
+export function Viewer3D(props: Props) {
+  const { object, size = 280, fold = 1, seamLabels = false, highlight = null, picked = null, view: jump, tool = null, digitViews = true, spin = true } = props
+  const W = props.width ?? size
+  const H = props.height ?? props.width ?? size
+  const glCanvas = useRef<HTMLCanvasElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
-  const view = useRef<View>({ ...VIEWS.home, zoom: 1, panX: 0, panY: 0, ortho: false, spinning: true, to: null, drag: null })
-  const data = useRef({ object, pieces, fold, seamLabels, highlight, picked })
-  data.current = { object, pieces, fold, seamLabels, highlight, picked }
-  // what is on screen, for picking: faces front-most last, and the gizmo's knobs
-  const hits = useRef<{ faces: { i: number; pts: Pt[] }[]; gizmo: { x: number; y: number; r: number; view: ViewName }[] }>({ faces: [], gizmo: [] })
+  const view = useRef<View>({ ...VIEWS.home, zoom: 1, panX: 0, panY: 0, ortho: false, spinning: spin, to: null, drag: null })
+  const glass = useRef<GlassScene | null>(null)
+  const ctxRef = useRef<ViewCtx | null>(null)
   const hoverRef = useRef<number | null>(null)
-  const cbs = useRef({ onPick, onHover })
-  cbs.current = { onPick, onHover }
+  const pointers = useRef(new Map<number, { x: number; y: number }>())
+  const pinch = useRef<{ d: number; zoom: number; mx: number; my: number; panX: number; panY: number } | null>(null)
+  const cbs = useRef({ onPick: props.onPick, onHover: props.onHover, tool })
+  cbs.current = { onPick: props.onPick, onHover: props.onHover, tool }
+
+  // what's shown: posed object faces with their glass, or the given faces
+  const shown = useMemo(() => {
+    if (props.display) {
+      const d = props.display
+      return { faces: d.faces, net: d.faces, scene: sceneFor(d.faces, d.faces, d.pieces ?? [], d.lines ?? [], d.tints) }
+    }
+    if (!object) return { faces: [] as ObjectFace[], net: [] as ObjectFace[], scene: { faces: [], lead: 0.07, edge: 0.11 } as SceneData }
+    const posed = foldedFaces(object, fold)
+    const faces = object.faces.map((f, i) => ({ ...f, xyz: posed[i] }))
+    const tints = object.faces.map((_, i) => (i === picked ? '#e08a14' : null))
+    return { faces, net: object.faces, scene: sceneFor(faces, object.faces, props.pieces ?? [], props.lines ?? [], tints) }
+  }, [props.display, object, fold, props.pieces, props.lines, picked])
+  const frameSrc = props.frameFaces ?? object?.faces ?? shown.faces
+  const data = useRef({ shown, frameSrc, seamLabels, highlight, picked, object })
+  data.current = { shown, frameSrc, seamLabels, highlight, picked, object }
+
+  useEffect(() => {
+    glass.current?.setData(shown.scene)
+  }, [shown])
 
   const goTo = (name: ViewName, keepZoom = true) => {
     const v = view.current
     const t = VIEWS[name]
     v.spinning = false
-    // the short way round
-    let yaw = t.yaw
-    while (yaw - v.yaw > Math.PI) yaw -= 2 * Math.PI
-    while (v.yaw - yaw > Math.PI) yaw += 2 * Math.PI
-    v.to = { yaw, pitch: t.pitch, zoom: keepZoom ? v.zoom : 1, panX: keepZoom ? v.panX : 0, panY: keepZoom ? v.panY : 0 }
+    v.to = { yaw: shortWay(v.yaw, t.yaw), pitch: t.pitch, zoom: keepZoom ? v.zoom : 1, panX: keepZoom ? v.panX : 0, panY: keepZoom ? v.panY : 0 }
+  }
+  /** Look straight at a face (or at a point) and centre it. */
+  const frameOn = (face: number | null, point?: V3) => {
+    const ctx = ctxRef.current
+    const d = data.current
+    if (!ctx) return
+    const v = view.current
+    v.spinning = false
+    let target: V3
+    let yaw = v.yaw, pitch = v.pitch, zoom = v.zoom
+    if (face !== null && d.shown.faces[face]) {
+      const f = d.shown.faces[face]
+      const o = faceOnView(faceNormal(f.xyz))
+      yaw = shortWay(v.yaw, o.yaw)
+      pitch = o.pitch
+      target = f.xyz.reduce((a, p) => [a[0] + p[0] / f.xyz.length, a[1] + p[1] / f.xyz.length, a[2] + p[2] / f.xyz.length] as V3, [0, 0, 0] as V3)
+      const rf = Math.max(...f.xyz.map((p) => Math.hypot(p[0] - target[0], p[1] - target[1], p[2] - target[2]))) || 1
+      zoom = Math.max(0.2, Math.min(12, (0.85 * ctx.frame.radius) / rf))
+    } else if (point) target = point
+    else return
+    const cam = camera({ ...v, yaw, pitch, zoom, panX: 0, panY: 0 }, ctx.frame)
+    const p = cam.proj(target)
+    const Wd = ctx.w * ctx.dpr, Hd = ctx.h * ctx.dpr
+    v.to = { yaw, pitch, zoom, panX: (Wd / 2 - p.x) / ctx.dpr, panY: (Hd / 2 - p.y) / ctx.dpr }
   }
   useEffect(() => {
-    if (jump) goTo(jump.name, jump.name !== 'home')
+    if (!jump) return
+    if (jump.name) goTo(jump.name, jump.name !== 'home')
+    else if (jump.face !== undefined || jump.point) frameOn(jump.face ?? null, jump.point)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [jump])
 
   useEffect(() => {
+    const g = glCanvas.current ? createGlassScene(glCanvas.current) : null
+    glass.current = g
+    if (g) g.setData(data.current.shown.scene)
+    return () => {
+      g?.dispose()
+      glass.current = null
+    }
+  }, [])
+
+  useEffect(() => {
     const cv = canvas.current!
-    const ctx = cv.getContext('2d')!
+    const g = cv.getContext('2d')!
     let raf = 0
     let last = performance.now()
     const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
     const draw = () => {
-      const { object: o, pieces: ps, fold: t, seamLabels: labels, highlight: hl, picked: pk } = data.current
+      const d = data.current
       const dpr = window.devicePixelRatio || 1
-      const W = size * dpr
-      if (cv.width !== W) {
-        cv.width = W
-        cv.height = W
+      const Wd = Math.round(W * dpr), Hd = Math.round(H * dpr)
+      if (cv.width !== Wd || cv.height !== Hd) {
+        cv.width = Wd
+        cv.height = Hd
       }
-      ctx.setTransform(1, 0, 0, 1, 0, 0)
-      ctx.clearRect(0, 0, W, W)
-      const posed = foldedFaces(o, t)
-      const faces3: ObjectFace[] = o.faces.map((f, i) => ({ ...f, xyz: posed[i] }))
-      const pts = posed.flat()
-      const c: V3 = [0, 1, 2].map((k) => (Math.min(...pts.map((p) => p[k])) + Math.max(...pts.map((p) => p[k]))) / 2) as V3
-      const radius = Math.max(...pts.map((p) => Math.hypot(p[0] - c[0], p[1] - c[1], p[2] - c[2]))) || 1
+      g.setTransform(1, 0, 0, 1, 0, 0)
+      g.clearRect(0, 0, Wd, Hd)
       const v = view.current
-      const cy = Math.cos(v.yaw), sy = Math.sin(v.yaw), cp = Math.cos(v.pitch), sp = Math.sin(v.pitch)
-      const turn = (x: number, y: number, z: number): V3 => {
-        const x1 = x * cy + z * sy
-        const z1 = -x * sy + z * cy
-        return [x1, y * cp - z1 * sp, y * sp + z1 * cp]
-      }
-      const rot = (p: V3): V3 => turn(p[0] - c[0], p[1] - c[1], p[2] - c[2])
-      const scale = ((W * 0.36) / radius) * v.zoom
-      const cam = radius * 4
-      const proj = (p: V3) => {
-        const r = rot(p)
-        const k = v.ortho ? 1 : cam / Math.max(cam * 0.05, cam - r[2])
-        return { x: W / 2 + v.panX * dpr + r[0] * scale * k, y: W / 2 + v.panY * dpr - r[1] * scale * k, z: r[2] }
-      }
-      const light: V3 = [-0.4, 0.7, 0.6]
-      const ll = Math.hypot(...light)
-      const faces = faces3.map((f, i) => {
-        const normal = turn(...faceNormal(f.xyz))
-        const depth = f.xyz.map(rot).reduce((a, p) => a + p[2], 0) / f.xyz.length
-        return { f, i, normal, depth }
+      const frame = frameOf(d.frameSrc.map((f) => f.xyz), Wd, dpr, Hd)
+      const cam = camera(v, frame)
+      const faces = d.shown.faces
+      const screenFaces: ScreenFace[] = faces.map((f, i) => {
+        const n = faceNormal(f.xyz)
+        const facing = v.ortho ? cam.turn(...n)[2] > 0 : (() => {
+          // in perspective a face faces us if the eye is on its outer side
+          const eye = cam.basis.toEye
+          const c = frame.c
+          const R = frame.radius * 4
+          const eyePos: V3 = [c[0] + eye[0] * R, c[1] + eye[1] * R, c[2] + eye[2] * R]
+          const p = f.xyz[0]
+          return (eyePos[0] - p[0]) * n[0] + (eyePos[1] - p[1]) * n[1] + (eyePos[2] - p[2]) * n[2] > 0
+        })()
+        return { i, f, normal: n, facing, screen: f.xyz.map((p) => {
+          const s = cam.proj(p)
+          return { x: s.x / dpr, y: s.y / dpr }
+        }) }
       })
-      faces.sort((a, b) => a.depth - b.depth)
-      const lw = Math.max(1, 1.6 * dpr)
-      const screenFaces: { i: number; pts: Pt[] }[] = []
+      const ctx: ViewCtx = {
+        cam,
+        frame,
+        dpr,
+        w: W,
+        h: H,
+        faces: screenFaces,
+        toScreen: (p) => {
+          const s = cam.proj(p)
+          return { x: s.x / dpr, y: s.y / dpr, z: s.z }
+        },
+        hit: (q) => {
+          let best: { face: number; net: Pt; xyz: V3 } | null = null
+          let bz = -Infinity
+          for (const sf of screenFaces) {
+            if (!pointInPolygon(q, sf.screen)) continue
+            const net = cam.unproject(d.shown.net[sf.i] ? { ...sf.f, net: d.shown.net[sf.i].net } : sf.f, q.x * dpr, q.y * dpr)
+            if (!net) continue
+            const xyz = faceTo3D({ ...sf.f, net: d.shown.net[sf.i].net })(net)
+            const z = cam.depth(xyz).z
+            if (z > bz) {
+              bz = z
+              best = { face: sf.i, net, xyz }
+            }
+          }
+          return best
+        },
+        onFace: (face, q) => {
+          const f = faces[face]
+          if (!f) return null
+          return cam.unproject({ ...f, net: d.shown.net[face].net }, q.x * dpr, q.y * dpr)
+        },
+        inchPerPx: (face, q) => {
+          const f = faces[face]
+          if (!f) return 0.05
+          const nf = { ...f, net: d.shown.net[face].net }
+          const a = cam.unproject(nf, q.x * dpr, q.y * dpr), b = cam.unproject(nf, (q.x + 10) * dpr, q.y * dpr), c = cam.unproject(nf, q.x * dpr, (q.y + 10) * dpr)
+          if (!a || !b || !c) return 0.05
+          return (Math.hypot(b.x - a.x, b.y - a.y) + Math.hypot(c.x - a.x, c.y - a.y)) / 20
+        },
+        redraw: () => {},
+      }
+      ctxRef.current = ctx
+      if (glass.current) glass.current.render(cam, Wd, Hd)
+      else paint2D(g, cam, d.shown.scene, screenFaces, dpr)
+      // picked / hovered faces
       const hover = hoverRef.current
-      for (const { f, i, normal } of faces) {
-        const to3 = faceTo3D(f)
-        // in perspective a face faces us if the eye is on its outer side
-        const facing = normal[2] > 0
-        const lit = 0.55 + 0.45 * Math.max(0, (normal[0] * light[0] + normal[1] * light[1] + normal[2] * light[2]) / ll)
-        const net = o.faces[i].net
-        const mine = ps.filter((p) => {
-          const q = p.outer.reduce((a, b) => ({ x: a.x + b.x / p.outer.length, y: a.y + b.y / p.outer.length }), { x: 0, y: 0 })
-          return pointInPolygon(q, net) || p.outer.every((w) => pointInPolygon(w, net))
-        })
-        const shapes = mine.length ? mine : [{ outer: net, color: null }]
-        for (const p of shapes) {
-          const sp2 = p.outer.map((q) => proj(to3(q)))
-          ctx.beginPath()
-          sp2.forEach((q, k) => (k ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)))
-          ctx.closePath()
-          const [r, g, b] = rgb(p.color ?? CLEAR)
-          const m = facing ? lit : lit * 0.7
-          ctx.fillStyle = `rgba(${Math.round(r * m)},${Math.round(g * m)},${Math.round(b * m)},${p.color ? (facing ? 0.86 : 0.55) : 0.35})`
-          ctx.fill()
-          ctx.strokeStyle = facing ? 'rgba(40,38,36,0.95)' : 'rgba(40,38,36,0.45)'
-          ctx.lineWidth = lw
-          ctx.lineJoin = 'round'
-          ctx.stroke()
-        }
-        // the face edge: solder seams
-        const edge = net.map((q) => proj(to3(q)))
-        screenFaces.push({ i, pts: edge })
-        ctx.beginPath()
-        edge.forEach((q, k) => (k ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)))
-        ctx.closePath()
-        ctx.strokeStyle = facing ? '#2a2725' : 'rgba(42,39,37,0.5)'
-        ctx.lineWidth = lw * 1.8
-        ctx.stroke()
-        if (i === pk || i === hl || i === hover) {
-          ctx.fillStyle = i === pk ? 'rgba(230,140,20,0.28)' : 'rgba(61,127,214,0.18)'
-          ctx.fill()
-          ctx.strokeStyle = i === pk ? '#e08a14' : '#3d7fd6'
-          ctx.lineWidth = lw * 2.2
-          ctx.stroke()
-        }
+      for (const sf of screenFaces) {
+        if (sf.i !== d.highlight && sf.i !== hover) continue
+        if (sf.i === d.picked) continue
+        g.beginPath()
+        sf.screen.forEach((q, k) => (k ? g.lineTo(q.x * dpr, q.y * dpr) : g.moveTo(q.x * dpr, q.y * dpr)))
+        g.closePath()
+        g.fillStyle = 'rgba(61,127,214,0.16)'
+        g.fill()
+        g.strokeStyle = '#3d7fd6'
+        g.lineWidth = 2.5 * dpr
+        g.stroke()
       }
-      if (labels) {
-        const inset = radius * 0.06
-        ctx.font = `600 ${Math.round(11 * dpr)}px system-ui, sans-serif`
-        ctx.textAlign = 'center'
-        ctx.textBaseline = 'middle'
-        const facingNow = new Map(faces.map((f) => [f.i, f.normal[2] > 0]))
-        for (const tag of seamTags(o, inset)) {
-          if (!facingNow.get(tag.face)) continue
-          const q = proj(faceTo3D(faces3[tag.face])(tag.at))
-          const w = ctx.measureText(tag.label).width + 6 * dpr
-          ctx.fillStyle = 'rgba(255,255,255,0.9)'
-          ctx.strokeStyle = '#b5520f'
-          ctx.lineWidth = dpr
-          ctx.beginPath()
-          ctx.roundRect(q.x - w / 2, q.y - 7 * dpr, w, 14 * dpr, 4 * dpr)
-          ctx.fill()
-          ctx.stroke()
-          ctx.fillStyle = '#b5520f'
-          ctx.fillText(tag.label, q.x, q.y + 0.5 * dpr)
+      if (d.picked !== null && screenFaces[d.picked]) {
+        const sf = screenFaces[d.picked]
+        g.beginPath()
+        sf.screen.forEach((q, k) => (k ? g.lineTo(q.x * dpr, q.y * dpr) : g.moveTo(q.x * dpr, q.y * dpr)))
+        g.closePath()
+        g.strokeStyle = '#e08a14'
+        g.lineWidth = 3 * dpr
+        g.stroke()
+      }
+      if (d.seamLabels && d.object) {
+        const inset = frame.radius * 0.06
+        g.font = `600 ${Math.round(11 * dpr)}px system-ui, sans-serif`
+        g.textAlign = 'center'
+        g.textBaseline = 'middle'
+        for (const tag of seamTags(d.object, inset)) {
+          const sf = screenFaces[tag.face]
+          if (!sf?.facing) continue
+          const q = cam.proj(faceTo3D({ ...faces[tag.face], net: d.shown.net[tag.face].net })(tag.at))
+          const w = g.measureText(tag.label).width + 6 * dpr
+          g.fillStyle = 'rgba(255,255,255,0.9)'
+          g.strokeStyle = '#b5520f'
+          g.lineWidth = dpr
+          g.beginPath()
+          g.roundRect(q.x - w / 2, q.y - 7 * dpr, w, 14 * dpr, 4 * dpr)
+          g.fill()
+          g.stroke()
+          g.fillStyle = '#b5520f'
+          g.fillText(tag.label, q.x, q.y + 0.5 * dpr)
         }
       }
-      // the axis gizmo, top right: click a letter to look along it
-      const gx = W - 30 * dpr, gy = 30 * dpr, gr = 20 * dpr
-      const knobs: { x: number; y: number; r: number; view: ViewName }[] = []
-      const ends = GIZMO.map((a) => ({ a, p: turn(...a.v) })).sort((x, y) => x.p[2] - y.p[2])
-      ctx.beginPath()
-      ctx.arc(gx, gy, gr + 9 * dpr, 0, Math.PI * 2)
-      ctx.fillStyle = 'rgba(255,255,255,0.55)'
-      ctx.fill()
-      for (const { a, p } of ends) {
-        const x = gx + p[0] * gr, y = gy - p[1] * gr
-        ctx.strokeStyle = a.color
-        ctx.lineWidth = 2 * dpr
-        ctx.beginPath()
-        ctx.moveTo(gx, gy)
-        ctx.lineTo(x, y)
-        ctx.stroke()
-        ctx.beginPath()
-        ctx.arc(x, y, 7 * dpr, 0, Math.PI * 2)
-        ctx.fillStyle = a.color
-        ctx.globalAlpha = p[2] < -0.1 ? 0.55 : 1
-        ctx.fill()
-        ctx.globalAlpha = 1
-        ctx.fillStyle = '#fff'
-        ctx.font = `700 ${Math.round(9 * dpr)}px system-ui, sans-serif`
-        ctx.textAlign = 'center'
-        ctx.textBaseline = 'middle'
-        ctx.fillText(a.label, x, y + 0.5 * dpr)
-        knobs.push({ x: x / dpr, y: y / dpr, r: 9, view: a.view })
-      }
-      hits.current = { faces: screenFaces.map((f) => ({ i: f.i, pts: f.pts.map((q) => ({ x: q.x / dpr, y: q.y / dpr })) })), gizmo: knobs }
+      cbs.current.tool?.draw?.(g, ctx)
+      drawGizmo(g, cam, Wd, dpr, gizmoHits)
     }
+    const gizmoHits: { x: number; y: number; r: number; view: ViewName; ring?: boolean }[] = []
+    gizmoRef.current = gizmoHits
     const tick = (now: number) => {
       const v = view.current
       const dt = now - last
@@ -257,29 +350,55 @@ export function Viewer3D({ object, pieces, size = 280, fold = 1, seamLabels = fa
     }
     raf = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(raf)
-  }, [size])
+  }, [W, H])
+  const gizmoRef = useRef<{ x: number; y: number; r: number; view: ViewName; ring?: boolean }[]>([])
 
   const local = (e: { clientX: number; clientY: number }) => {
     const r = canvas.current!.getBoundingClientRect()
     return { x: e.clientX - r.left, y: e.clientY - r.top }
   }
-  const faceUnder = (q: Pt) => {
-    const fs = hits.current.faces
-    for (let k = fs.length - 1; k >= 0; k--) if (pointInPolygon(q, fs[k].pts)) return fs[k].i
-    return null
-  }
+  const info = (e: React.PointerEvent): PointerInfo => ({ q: local(e), button: e.button, shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey, alt: e.altKey, e })
+  const faceUnder = (q: Pt) => ctxRef.current?.hit(q)?.face ?? null
+
   const down = (e: React.PointerEvent) => {
     const v = view.current
     v.spinning = false
     v.to = null
     canvas.current!.focus({ preventScroll: true })
-    v.drag = { x: e.clientX, y: e.clientY, yaw: v.yaw, pitch: v.pitch, panX: v.panX, panY: v.panY, pan: e.shiftKey || e.button === 2, moved: false }
     ;(e.target as Element).setPointerCapture(e.pointerId)
+    pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    if (pointers.current.size === 2) {
+      // two fingers: pinch to zoom, move to pan
+      const [a, b] = [...pointers.current.values()]
+      pinch.current = { d: Math.hypot(a.x - b.x, a.y - b.y), zoom: v.zoom, mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2, panX: v.panX, panY: v.panY }
+      v.drag = null
+      return
+    }
+    const p = info(e)
+    const q = p.q
+    const onGizmo = gizmoRef.current.some((k) => Math.hypot(k.x - q.x, k.y - q.y) <= (k.ring ? k.r : k.r + 2))
+    const orbitBtn = e.button === 1 || (e.button === 0 && e.altKey && !cbs.current.tool)
+    const panBtn = e.button === 2 || (e.button === 0 && e.shiftKey && !cbs.current.tool) || (e.button === 1 && e.shiftKey)
+    let byTool = false
+    if (!onGizmo && !orbitBtn && !panBtn && ctxRef.current && cbs.current.tool?.down?.(p, ctxRef.current)) byTool = true
+    v.drag = { x: e.clientX, y: e.clientY, yaw: v.yaw, pitch: v.pitch, panX: v.panX, panY: v.panY, pan: panBtn && !(e.button === 1 && !e.shiftKey), moved: false, byTool, gizmo: onGizmo }
   }
   const move = (e: React.PointerEvent) => {
     const v = view.current
+    if (pointers.current.has(e.pointerId)) pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    if (pinch.current && pointers.current.size === 2) {
+      const [a, b] = [...pointers.current.values()]
+      const pc = pinch.current
+      v.zoom = Math.max(0.2, Math.min(12, pc.zoom * (Math.hypot(a.x - b.x, a.y - b.y) / (pc.d || 1))))
+      v.panX = pc.panX + (a.x + b.x) / 2 - pc.mx
+      v.panY = pc.panY + (a.y + b.y) / 2 - pc.my
+      return
+    }
+    const ctx = ctxRef.current
+    const p = info(e)
     if (!v.drag) {
-      const f = faceUnder(local(e))
+      if (ctx && cbs.current.tool?.move?.(p, ctx, false)) return
+      const f = faceUnder(p.q)
       if (f !== hoverRef.current) {
         hoverRef.current = f
         cbs.current.onHover?.(f)
@@ -288,32 +407,51 @@ export function Viewer3D({ object, pieces, size = 280, fold = 1, seamLabels = fa
     }
     const dx = e.clientX - v.drag.x, dy = e.clientY - v.drag.y
     if (Math.abs(dx) + Math.abs(dy) > 3) v.drag.moved = true
+    if (v.drag.byTool) {
+      if (ctx) cbs.current.tool?.move?.(p, ctx, true)
+      return
+    }
     if (v.drag.pan) {
       v.panX = v.drag.panX + dx
       v.panY = v.drag.panY + dy
-    } else {
+    } else if (v.drag.moved || v.drag.gizmo) {
       v.yaw = v.drag.yaw + dx * 0.01
       v.pitch = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, v.drag.pitch + dy * 0.01))
     }
   }
   const up = (e: React.PointerEvent) => {
+    pointers.current.delete(e.pointerId)
+    if (pinch.current) {
+      if (pointers.current.size < 2) pinch.current = null
+      view.current.drag = null
+      return
+    }
     const v = view.current
     const d = v.drag
     v.drag = null
-    if (!d || d.moved || e.type === 'pointercancel') return
-    const q = local(e)
-    const knob = hits.current.gizmo.find((k) => Math.hypot(k.x - q.x, k.y - q.y) <= k.r)
+    if (!d || e.type === 'pointercancel') return
+    const p = info(e)
+    if (d.byTool) {
+      if (ctxRef.current) cbs.current.tool?.up?.(p, ctxRef.current)
+      return
+    }
+    if (d.moved) return
+    if (ctxRef.current && cbs.current.tool?.click?.(p, ctxRef.current)) return
+    const q = p.q
+    const knob = gizmoRef.current.find((k) => !k.ring && Math.hypot(k.x - q.x, k.y - q.y) <= k.r)
     if (knob) {
       // clicking the axis you already look along looks from the other side
       const name = knob.view
       const t = VIEWS[name]
-      const same = Math.abs(Math.cos(t.yaw - v.yaw)) > 0.999 && Math.abs(t.pitch - v.pitch) < 0.01 && Math.cos(t.yaw - v.yaw) > 0
+      const same = Math.abs(t.pitch - v.pitch) < 0.01 && Math.cos(t.yaw - v.yaw) > 0.999
       goTo(same ? ({ right: 'left', top: 'bottom', front: 'back' } as Record<string, ViewName>)[name] : name)
       return
     }
-    cbs.current.onPick?.(faceUnder(q))
+    if (d.gizmo) return
+    if (e.button === 0) cbs.current.onPick?.(faceUnder(q))
   }
   const leave = () => {
+    cbs.current.tool?.leave?.()
     if (hoverRef.current !== null) {
       hoverRef.current = null
       cbs.current.onHover?.(null)
@@ -342,51 +480,153 @@ export function Viewer3D({ object, pieces, size = 280, fold = 1, seamLabels = fa
   }, [])
   const key = (e: React.KeyboardEvent) => {
     const v = view.current
-    const k = e.code
-    const opp = e.ctrlKey || e.metaKey
-    const step = Math.PI / 12
+    const ctx = ctxRef.current
     let handled = true
-    if (k === 'Numpad1' || k === 'Digit1') goTo(opp ? 'back' : 'front')
-    else if (k === 'Numpad3' || k === 'Digit3') goTo(opp ? 'left' : 'right')
-    else if (k === 'Numpad7' || k === 'Digit7') goTo(opp ? 'bottom' : 'top')
-    else if (k === 'Numpad5' || k === 'Digit5') v.ortho = !v.ortho
-    else if (k === 'Home' || k === 'NumpadDecimal' || k === 'Period' || k === 'KeyF') goTo('home', false)
-    else if (k === 'Numpad4' || k === 'ArrowLeft') v.to = { yaw: v.yaw - step, pitch: v.pitch, zoom: v.zoom, panX: v.panX, panY: v.panY }
-    else if (k === 'Numpad6' || k === 'ArrowRight') v.to = { yaw: v.yaw + step, pitch: v.pitch, zoom: v.zoom, panX: v.panX, panY: v.panY }
-    else if (k === 'Numpad8' || k === 'ArrowUp') v.to = { yaw: v.yaw, pitch: Math.min(Math.PI / 2, v.pitch + step), zoom: v.zoom, panX: v.panX, panY: v.panY }
-    else if (k === 'Numpad2' || k === 'ArrowDown') v.to = { yaw: v.yaw, pitch: Math.max(-Math.PI / 2, v.pitch - step), zoom: v.zoom, panX: v.panX, panY: v.panY }
-    else if (k === 'NumpadAdd' || k === 'Equal') v.to = { yaw: v.yaw, pitch: v.pitch, zoom: Math.min(12, v.zoom * 1.25), panX: v.panX, panY: v.panY }
-    else if (k === 'NumpadSubtract' || k === 'Minus') v.to = { yaw: v.yaw, pitch: v.pitch, zoom: Math.max(0.2, v.zoom / 1.25), panX: v.panX, panY: v.panY }
-    else if (k === 'Escape' && data.current.picked !== null) cbs.current.onPick?.(null)
-    else handled = false
+    if (ctx && cbs.current.tool?.key?.(e, ctx)) {
+      // the tool took it
+    } else {
+      const k = e.code
+      const opp = e.ctrlKey || e.metaKey
+      const step = Math.PI / 12
+      const digit = digitViews && !e.altKey
+      if (k === 'Numpad1' || (digit && k === 'Digit1')) goTo(opp ? 'back' : 'front')
+      else if (k === 'Numpad3' || (digit && k === 'Digit3')) goTo(opp ? 'left' : 'right')
+      else if (k === 'Numpad7' || (digit && k === 'Digit7')) goTo(opp ? 'bottom' : 'top')
+      else if (k === 'Numpad5' || (digit && k === 'Digit5')) v.ortho = !v.ortho
+      else if (k === 'Numpad9') goTo(v.pitch > 0 ? 'bottom' : 'top')
+      else if (k === 'Home' || (k === 'KeyF' && !e.ctrlKey)) goTo('home', false)
+      else if (k === 'NumpadDecimal' || k === 'Period') {
+        const fp = cbs.current.tool?.focus?.()
+        if (fp) frameOn(null, fp)
+        else if (data.current.picked !== null) frameOn(data.current.picked)
+        else goTo('home', false)
+      } else if (k === 'Numpad4' || (k === 'ArrowLeft' && !cbs.current.tool)) v.to = { yaw: v.yaw - step, pitch: v.pitch, zoom: v.zoom, panX: v.panX, panY: v.panY }
+      else if (k === 'Numpad6' || (k === 'ArrowRight' && !cbs.current.tool)) v.to = { yaw: v.yaw + step, pitch: v.pitch, zoom: v.zoom, panX: v.panX, panY: v.panY }
+      else if (k === 'Numpad8' || (k === 'ArrowUp' && !cbs.current.tool)) v.to = { yaw: v.yaw, pitch: Math.min(Math.PI / 2, v.pitch + step), zoom: v.zoom, panX: v.panX, panY: v.panY }
+      else if (k === 'Numpad2' || (k === 'ArrowDown' && !cbs.current.tool)) v.to = { yaw: v.yaw, pitch: Math.max(-Math.PI / 2, v.pitch - step), zoom: v.zoom, panX: v.panX, panY: v.panY }
+      else if (k === 'NumpadAdd' || (k === 'Equal' && !e.ctrlKey)) v.to = { yaw: v.yaw, pitch: v.pitch, zoom: Math.min(12, v.zoom * 1.25), panX: v.panX, panY: v.panY }
+      else if (k === 'NumpadSubtract' || (k === 'Minus' && !e.ctrlKey)) v.to = { yaw: v.yaw, pitch: v.pitch, zoom: Math.max(0.2, v.zoom / 1.25), panX: v.panX, panY: v.panY }
+      else if (k === 'Escape' && data.current.picked !== null) cbs.current.onPick?.(null)
+      else handled = false
+    }
     if (handled) {
       v.spinning = false
       e.preventDefault()
-      // keep the app's own shortcuts (1–6 switch steps) out of it while the view has focus
+      // keep the app's own shortcuts (number keys switch steps) out of it while the view has focus
       e.stopPropagation()
       e.nativeEvent.stopImmediatePropagation()
     }
   }
+  const cursor = tool?.cursor?.() ?? 'grab'
   return (
-    <canvas
-      ref={canvas}
-      className="viewer3d-canvas"
-      tabIndex={0}
-      style={{ width: size, height: size }}
-      onPointerDown={down}
-      onPointerMove={move}
-      onPointerUp={up}
-      onPointerCancel={up}
-      onPointerLeave={leave}
-      onContextMenu={(e) => e.preventDefault()}
-      onKeyDown={key}
-      aria-label="3D view of the object. Drag to orbit, Shift-drag to pan, scroll to zoom. Keys: 1 front, 3 side, 7 top, 5 perspective, F to fit, arrows to turn."
-      role="img"
-    />
+    <div className={`viewer3d ${props.className ?? ''}`} style={{ width: W, height: H }}>
+      <canvas ref={glCanvas} className="viewer3d-gl" style={{ width: W, height: H }} aria-hidden />
+      <canvas
+        ref={canvas}
+        className="viewer3d-canvas"
+        tabIndex={0}
+        style={{ width: W, height: H, cursor }}
+        onPointerDown={down}
+        onPointerMove={move}
+        onPointerUp={up}
+        onPointerCancel={up}
+        onPointerLeave={leave}
+        onContextMenu={(e) => e.preventDefault()}
+        onKeyDown={key}
+        aria-label={props.label ?? '3D view of the object. Middle-drag or drag the axis ball to orbit, Shift-drag to pan, scroll to zoom. Keys: 1 front, 3 side, 7 top, 5 perspective, F to fit, period to frame the selection.'}
+        role="img"
+      />
+    </div>
   )
+}
+
+/** The axis gizmo, top right: click a letter to look along it, drag the ball to orbit. */
+function drawGizmo(g: CanvasRenderingContext2D, cam: ReturnType<typeof camera>, W: number, dpr: number, hits: { x: number; y: number; r: number; view: ViewName; ring?: boolean }[]) {
+  hits.length = 0
+  const gx = W - 34 * dpr, gy = 34 * dpr, gr = 21 * dpr
+  const ends = GIZMO.map((a) => ({ a, p: cam.turn(...a.v) })).sort((x, y) => x.p[2] - y.p[2])
+  g.beginPath()
+  g.arc(gx, gy, gr + 10 * dpr, 0, Math.PI * 2)
+  g.fillStyle = 'rgba(255,255,255,0.6)'
+  g.fill()
+  hits.push({ x: gx / dpr, y: gy / dpr, r: gr / dpr + 10, view: 'home', ring: true })
+  for (const { a, p } of ends) {
+    const x = gx + p[0] * gr, y = gy - p[1] * gr
+    g.strokeStyle = a.color
+    g.lineWidth = 2 * dpr
+    g.beginPath()
+    g.moveTo(gx, gy)
+    g.lineTo(x, y)
+    g.stroke()
+    g.beginPath()
+    g.arc(x, y, 7 * dpr, 0, Math.PI * 2)
+    g.fillStyle = a.color
+    g.globalAlpha = p[2] < -0.1 ? 0.55 : 1
+    g.fill()
+    g.globalAlpha = 1
+    g.fillStyle = '#fff'
+    g.font = `700 ${Math.round(9 * dpr)}px system-ui, sans-serif`
+    g.textAlign = 'center'
+    g.textBaseline = 'middle'
+    g.fillText(a.label, x, y + 0.5 * dpr)
+    hits.unshift({ x: x / dpr, y: y / dpr, r: 9, view: a.view })
+  }
+}
+
+/** Without WebGL: faces painted back to front on the 2D canvas. */
+function paint2D(g: CanvasRenderingContext2D, cam: ReturnType<typeof camera>, scene: SceneData, faces: ScreenFace[], dpr: number) {
+  const light: V3 = [-0.4, 0.7, 0.6]
+  const ll = Math.hypot(...light)
+  const order = faces.map((sf) => ({ sf, depth: sf.f.xyz.reduce((a, p) => a + cam.depth(p).z, 0) / sf.f.xyz.length })).sort((a, b) => a.depth - b.depth)
+  const lw = Math.max(1, 1.6 * dpr)
+  for (const { sf } of order) {
+    const face = scene.faces[sf.i]
+    if (!face) continue
+    const to3 = faceTo3D({ name: '', net: face.net, xyz: face.xyz })
+    const n = sf.normal
+    const lit = 0.55 + 0.45 * Math.max(0, (n[0] * light[0] + n[1] * light[1] + n[2] * light[2]) / ll)
+    const path = (pts: Pt[]) => {
+      g.beginPath()
+      pts.forEach((q, k) => {
+        const s = cam.proj(to3(q))
+        if (k) g.lineTo(s.x, s.y)
+        else g.moveTo(s.x, s.y)
+      })
+      g.closePath()
+    }
+    for (const p of face.pieces) {
+      path(p.outer)
+      const [r, gg, b] = rgb(p.color ?? CLEAR)
+      const m = sf.facing ? lit : lit * 0.7
+      g.fillStyle = `rgba(${Math.round(r * m)},${Math.round(gg * m)},${Math.round(b * m)},${p.color ? (sf.facing ? 0.86 : 0.55) : 0.35})`
+      g.fill()
+      g.strokeStyle = sf.facing ? 'rgba(40,38,36,0.95)' : 'rgba(40,38,36,0.45)'
+      g.lineWidth = lw
+      g.stroke()
+    }
+    g.strokeStyle = sf.facing ? 'rgba(40,38,36,0.95)' : 'rgba(40,38,36,0.45)'
+    g.lineWidth = lw
+    for (const line of face.lines) {
+      g.beginPath()
+      line.forEach((q, k) => {
+        const s = cam.proj(to3(q))
+        if (k) g.lineTo(s.x, s.y)
+        else g.moveTo(s.x, s.y)
+      })
+      g.stroke()
+    }
+    path(face.net)
+    if (face.tint) {
+      g.fillStyle = face.tint + '55'
+      g.fill()
+    }
+    g.strokeStyle = sf.facing ? '#2a2725' : 'rgba(42,39,37,0.5)'
+    g.lineWidth = lw * 1.8
+    g.stroke()
+  }
 }
 
 /** Pieces with their glass colours, for the viewer. */
 export function viewPieces(pieces: Piece[], colorOf: (id: string) => string | null): ViewPiece[] {
-  return pieces.map((p) => ({ outer: p.outer, color: colorOf(p.id) }))
+  return pieces.map((p) => ({ id: p.id, outer: p.outer, holes: p.holes, color: colorOf(p.id) }))
 }

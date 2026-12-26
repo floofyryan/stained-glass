@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
 import { useStore, type Mode } from '../store/store'
-import { STEP_LABELS, STEP_ORDER, useCheckSummary, useQuickStatus } from './workflow'
+import { STEP_LABELS, stepsFor, useCheckSummary, useQuickStatus } from './workflow'
 
 const NEXT_TEXT: Record<Mode, string> = {
+  model: 'Design the glass',
   draw: 'Choose glass',
   glass: 'Check cuttability',
   check: 'Set seams',
@@ -15,6 +16,7 @@ const NEXT_TEXT: Record<Mode, string> = {
 export function NextStep({ mode }: { mode: Mode }) {
   const q = useQuickStatus()
   const { set } = useStore.getState()
+  const STEP_ORDER = stepsFor(useStore((s) => !!s.project.shape?.object))
   const i = STEP_ORDER.indexOf(mode)
   const next = STEP_ORDER[i + 1]
   let note: string | null = null

@@ -62,14 +62,14 @@ export function ProjectsDialog({ onClose }: { onClose: () => void }) {
     await flush()
     loadProject(p)
     await loadTimeline()
-    set({ mode: 'draw', tool: 'select' })
+    set({ mode: p.shape?.object ? 'model' : 'draw', tool: 'select' })
     onClose()
   }
   const start = async (p: Project) => {
     await flush()
     await saveProject(p)
     loadProject(p)
-    set({ mode: 'draw', tool: p.lines.length ? 'select' : 'line' })
+    set({ mode: p.shape?.object ? 'model' : 'draw', tool: p.lines.length ? 'select' : 'line' })
     onClose()
   }
   const duplicate = async (p: Project) => {

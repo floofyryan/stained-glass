@@ -1,0 +1,234 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { edgeEnds, edges, faceAsObjectFace } from '../../mesh/mesh'
+import { noSel, selFrom } from '../../mesh/ops'
+import { usePieces } from '../../store/analysis'
+import { currentMesh, useModel, type Pivot, type SelectMode, type SnapMode } from '../../store/model'
+import { useStore } from '../../store/store'
+import { Viewer3D, viewPieces, type ViewJump, type ViewName } from '../Viewer3D'
+import { DesignToolbar, designKey, useDesignTool, type DesignMode } from '../viewport/useDesignTool'
+import { makeEditTool, meshDisplay } from './editTool'
+import { ModelPanel } from './ModelPanel'
+import { HelpOverlay, OpSearch } from './ModelHelp'
+
+const VIEW_BUTTONS: { name: ViewName; label: string; key: string }[] = [
+  { name: 'front', label: 'Front', key: 'Numpad 1' },
+  { name: 'right', label: 'Side', key: 'Numpad 3' },
+  { name: 'top', label: 'Top', key: 'Numpad 7' },
+  { name: 'home', label: 'Fit', key: 'Home' },
+]
+
+const SELECT_MODES: { id: SelectMode; label: string; key: string }[] = [
+  { id: 'vert', label: 'Corners', key: '1' },
+  { id: 'edge', label: 'Edges', key: '2' },
+  { id: 'face', label: 'Faces', key: '3' },
+]
+
+/** Step 1 for 3D objects: shape the object in a full-size 3D viewport. */
+export function ModelMode() {
+  const object = useStore((s) => s.project.shape?.object)
+  const lines = useStore((s) => s.project.lines)
+  const library = useStore((s) => s.library)
+  const pickedFace = useStore((s) => s.pickedFace)
+  const hoverFace = useStore((s) => s.hoverFace)
+  const seamLetters = useStore((s) => s.seamLetters)
+  const set = useStore((s) => s.set)
+  const { pieces, assigned } = usePieces()
+  const md = useModel()
+  const [design, setDesign] = useState<DesignMode>('orbit')
+  const [view, setView] = useState<ViewJump | undefined>()
+  const holder = useRef<HTMLDivElement>(null)
+  const [box, setBox] = useState({ w: 600, h: 500 })
+  useEffect(() => {
+    const el = holder.current
+    if (!el) return
+    const ro = new ResizeObserver(() => setBox({ w: Math.max(240, Math.floor(el.clientWidth)), h: Math.max(240, Math.floor(el.clientHeight)) }))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+
+  // keys pressed with a button in the header or panel focused still go to the view
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement
+      if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement) return
+      if (t.closest?.('.model-viewport, [role="dialog"], .modal') || document.querySelector('.modal-backdrop')) return
+      if ((e.ctrlKey || e.metaKey) && /^[zy]$/i.test(e.key)) return
+      if (['Tab', 'Enter', ' ', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) return
+      const cv = holder.current?.querySelector<HTMLCanvasElement>('.viewer3d-canvas')
+      if (!cv) return
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      cv.focus()
+      cv.dispatchEvent(new KeyboardEvent('keydown', { key: e.key, code: e.code, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, altKey: e.altKey, metaKey: e.metaKey, bubbles: true, cancelable: true }))
+    }
+    window.addEventListener('keydown', on, true)
+    return () => window.removeEventListener('keydown', on, true)
+  }, [])
+
+  const saved = useMemo(() => (object ? currentMesh() : null), [object])
+  const mesh = md.preview ?? saved
+  // keep the selection valid when the mesh changes under it (undo, a new shape)
+  useEffect(() => {
+    if (!saved) return
+    const s = md.sel
+    const ids = new Set(saved.faces.map((f) => f.id))
+    const E = edges(saved)
+    const ok = s.verts.every((v) => v < saved.verts.length) && s.faces.every((f) => ids.has(f)) && s.edges.every((k) => E.has(k))
+    if (!ok) md.set({ sel: selFrom(saved, md.selectMode, { verts: s.verts.filter((v) => v < saved.verts.length), faces: s.faces.filter((f) => ids.has(f)), edges: s.edges.filter((k) => E.has(k) && edgeEnds(k).every((v) => v < saved.verts.length)) }) })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [saved])
+
+  const editTool = useMemo(() => makeEditTool({ edit: true }), [])
+  const objectTool = useMemo(() => makeEditTool({ edit: false }), [])
+  const designTool = useDesignTool(design, () => setDesign('orbit'))
+  const tool = md.edit ? editTool : design !== 'orbit' ? designTool : objectTool
+
+  const showMesh = md.edit || !!md.preview
+  const display = useMemo(() => (showMesh && mesh ? meshDisplay(mesh) : undefined), [showMesh, mesh])
+  const frameFaces = useMemo(() => (saved ? saved.faces.map((f) => faceAsObjectFace(saved, f)) : undefined), [saved])
+  const vp = useMemo(() => {
+    const lib = new Map(library.map((g) => [g.id, g]))
+    return viewPieces(pieces, (id) => lib.get(assigned.get(id)?.glassId ?? '')?.color ?? null)
+  }, [pieces, assigned, library])
+
+  if (!object || !mesh) return <div className="model-empty">This project isn’t a 3D object.</div>
+  const switchMode = (edit: boolean) => {
+    md.set({ edit, tool: 'select', preview: null, status: '' })
+    if (edit) setDesign('orbit')
+  }
+  const onKey = (e: React.KeyboardEvent) => {
+    if (e.key === '?' || (e.code === 'Slash' && e.shiftKey)) {
+      md.set({ helpOpen: true })
+      e.preventDefault()
+      return
+    }
+    if (e.code === 'F3') {
+      md.set({ searchOpen: true })
+      e.preventDefault()
+      return
+    }
+    if (e.code === 'Tab' && !md.edit) {
+      switchMode(true)
+      e.preventDefault()
+      return
+    }
+    if (!md.edit) designKey(e, setDesign)
+  }
+  const hint = md.status
+    ? md.status
+    : md.tool === 'knife'
+      ? 'Knife: click a corner or a point on an edge, then another on the same face · Enter to finish · Esc to cancel'
+      : md.tool === 'loopcut'
+        ? 'Loop cut: point at an edge between four-sided faces and click · Esc to stop'
+        : md.edit
+          ? 'Click to select (Shift adds) · drag to box-select · Alt-click a loop · G move · R rotate · S scale · E extrude · I inset · Ctrl+R loop cut · K knife · Tab object mode · ? all keys'
+          : design !== 'orbit'
+            ? 'Drawing on the object · Q to go back to orbiting'
+            : 'Middle-drag or drag the axis ball to orbit · Shift-drag to pan · scroll to zoom · Tab to edit the shape · G/R/S move the whole object · ? all keys'
+  return (
+    <>
+      <div className="model-main">
+        <div className="model-header" role="toolbar" aria-label="Model">
+          <div className="seg" role="radiogroup" aria-label="Mode">
+            <button role="radio" aria-checked={!md.edit} className={!md.edit ? 'active' : ''} onClick={() => switchMode(false)} title="Object mode: see the glass, design on it, move the whole object (Tab)">
+              Object
+            </button>
+            <button role="radio" aria-checked={md.edit} className={md.edit ? 'active' : ''} onClick={() => switchMode(true)} title="Edit mode: change the shape corner by corner (Tab)">
+              Edit
+            </button>
+          </div>
+          {md.edit ? (
+            <>
+              <div className="seg" role="radiogroup" aria-label="Select">
+                {SELECT_MODES.map((s) => (
+                  <button key={s.id} role="radio" aria-checked={md.selectMode === s.id} className={md.selectMode === s.id ? 'active' : ''} title={`Select ${s.label.toLowerCase()} (${s.key})`} onClick={() => {
+                    const m = mesh
+                    const cur = md.sel
+                    md.set({ selectMode: s.id, sel: s.id === md.selectMode ? cur : selFrom(m, s.id, s.id === 'vert' ? { verts: cur.verts } : s.id === 'edge' ? { edges: cur.edges } : { faces: cur.faces }) })
+                  }}>
+                    {s.label}
+                  </button>
+                ))}
+              </div>
+              <label className="chk" title="See and select through the object (Alt+Z)">
+                <input type="checkbox" checked={md.xray} onChange={(e) => md.set({ xray: e.target.checked })} /> X-ray
+              </label>
+              <label className="chk" title="Moves on one side are copied to the other (left–right)">
+                <input type="checkbox" checked={md.xMirror} onChange={(e) => md.set({ xMirror: e.target.checked })} /> Mirror edits
+              </label>
+            </>
+          ) : (
+            <DesignToolbar mode={design} setMode={setDesign} />
+          )}
+          <label className="sel" title="Snapping while moving (hold Ctrl to snap to 1/16&quot; steps any time)">
+            Snap
+            <select value={md.snap} onChange={(e) => md.set({ snap: e.target.value as SnapMode })}>
+              <option value="off">Off</option>
+              <option value="increment">1/16" steps</option>
+              <option value="vertex">To corners</option>
+            </select>
+          </label>
+          <label className="sel" title="The point things turn and scale about">
+            Pivot
+            <select value={md.pivot} onChange={(e) => md.set({ pivot: e.target.value as Pivot })}>
+              <option value="median">Middle</option>
+              <option value="active">Last selected</option>
+              <option value="cursor">3D cursor</option>
+            </select>
+          </label>
+          <span className="spacer" />
+          <button title="Find a command (F3)" onClick={() => md.set({ searchOpen: true })}>
+            Search
+          </button>
+          <button title="All keys (?)" aria-label="All keys" onClick={() => md.set({ helpOpen: true })}>
+            ?
+          </button>
+        </div>
+        <div className="model-viewport" ref={holder} onKeyDown={onKey}>
+          <div className="view-bar model-views" role="toolbar" aria-label="Views">
+            {VIEW_BUTTONS.map((b) => (
+              <button key={b.name} title={`${b.label} view (${b.key})`} onClick={() => setView({ name: b.name, n: (view?.n ?? 0) + 1 })}>
+                {b.label}
+              </button>
+            ))}
+            <button title="Frame the selection (numpad .)" onClick={() => {
+              const f = tool?.focus?.()
+              if (f) setView({ point: f, n: (view?.n ?? 0) + 1 })
+              else if (pickedFace !== null) setView({ face: pickedFace, n: (view?.n ?? 0) + 1 })
+            }}>
+              Frame
+            </button>
+          </div>
+          <Viewer3D
+            object={showMesh ? undefined : object}
+            pieces={vp}
+            lines={lines}
+            display={display}
+            frameFaces={frameFaces}
+            width={box.w}
+            height={box.h}
+            seamLabels={!showMesh && seamLetters}
+            highlight={showMesh ? null : hoverFace}
+            picked={showMesh ? null : pickedFace}
+            onPick={(f) => !md.edit && set({ pickedFace: f })}
+            onHover={(f) => !md.edit && set({ hoverFace: f })}
+            view={view}
+            tool={tool}
+            digitViews={!md.edit}
+            spin={false}
+            label="Model view. Middle-drag or drag the axis ball to orbit, Shift-drag to pan, scroll to zoom. Tab switches object and edit mode. Press ? for every key."
+          />
+          {md.helpOpen && <HelpOverlay onClose={() => md.set({ helpOpen: false })} />}
+          {md.searchOpen && <OpSearch onClose={() => md.set({ searchOpen: false })} />}
+        </div>
+        <div className="model-status" role="status" aria-live="polite">
+          <span className="mode-chip">{md.edit ? `Edit · ${SELECT_MODES.find((s) => s.id === md.selectMode)!.label}` : 'Object'}</span>
+          <span>{hint}</span>
+        </div>
+      </div>
+      <ModelPanel mesh={mesh} onFrame={(f) => setView({ face: f, n: (view?.n ?? 0) + 1 })} />
+    </>
+  )
+}
+
+export { noSel }

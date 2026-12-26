@@ -6,8 +6,8 @@ import type { LeadLine, Object3D, ObjectFace, Pt, V3 } from '../model/types'
 /** How the 3D view looks at the object: turn, tilt, zoom, pan (CSS px) and perspective. */
 export type CamView = { yaw: number; pitch: number; zoom: number; panX: number; panY: number; ortho: boolean }
 
-/** The posed object's centre and size, and the canvas size in device pixels. */
-export type CamFrame = { c: V3; radius: number; W: number; dpr: number }
+/** The posed object's centre and size, and the canvas size in device pixels (H defaults to W). */
+export type CamFrame = { c: V3; radius: number; W: number; H?: number; dpr: number }
 
 export type Camera = {
   /** turn a direction into view space (x right, y up, z towards the eye) */
@@ -17,20 +17,28 @@ export type Camera = {
   /** the net point of `face` under a canvas point (device px), or null if the face is edge-on */
   unproject: (face: ObjectFace, sx: number, sy: number) => Pt | null
   scale: number
+  /** depth (towards the eye) and perspective factor of a point */
+  depth: (p: V3) => { z: number; k: number }
+  /** world directions of the screen's right, up and towards-the-eye */
+  basis: { right: V3; up: V3; toEye: V3 }
+  /** view and projection matrices, row by row (for WebGL) */
+  matrices: () => { view: number[]; proj: number[] }
 }
 
 /** Where the eye sits, in multiples of the object's radius. */
 const EYE = 4
 
-export function frameOf(posed: V3[][], W: number, dpr: number): CamFrame {
+export function frameOf(posed: V3[][], W: number, dpr: number, H?: number): CamFrame {
   const pts = posed.flat()
+  if (!pts.length) return { c: [0, 0, 0], radius: 1, W, H, dpr }
   const c = [0, 1, 2].map((k) => (Math.min(...pts.map((p) => p[k])) + Math.max(...pts.map((p) => p[k]))) / 2) as V3
   const radius = Math.max(...pts.map((p) => Math.hypot(p[0] - c[0], p[1] - c[1], p[2] - c[2]))) || 1
-  return { c, radius, W, dpr }
+  return { c, radius, W, H, dpr }
 }
 
 export function camera(v: CamView, fr: CamFrame): Camera {
   const { c, radius, W, dpr } = fr
+  const H = fr.H ?? W
   const cy = Math.cos(v.yaw), sy = Math.sin(v.yaw), cp = Math.cos(v.pitch), sp = Math.sin(v.pitch)
   const turn = (x: number, y: number, z: number): V3 => {
     const x1 = x * cy + z * sy
@@ -38,10 +46,10 @@ export function camera(v: CamView, fr: CamFrame): Camera {
     return [x1, y * cp - z1 * sp, y * sp + z1 * cp]
   }
   const rot = (p: V3): V3 => turn(p[0] - c[0], p[1] - c[1], p[2] - c[2])
-  const scale = ((W * 0.36) / radius) * v.zoom
+  const scale = ((Math.min(W, H) * 0.36) / radius) * v.zoom
   const cam = radius * EYE
   const ox = W / 2 + v.panX * dpr
-  const oy = W / 2 + v.panY * dpr
+  const oy = H / 2 + v.panY * dpr
   const proj = (p: V3) => {
     const r = rot(p)
     const k = v.ortho ? 1 : cam / Math.max(cam * 0.05, cam - r[2])
@@ -76,7 +84,30 @@ export function camera(v: CamView, fr: CamFrame): Camera {
     }
     return { x: a.x + s * (b.x - a.x) + t * (cc.x - a.x), y: a.y + s * (b.y - a.y) + t * (cc.y - a.y) }
   }
-  return { turn, proj, unproject, scale }
+  const depth = (p: V3) => {
+    const z = rot(p)[2]
+    return { z, k: v.ortho ? 1 : cam / Math.max(cam * 0.05, cam - z) }
+  }
+  // rows of the turn: screen right, up and towards the eye, as world directions
+  const R = [turn(1, 0, 0), turn(0, 1, 0), turn(0, 0, 1)]
+  const basis = { right: [R[0][0], R[1][0], R[2][0]] as V3, up: [R[0][1], R[1][1], R[2][1]] as V3, toEye: [R[0][2], R[1][2], R[2][2]] as V3 }
+  const matrices = () => {
+    const rows = [basis.right, basis.up, basis.toEye]
+    const t = rows.map((r) => -(r[0] * c[0] + r[1] * c[1] + r[2] * c[2]))
+    t[2] -= cam
+    const view = [...rows[0], t[0], ...rows[1], t[1], ...rows[2], t[2], 0, 0, 0, 1]
+    const px = v.panX * dpr, py = v.panY * dpr
+    const near = cam * 0.02, far = cam * 4
+    let proj: number[]
+    if (v.ortho)
+      proj = [(2 * scale) / W, 0, 0, (2 * px) / W, 0, (2 * scale) / H, 0, (-2 * py) / H, 0, 0, -2 / (far - near), -(far + near) / (far - near), 0, 0, 0, 1]
+    else {
+      const f = scale * cam
+      proj = [(2 * f) / W, 0, (-2 * px) / W, 0, 0, (2 * f) / H, (2 * py) / H, 0, 0, 0, -(far + near) / (far - near), (-2 * far * near) / (far - near), 0, 0, -1, 0]
+    }
+    return { view, proj }
+  }
+  return { turn, proj, unproject, scale, depth, basis, matrices }
 }
 
 /** The turn and tilt that look straight at a face whose outward normal is n. */

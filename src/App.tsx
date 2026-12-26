@@ -3,6 +3,7 @@ import { PrintMode } from './ui/PrintMode'
 import { ProjectsDialog } from './ui/ProjectsDialog'
 import { SvgImportDialog } from './ui/SvgImportDialog'
 import { ObjectView } from './ui/ObjectView'
+import { ModelMode } from './ui/model/ModelMode'
 import { Timeline } from './ui/Timeline'
 import { EmptyGuide } from './ui/EmptyGuide'
 import { CheckBadge } from './ui/NextStep'
@@ -22,6 +23,7 @@ import { CheckMode } from './ui/CheckMode'
 import { SeamsMode } from './ui/SeamsMode'
 
 const MODES: { id: Mode; label: string }[] = [
+  { id: 'model', label: 'Model' },
   { id: 'draw', label: 'Draw' },
   { id: 'glass', label: 'Glass' },
   { id: 'check', label: 'Check' },
@@ -107,9 +109,10 @@ function useShortcuts() {
         return
       }
       const k = e.key.toLowerCase()
-      // 1–6 go to the steps
-      const step = MODES[Number(k) - 1]
-      if (step && /^[1-6]$/.test(k)) {
+      // number keys go to the steps (Model is step 1 for 3D objects)
+      const modes = st.project.shape?.object ? MODES : MODES.slice(1)
+      const step = modes[Number(k) - 1]
+      if (step && /^[1-7]$/.test(k)) {
         st.set({ mode: step.id, selectedPiece: null })
         return
       }
@@ -185,6 +188,10 @@ export default function App() {
   const saveState = useStore((s) => s.saveState)
   const pendingSvg = useStore((s) => s.pendingSvg)
   useShortcuts()
+  // the Model step is only there for 3D objects
+  useEffect(() => {
+    if (mode === 'model' && !has3d) set({ mode: 'draw' })
+  }, [mode, has3d, set])
 
   return (
     <div className="app">
@@ -206,7 +213,7 @@ export default function App() {
           {saveState === 'saving' ? 'Saving…' : saveState === 'saved' ? 'Saved' : saveState === 'error' ? 'Not saved' : ''}
         </span>
         <nav className="modes">
-          {MODES.map((m, i) => (
+          {(has3d ? MODES : MODES.slice(1)).map((m, i) => (
             <button key={m.id} className={mode === m.id ? 'active' : ''} onClick={() => set({ mode: m.id, selectedPiece: null })} title={`Step ${i + 1}: ${m.label} (key ${i + 1})`} aria-label={m.label} aria-description={m.id === 'draw' && quick.open ? `${quick.open} open lead spots` : m.id === 'glass' && quick.unassigned && quick.pieces > 1 ? `${quick.unassigned} pieces without glass` : undefined} aria-current={mode === m.id ? 'step' : undefined}>
               <span className="step-num" aria-hidden>
                 {i + 1}
@@ -242,7 +249,8 @@ export default function App() {
         </div>
       </header>
       <main className="workspace">
-        {mode !== 'print' && mode !== 'layout' && (
+        {mode === 'model' && <ModelMode />}
+        {mode !== 'print' && mode !== 'layout' && mode !== 'model' && (
           <aside className="toolbar">
             {mode === 'draw' &&
               TOOLS.map((t) => (

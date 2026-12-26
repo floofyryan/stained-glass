@@ -3,7 +3,8 @@ import { objectJoints } from '../geometry/assembly'
 import { fmtIn } from '../model/units'
 import { usePieces } from '../store/analysis'
 import { useStore } from '../store/store'
-import { Viewer3D, viewPieces, type ViewName } from './Viewer3D'
+import { Viewer3D, viewPieces, type ViewJump, type ViewName } from './Viewer3D'
+import { DesignToolbar, designKey, useDesignTool, type DesignMode } from './viewport/useDesignTool'
 
 const VIEW_BUTTONS: { name: ViewName; label: string; key: string }[] = [
   { name: 'front', label: 'Front', key: '1' },
@@ -37,7 +38,11 @@ export function ObjectView() {
   const [playing, setPlaying] = useState(false)
   const labels = useStore((s) => s.seamLetters)
   const setLabels = (v: boolean) => set({ seamLetters: v })
-  const [view, setView] = useState<{ name: ViewName; n: number } | undefined>()
+  const [view, setView] = useState<ViewJump | undefined>()
+  const [mode, setMode] = useState<DesignMode>('orbit')
+  const tool = useDesignTool(mode, () => setMode('orbit'))
+  const lines = useStore((s) => s.project.lines)
+  const inModel = useStore((s) => s.mode === 'model')
   const vp = useMemo(() => {
     const lib = new Map(library.map((g) => [g.id, g]))
     return viewPieces(pieces, (id) => lib.get(assigned.get(id)?.glassId ?? '')?.color ?? null)
@@ -65,7 +70,7 @@ export function ObjectView() {
     if (pickedFace !== null && (!object || pickedFace >= object.faces.length)) set({ pickedFace: null })
   }, [object, pickedFace, set])
 
-  if (!object || !open) return null
+  if (!object || !open || inModel) return null
   const face = pickedFace !== null ? object.faces[pickedFace] : null
   const faceJoints = face ? objectJoints(object).filter((j) => j.a === pickedFace || j.b === pickedFace) : []
   const seamCount = objectJoints(object).filter((j) => j.kind === 'seam').length
@@ -98,10 +103,14 @@ export function ObjectView() {
           </button>
         ))}
       </div>
-      <div className="viewer-holder" ref={holder}>
+      <DesignToolbar mode={mode} setMode={setMode} />
+      <div className="viewer-holder" ref={holder} onKeyDown={(e) => designKey(e, setMode)}>
       <Viewer3D
         object={object}
         pieces={vp}
+        lines={lines}
+        tool={tool}
+        spin={mode === 'orbit'}
         size={docked ? paneSize : big ? 440 : 260}
         fold={fold}
         seamLabels={labels && seamCount > 0}
@@ -143,9 +152,14 @@ export function ObjectView() {
         <div className="face-info">
           <div className="face-info-head">
             <strong>{face.name}</strong>
-            <button className="link" onClick={() => set({ pickedFace: null })}>
-              Clear
-            </button>
+            <span className="head-actions">
+              <button className="link" title="Look straight at this face (. with the view focused)" onClick={() => setView({ face: pickedFace!, n: (view?.n ?? 0) + 1 })}>
+                Face on
+              </button>
+              <button className="link" onClick={() => set({ pickedFace: null })}>
+                Clear
+              </button>
+            </span>
           </div>
           <ul>
             {faceJoints.map((j, k) => {
@@ -161,7 +175,15 @@ export function ObjectView() {
           </ul>
         </div>
       ) : (
-        <p className="hint">Drag to orbit · Shift-drag to pan · scroll to zoom · click a face to find it</p>
+        <p className="hint">
+          {mode === 'draw'
+            ? 'Drag on a face to draw lead, or click start and end · Shift for 15° · Esc to stop'
+            : mode === 'erase'
+              ? 'Click a lead line to remove it'
+              : mode === 'paint'
+                ? 'Pick a glass, then click pieces on the object'
+                : 'Drag to orbit · Shift-drag to pan · scroll to zoom · click a face to find it'}
+        </p>
       )}
     </div>
   )

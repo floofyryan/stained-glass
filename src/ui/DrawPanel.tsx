@@ -734,7 +734,13 @@ function ObjectSection() {
         <button disabled={!matches} onClick={copy} title="Replace the lines and glass on every face of the same shape with this face's">
           {matches ? `Copy to ${matches} matching face${matches > 1 ? 's' : ''}` : 'No other face matches'}
         </button>
-        <button onClick={() => setResizing(true)}>Change sizes…</button>
+        {pr.kind === 'mesh' ? (
+          <button onClick={() => useStore.getState().set({ mode: 'model' })} title="Change the shape in the Model step">
+            Change the shape…
+          </button>
+        ) : (
+          <button onClick={() => setResizing(true)}>Change sizes…</button>
+        )}
       </div>
       {resizing && (
         <ObjectDialog

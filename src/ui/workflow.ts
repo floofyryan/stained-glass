@@ -18,5 +18,7 @@ export function useCheckSummary() {
   return { errors: issues.filter((i) => i.severity === 'error').length, warnings: issues.filter((i) => i.severity !== 'error').length }
 }
 
-export const STEP_ORDER: Mode[] = ['draw', 'glass', 'check', 'seams', 'layout', 'print']
-export const STEP_LABELS: Record<Mode, string> = { draw: 'Draw', glass: 'Glass', check: 'Check', seams: 'Seams', layout: 'Sheets', print: 'Print' }
+export const STEP_ORDER: Mode[] = ['model', 'draw', 'glass', 'check', 'seams', 'layout', 'print']
+/** The steps for a project: Model comes first for 3D objects and isn't there for flat panels. */
+export const stepsFor = (is3d: boolean): Mode[] => (is3d ? STEP_ORDER : STEP_ORDER.slice(1))
+export const STEP_LABELS: Record<Mode, string> = { model: 'Model', draw: 'Draw', glass: 'Glass', check: 'Check', seams: 'Seams', layout: 'Sheets', print: 'Print' }

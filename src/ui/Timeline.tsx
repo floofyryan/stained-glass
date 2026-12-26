@@ -143,9 +143,8 @@ function StepPopover({ step, onClose }: { step: Step; onClose: () => void }) {
       <p className="hint">The design is shown as it was just after this step. Steps after it are greyed until you move forward.</p>
       {step.edit?.kind === 'shape' && <ShapeEdit value={step.edit.shape ?? { kind: 'rect' }} onApply={(shape) => apply({ kind: 'shape', shape })} />}
       {step.edit?.kind === 'border' && <BorderEdit value={step.edit} onApply={apply} />}
-      {step.edit?.kind === 'object' && (
-        <button onClick={() => setObjOpen(true)}>Change sizes…</button>
-      )}
+      {step.edit?.kind === 'object' && step.edit.params.kind !== 'mesh' && <button onClick={() => setObjOpen(true)}>Change sizes…</button>}
+      {step.edit?.kind === 'object' && step.edit.params.kind === 'mesh' && <p className="hint">A change made in the Model step. Undo it, or delete the step, to take it out.</p>}
       {objOpen && step.edit?.kind === 'object' && (
         <ObjectDialog
           initial={step.edit.params}
@@ -174,7 +173,7 @@ function StepPopover({ step, onClose }: { step: Step; onClose: () => void }) {
 
 function StartEditor({ onClose }: { onClose: () => void }) {
   const params = useStore((s) => s.start.shape?.object?.params)
-  if (!params) return null
+  if (!params || params.kind === 'mesh') return null
   return (
     <ObjectDialog
       initial={params}
