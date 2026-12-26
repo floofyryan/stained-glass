@@ -1,8 +1,10 @@
 import { beforeAll, describe, expect, it } from 'vitest'
+import { newProject } from '../model/defaults'
+import { applyObject, meshParams } from '../store/features'
 import type { Mesh, V3 } from '../model/types'
 import { checkMesh, edges, edgeEnds, faceVerts, flatness, meshBounds } from '../mesh/mesh'
 import { primitive } from '../mesh/shapes'
-import { newell, vdot } from '../mesh/v3'
+import { newell, vdot, vnorm } from '../mesh/v3'
 import { isClosed, volume } from '../solid/boolean'
 import { loadSolid } from '../solid/engine'
 import { FLOOR } from './frame'
@@ -273,4 +275,37 @@ describe('the lantern', () => {
     expect(face(m, RIGHT)).toBeTruthy()
     expect(m.sketches!.every((s) => s.used)).toBe(true)
   })
+
+  it('random runs of pulling, cutting, slicing, bevelling and joining stay closed, flat and unfoldable', () => {
+    let seed = 5
+    const rnd = () => ((seed = (seed * 48271) % 2147483647) / 2147483647)
+    const p = newProject()
+    let done = 0, refused = 0
+    for (let t = 0; t < 12; t++) {
+      let m = box(6, 5, 4)
+      for (let s = 0; s < 6; s++) {
+        const key = `q${t}_${s}`
+        const at = (a: number) => (rnd() - 0.5) * a
+        const which = Math.floor(rnd() * 4)
+        const f = m.faces[Math.floor(rnd() * m.faces.length)]
+        const e = [...edges(m).values()].filter((x) => vdot(newell(faceVerts(m, m.faces[x.faces[0]])), newell(faceVerts(m, m.faces[x.faces[1]]))) < 0.99)[0]
+        const step: Feature = which === 0 ? { key, kind: 'pull', faces: [refFace(m, f)], d: rnd() < 0.6 ? 0.75 : -0.5, extent: { to: 'distance' }, op: 'auto', seam: false }
+          : which === 1 ? { key, kind: 'slice', o: [at(3), 2 + at(2), at(3)], n: vnorm([at(1), at(1), at(1)]), keep: rnd() < 0.5 ? 'seam' : 'above', open: false, body: null }
+            : which === 2 ? { key, kind: 'bevel', edges: [refEdge(m, `${e.a}-${e.b}`)], w: 0.25 }
+              : { key, kind: 'shape', name: 'Box', mesh: primitive('cube'), at: [at(6), at(4) + 1, at(6)], op: rnd() < 0.5 ? 'join' : 'cut' }
+        const r = runFeature(m, step)
+        if ('error' in r || !r.mesh.faces.length || !isClosed(r.mesh)) {
+          refused++
+          continue
+        }
+        done++
+        expect(flat(r.mesh), `${key} ${step.kind}`).toBe(true)
+        expect(checkMesh(r.mesh).filter((i) => i.kind === 'crossing' || i.kind === 'doubled'), `${key} ${step.kind}`).toEqual([])
+        const net = applyObject(p, meshParams(p, r.mesh))
+        expect('error' in net, `${key} ${step.kind}`).toBe(false)
+        m = r.mesh
+      }
+    }
+    expect(refused).toBeLessThan(done / 4)
+  }, 30000)
 })

@@ -2,7 +2,7 @@
 
 The goal: build planar forms by **drawing shapes, pulling and cutting them, and merging the results**, with every face still one flat piece of glass.
 
-This follows on from [3D-MODELING-PLAN.md](3D-MODELING-PLAN.md), whose nine phases are built. Nothing below is built yet.
+This follows on from [3D-MODELING-PLAN.md](3D-MODELING-PLAN.md), whose nine phases are built. All five phases below are built. Section 11 says where the result differs from the plan.
 
 ## 1. The short version
 
@@ -322,6 +322,16 @@ The plan assumes the first option each time.
 1. **Which style leads?** Fusion/SketchUp drawing and pulling, with Blender navigation; or stay closer to Blender and add cut and merge to it.
 2. **Merge touching shapes by default?** Yes, with "keep separate" one key away; or always ask.
 3. **Add the `manifold-3d` library?** Yes; without it Phase 2 is much larger and less reliable.
+
+## 11. What was built differently
+
+- **No list of glass cuts on the mesh** (6.1). A simpler rule does the same job: flat faces side by side that were already in the model are deliberate cuts and stay; ones an operation creates are merged.
+- **The unfold was made faster** instead of moved to a background worker (6.6).
+- **Designs are still stored on the flat pattern** (6.5), but every change carries them across through 3D, so they stay on their faces.
+- **Digits typed just after a step is saved** don't change it, because 1 to 4 choose what a click picks. Use the step's card.
+- **The card sits by the pointer only while you work.** Once a step is saved it moves to the corner, clear of the model.
+
+Measured in a development build: confirming a pull on 326 faces shows in about 90 ms, and 22 controls are visible while shaping.
 
 ## Sources
 

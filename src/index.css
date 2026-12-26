@@ -3179,7 +3179,7 @@ kbd {
   width: 100%;
   height: auto;
   justify-content: flex-start;
-  color: var(--ink);
+  color: #eee;
   padding: 4px 8px;
 }
 
@@ -3279,10 +3279,8 @@ kbd {
 .start-here {
   position: absolute;
   z-index: 3;
-  left: 50%;
-  top: 12%;
-  transform: translateX(-50%);
-  text-align: center;
+  left: 62px;
+  top: 12px;
   background: rgba(250, 248, 244, 0.9);
   padding: 8px 14px 12px;
   border-radius: 10px;
@@ -3291,7 +3289,7 @@ kbd {
   margin: 0 0 8px;
 }
 .start-here button {
-  margin: 0 3px;
+  margin: 0 6px 4px 0;
 }
 .part-list {
   list-style: none;

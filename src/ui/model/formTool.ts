@@ -1103,7 +1103,7 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
       base.draw?.(g, ctx)
 
       // drawings
-      if (hoverRegion && seen(hoverRegion.frame) && !lead && !session?.live) fillRegion(hoverRegion, 'rgba(61,127,214,0.28)')
+      if (hoverRegion && drawnRegions(m).includes(hoverRegion) && seen(hoverRegion.frame) && !lead && !session?.live) fillRegion(hoverRegion, 'rgba(61,127,214,0.28)')
       for (const r of drawnRegions(m)) if (seen(r.frame)) fillRegion(r, 'rgba(61,127,214,0.07)')
       if (!lead) for (const r of s.regions) {
         const x = findRegion(m, r)

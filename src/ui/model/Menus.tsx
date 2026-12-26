@@ -554,7 +554,7 @@ export function ToolShelf() {
       <button data-gap="" className={`more ${points ? 'on' : ''}`} aria-haspopup="menu" aria-expanded={more} aria-label="More tools" data-tip-title="More" data-tip="Tools for single corners and edges" onClick={() => setMore(!more)}>
         ⋯
       </button>
-      {more && <MenuList items={moreItems()} label="More tools" onDone={() => setMore(false)} style={{ position: 'absolute', left: '100%', bottom: 0, marginLeft: 6, maxHeight: '70vh' }} />}
+      {more && <MenuList items={moreItems()} label="More tools" onDone={() => setMore(false)} style={{ position: 'absolute', left: '100%', top: 'auto', bottom: 0, marginLeft: 6, width: 230, height: 'max-content', maxHeight: 460, overflowY: 'auto' }} />}
     </div>
   )
 }

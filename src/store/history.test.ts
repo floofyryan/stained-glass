@@ -1,4 +1,5 @@
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { setField } from '../features/describe'
 import { faceFrame, FLOOR } from '../features/frame'
 import { refFace } from '../features/refs'
 import { refRegion, regionsOn } from '../features/regions'
@@ -146,5 +147,22 @@ describe('an editable history', () => {
     useStore.setState({ project: p, start: s0, steps: back, cursor: back.length })
     expect(resize(base, 7)).toBeNull()
     expect(volume(mesh())).toBeCloseTo(7 * 4 * 8 - 7.5 + 28, 4)
+  })
+
+  it('lines and corners drawn on a face’s rim stay on it when the face changes size', () => {
+    const base = rect(null, 6, 4)
+    pull(8)
+    const line = go({ kind: 'sketch', on: refFace(mesh(), face(mesh(), UP)), sketch: { name: 'Line', frame: FLOOR, curve: { kind: 'path', closed: false, pts: [{ x: -3, y: 0 }, { x: 3, y: 0 }] } } }).id
+    go({ kind: 'ridge', sketch: mesh().sketches!.at(-1)!.id, d: 3 })
+    expect(mesh().faces.length).toBe(7)
+    expect(resize(base, 7)).toBeNull()
+    expect(mesh().faces.length).toBe(7)
+    expect(volume(mesh())).toBeCloseTo(7 * 4 * 8 + 7 * 4 * 3 / 2, 4)
+    expect(st().steps.find((s) => s.id === line)!.label).toBe('Line 7')
+    // a size typed for the line itself wins from then on
+    const e = st().steps.find((s) => s.id === line)!.edit!
+    if (e.kind !== 'feature') throw new Error('no settings')
+    expect(st().editStep(line, { kind: 'feature', feature: setField(e.feature, 'px1', 2) })).toBeNull()
+    expect(st().steps.find((s) => s.id === line)!.label).toBe('Line 5 1/2')
   })
 })

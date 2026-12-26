@@ -21,58 +21,64 @@ Other scripts: `npm test` (geometry and print tests), `npm run typecheck`,
 
 ## The Model step (3D objects)
 
-Every 3D project starts in **Model**, a full-size 3D view that works like
-Blender. Every face is one flat piece of glass.
+Every 3D project starts in **Model**: draw outlines, pull them into shapes, cut
+and join them. Every face is one flat piece of glass.
 
-- **Object mode**: orbit (middle-drag or drag the axis ball), pan (Shift-drag),
-  zoom (scroll or pinch); G / R / S move, turn and scale the whole object; draw
-  lead, erase and paint glass straight onto the 3D surface (D / X / P).
-- **Edit mode** (Tab): select corners, edges or faces (1 / 2 / 3), click,
-  Shift-click, box-drag, Alt-click for a loop, A / Alt+A / Ctrl+I, L, Ctrl ±.
-  G / R / S then X / Y / Z locks an axis and a typed number gives an exact
-  value; hold Ctrl to snap. Extrude (E), inset (I), bevel (Ctrl+B), loop cut
-  (Ctrl+R), knife (K), connect (J), fill (F), merge (M), delete (X), duplicate
-  (Shift+D), seams (Ctrl+E), triangulate (Ctrl+T), flip and recalculate
-  normals, mirror, repeat round or in a row.
-- **Finding things, as in Blender**: a menu bar (View, Select, Add, Mesh/Object);
-  right-click (or W) for what fits the selection; Shift+A adds a shape at the 3D
-  cursor; pie menus for views (`), snapping (Shift+S) and shading (Z); F3 search.
-- **Tool shelf** (T): Select, 3D cursor, Move, Rotate, Scale, Extrude, Inset,
-  Bevel, Loop cut, Knife. Drag what you press on; it's selected first.
-- **Proportional editing** (O): nearby corners follow a move, rotate or scale,
-  less the further they are; scroll while moving to change how far.
-- **Adjust last operation** (F9): a floating panel to change the distance, width
-  or count after the fact.
-- **Quicker editing**: double-click a face to start editing it; whatever the
-  pointer is over is highlighted before you click; a small bar above the
-  selection offers its most useful commands (⋯ for the rest); edge lengths are
-  shown on the selection as you work; the value of a move or extrude shows by
-  the pointer; Ctrl+click selects the shortest path; Shift+R repeats the last
-  command (extrude again, rotate again); Ctrl+Z while moving cancels the move;
-  F3 lists your recent commands first; hovering a shelf tool explains it.
+- **Draw** on the floor or on any face: line (L), rectangle (Shift+R, or R with
+  nothing selected), circle or polygon (C). The pointer snaps to corners,
+  midpoints, centres and edges and says which. Type sizes as you draw
+  (`6 Tab 4 Enter`); arrow keys keep a line straight; Shift stays on this face.
+- **Push/Pull** (Q or E, or drag the orange arrow): out adds, in cuts, past the
+  far side cuts right through. The result shows live, with how many pieces of
+  glass it makes and any problem it would cause. Tab changes between join, cut,
+  intersect and a separate part; Ctrl keeps the seam; pointing at a face stops
+  level with it; double-click repeats the last distance. A line pulls up into a
+  ridge.
+- **Cut and join**: slice (K), offset border (I), bevel edges (Ctrl+B), and
+  join, cut or intersect two parts (B). Touching shapes join by themselves,
+  with no seam left between them. A face with a hole is split into pieces that
+  can really be cut.
+- **More ways to make a shape**: loft between two drawn areas, turn a drawn
+  outline into a round shape, mirror, repeat round or in a row.
+- **Drawings as glass**: cut the glass along a drawing, make an opening with no
+  glass, or turn it into lead lines.
+- **Everything can be changed later.** Each step is on the timeline with its
+  settings. Click one to go back to it, or double-click to change it and watch
+  everything after it follow, lead and glass included. A step that no longer
+  fits turns amber and says why.
+- **Pick anything**: a click picks the nearest corner, edge, face or drawing; a
+  double-click picks the whole part. 1 / 2 / 3 / 4 pick only corners, edges,
+  faces or parts. G / R / S move, turn and scale. Click a length to type a new
+  one. M measures.
+- **Edit points** (More on the toolbar): corner-by-corner tools: extrude, loop
+  cut, knife, merge, connect, seams, proportional editing.
+- **Look around** with a mouse (middle-drag, wheel) or a trackpad (two fingers,
+  pinch); choose under View. `.` looks straight at a face, Home fits everything.
+- **Design** (Tab) switches to drawing lead, erasing and painting glass straight
+  onto the shape (D / X / P).
+- Right-click (or W) lists what fits the selection, `?` lists every key, and F3
+  finds any command. "Show me how" under View walks through a first shape.
 - **Hide (H)**: hide faces to reach the inside of a closed shape; Shift+H hides
   everything else, Alt+H shows them all again.
-- **Live changes** (Object menu, or the side panel): a live mirror, repeat round
+- **Live mirror and repeats** (side panel): a live mirror, repeat round
   or repeat in a row. Edit one half, or one slice of a lampshade, and the copies
   follow every edit; they show pale while you edit. "Keep the right half" and
   "Keep one slice" cut a shape down ready for them; "Apply" makes the copies
   real when you want to change them one by one.
-- Statistics in the corner (with sizes), key hints in the status bar, N hides the side panel,
-  and a quick-start card the first time.
 - **Glass check**: bent faces (washed red), pieces too big for your largest
   sheet, tiny or sliver pieces, joints too sharp to solder, open rims, with
   *Make every face flat* and *Split bent faces into triangles* fixes.
 - **Shapes and surfaces**: box, lantern, lampshade, pyramid, domes, ball, bell,
-  vase; or a surface from a curve: turned (bell, cone, globe, tulip… with rows,
+  vase; an empty floor to draw your own; or a surface from a curve: turned (bell, cone, globe, tulip… with rows,
   sides, twist and caps), twisted / tapered, or geodesic. Add to the model or
   replace it.
 - **Import and export**: OBJ and STL (inches, mm, cm or fit to 8"); flat areas
   made of triangles are joined back into single pieces.
 - The flat pattern unfolds itself along the longest edges, avoiding overlaps;
-  marked seams are always cut. `?` lists every key, F3 finds any command.
+  marked seams are always cut.
 
-Simplified for now: mirror and repeat are one-off operations, not live
-modifiers, and there is no sweep along a path.
+Joining and cutting solids uses [Manifold](https://github.com/elalish/manifold)
+(Apache 2.0), loaded only for 3D projects. There is no sweep along a path yet.
 
 ## The tabs
 
@@ -101,8 +107,7 @@ one-line summary when folded:
 
 Advanced settings (Check limits, Sheets cutting room, Print paper and labels)
 start folded. Teaching hints go once they're no longer needed. The floating 3D
-view and its button aren't shown in Model, Sheets or Print. The "adjust last
-operation" panel goes once you select something else (F9 brings it back).
+view and its button aren't shown in Model, Sheets or Print.
 
 - **Draw**: set the panel size and draw straight lines, curves, and Bézier paths
   with the Pen tool (click for a corner, drag for a smooth point). Line ends
