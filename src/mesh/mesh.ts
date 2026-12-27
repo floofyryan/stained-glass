@@ -331,3 +331,24 @@ export function faceAsObjectFace(m: Mesh, f: MeshFace): { name: string; net: Pt[
 }
 
 export const unitNormal = (ps: V3[]) => vnorm(newell(ps))
+
+/**
+ * The angle between the two pieces of glass at an edge, measured inside the
+ * object in degrees: 90 at a box's corner, 180 where they lie flat, more where
+ * the corner turns inwards. What a jig is set to, and what the assembly sheet
+ * says. Null where fewer than two pieces of glass meet.
+ */
+export function edgeAngle(m: Mesh, key: EdgeKey): number | null {
+  const e = edges(m).get(key)
+  const fs = e?.faces.map((i) => m.faces[i]).filter((f) => !f.open) ?? []
+  if (fs.length !== 2) return null
+  const [F, G] = fs, L = G.loop
+  const n1 = newell(faceVerts(m, F)), n2 = newell(faceVerts(m, G))
+  const i = L.findIndex((v, k) => edgeKey(v, L[(k + 1) % L.length]) === key)
+  // into the second face, square to the edge: behind the first face at an outside corner
+  const into = vcross(n2, vsub(m.verts[L[(i + 1) % L.length]], m.verts[L[i]]))
+  const between = (Math.acos(Math.max(-1, Math.min(1, vdot(n1, n2)))) * 180) / Math.PI
+  return Math.round((vdot(n1, into) < 1e-9 ? 180 - between : 180 + between) * 10) / 10
+}
+/** An edge's angle in words. An inward corner is propped from outside, so it gives that angle too. */
+export const angleText = (a: number) => (a > 180 ? `${a}° inside, ${Math.round((360 - a) * 10) / 10}° outside` : `${a}°`)

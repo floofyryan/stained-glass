@@ -10,7 +10,7 @@ import { samePlane, to2, to3 } from '../../features/frame'
 import { bodyId, bodyIds, refFace } from '../../features/refs'
 import type { Feature, FeatureBody, FeatureOf, RegionRef } from '../../features/types'
 import { pointInPolygon } from '../../geometry/polygon'
-import { edgeEnds, edges, meshBounds, faceArea, faceCentre, faceLabel, faceVerts } from '../../mesh/mesh'
+import { edgeAngle, edgeEnds, edges, meshBounds, faceArea, faceCentre, faceLabel, faceVerts } from '../../mesh/mesh'
 import { noSel, selFrom } from '../../mesh/ops'
 import { newell, vadd, vcross, vdist, vdot, vlerp, vmean, vnorm, vscale, vsub } from '../../mesh/v3'
 import type { Frame, Hardware, HardwareKind, Mesh, MeshFace, Pt, Sketch, SketchCurve, V3 } from '../../model/types'
@@ -137,8 +137,9 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
     const face = base.pickFace(ctx, p)
     // on a face that's small on screen, stay clear of its corners and edges
     let room = 1
-    if (face !== null && ctx.faces[face]) {
-      const s = ctx.faces[face].screen
+    if (face !== null && m.faces[face]) {
+      // from its corners: an opening isn't drawn, so it has no outline on screen
+      const s = faceVerts(m, m.faces[face]).map(ctx.toScreen)
       const w = Math.max(...s.map((a) => a.x)) - Math.min(...s.map((a) => a.x)), h = Math.max(...s.map((a) => a.y)) - Math.min(...s.map((a) => a.y))
       room = Math.min(1, Math.min(w, h) / 60)
     }
@@ -1612,7 +1613,7 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
         }
         if (all.length === 1) {
           const c = S(all[0].p)
-          const one = all[0].edge ? `${all[0].label} · edge ${fmt(edgeLength(m, all[0].edge))}` : all[0].face !== undefined && m.faces[all[0].face] ? `${all[0].label} · ${Math.round(faceArea(m, m.faces[all[0].face]) * 100) / 100} sq in` : all[0].label
+          const one = all[0].edge ? `${all[0].label} · edge ${fmt(edgeLength(m, all[0].edge))}${edgeAngle(m, all[0].edge) === null ? '' : ` · glass meets at ${edgeAngle(m, all[0].edge)}°`}` : all[0].face !== undefined && m.faces[all[0].face] ? `${all[0].label} · ${Math.round(faceArea(m, m.faces[all[0].face]) * 100) / 100} sq in` : all[0].label
           tag(g, one, c.x, c.y - 16 * dpr, dpr)
         }
         if (all.length === 2) {

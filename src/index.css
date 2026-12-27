@@ -3569,3 +3569,16 @@ kbd {
     height: auto;
   }
 }
+
+/* the jig angle of a picked edge */
+.edge-angle {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 6px 0 2px;
+}
+.edge-angle strong {
+  font-size: 18px;
+  text-align: right;
+}

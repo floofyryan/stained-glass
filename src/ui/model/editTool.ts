@@ -4,7 +4,7 @@
  * an axis and typed numbers; loop cut and knife. formTool.ts sits on top.
  */
 import { faceTo3D } from '../../geometry/object3d'
-import { edgeEnds, edgeKey, edges, faceAsObjectFace, faceCentre, faceVerts, meshBounds, vertexFaces, type EdgeKey } from '../../mesh/mesh'
+import { edgeAngle, edgeEnds, edgeKey, edges, faceAsObjectFace, faceCentre, faceVerts, meshBounds, vertexFaces, type EdgeKey } from '../../mesh/mesh'
 import {
   bevelVerts, dissolveEdges, dissolveFaces, dissolveVerts, duplicateFaces, edgeLoop, edgeRing, extrudeEdges, extrudeFaces, 
   knifeCut, loopCut, mirrorPartners, moveVerts, noSel, regionNormal, selFrom, 
@@ -958,24 +958,6 @@ export function makeEditTool(opts: EditToolOpts): EditTool3D {
         }
       }
       // measurements: the lengths of the selected edges (or of the selected faces' edges)
-      pills = []
-      if (md().measure && !modal && !opts.quiet?.()) {
-        let ks: EdgeKey[] = []
-        if (sm === 'face') {
-          const fs = m.faces.filter((f) => s.faces.includes(f.id))
-          if (fs.length <= 4) ks = [...new Set(fs.flatMap((f) => f.loop.map((v, i) => edgeKey(v, f.loop[(i + 1) % f.loop.length]))))]
-        } else if (sm === 'edge') ks = s.edges
-        else ks = edgesOfVerts(m, s.verts)
-        if (ks.length <= 24)
-          for (const k of ks) {
-            const [a, b] = edgeEnds(k)
-            if (!m.verts[a] || !m.verts[b]) continue
-            const mid = S(vlerp(m.verts[a], m.verts[b], 0.5))
-            const text = inch(Math.hypot(...(vsub(m.verts[a], m.verts[b]) as [number, number, number])))
-            pill(g, text, mid.x, mid.y, dpr)
-            pills.push({ edge: k, x: mid.x / dpr, y: mid.y / dpr, w: text.length * 7 + 8, h: 18 })
-          }
-      }
       // the value of an operation in progress, by the pointer
       if (modal && md().status) {
         const t = md().status.replace(/\s+·.*$/, '')
@@ -1023,6 +1005,27 @@ export function makeEditTool(opts: EditToolOpts): EditTool3D {
           g.fillStyle = AXIS_COL[i]
           g.fill()
         })
+      }
+      // sizes go over the arrows, which start at the middle of an edge as well
+      pills = []
+      if (md().measure && !modal && !opts.quiet?.()) {
+        let ks: EdgeKey[] = []
+        if (sm === 'face') {
+          const fs = m.faces.filter((f) => s.faces.includes(f.id))
+          if (fs.length <= 4) ks = [...new Set(fs.flatMap((f) => f.loop.map((v, i) => edgeKey(v, f.loop[(i + 1) % f.loop.length]))))]
+        } else if (sm === 'edge') ks = s.edges
+        else ks = edgesOfVerts(m, s.verts)
+        if (ks.length <= 24)
+          for (const k of ks) {
+            const [a, b] = edgeEnds(k)
+            if (!m.verts[a] || !m.verts[b]) continue
+            const mid = S(vlerp(m.verts[a], m.verts[b], 0.5))
+            // an edge that was picked says what angle the glass meets at, too
+            const angle = sm === 'edge' ? edgeAngle(m, k) : null
+            const text = inch(Math.hypot(...(vsub(m.verts[a], m.verts[b]) as [number, number, number]))) + (angle === null ? '' : ` · ${angle}°`)
+            pill(g, text, mid.x, mid.y, dpr)
+            pills.push({ edge: k, x: mid.x / dpr, y: mid.y / dpr, w: text.length * 7 + 8, h: 18 })
+          }
       }
       // a locked axis while moving
       const M = modal as Modal | null

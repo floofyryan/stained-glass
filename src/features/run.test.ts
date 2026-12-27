@@ -1,8 +1,9 @@
 import { beforeAll, describe, expect, it } from 'vitest'
+import { objectJoints } from '../geometry/assembly'
 import { newProject } from '../model/defaults'
 import { applyObject, meshParams } from '../store/features'
 import type { Mesh, V3 } from '../model/types'
-import { checkMesh, edges, edgeEnds, faceVerts, flatness, meshBounds } from '../mesh/mesh'
+import { angleText, checkMesh, edgeAngle, edges, edgeEnds, faceVerts, flatness, meshBounds } from '../mesh/mesh'
 import { primitive } from '../mesh/shapes'
 import { newell, vdot, vnorm } from '../mesh/v3'
 import { isClosed, volume } from '../solid/boolean'
@@ -204,6 +205,31 @@ describe('parts, repeats, edges', () => {
     const L = pull(rect(box(4, 4, 4), UP, -1, 0, 2, 4), 4).mesh
     const inner = [...edges(L).keys()].find((e) => edgeEnds(e).every((v) => Math.abs(L.verts[v][0]) < 1e-6 && Math.abs(L.verts[v][1] - 4) < 1e-6))!
     sound(run(L, { kind: 'bevel', edges: [refEdge(L, inner)], w: 1 }).mesh, 96 + 2)
+  })
+  it('says what angle the glass meets at along an edge', () => {
+    const all = (m: Mesh) => [...edges(m).keys()].map((e) => edgeAngle(m, e))
+    const cube = box(4, 4, 4)
+    expect(new Set(all(cube))).toEqual(new Set([90]))
+    // one corner cut off flat: two edges of 135
+    const up = [...edges(cube).keys()].find((e) => { const [a, b] = edgeEnds(e); return Math.abs(cube.verts[a][1] - cube.verts[b][1]) > 1 })!
+    const cut = run(cube, { kind: 'bevel', edges: [refEdge(cube, up)], w: 1 }).mesh
+    expect(all(cut).filter((a) => a === 135).length).toBe(2)
+    // an L: its inside corner turns the other way
+    const L = pull(rect(box(4, 4, 4), UP, -1, 0, 2, 4), 4).mesh
+    expect(all(L).filter((a) => a === 270).length).toBe(1)
+    expect(angleText(270)).toBe('270° inside, 90° outside')
+    // no angle where a side has no glass
+    const open = { ...cube, faces: cube.faces.map((f) => (f.id === face(cube, UP).id ? { ...f, open: true } : f)) }
+    expect(all(open).filter((a) => a === null).length).toBe(4)
+    // and it's the angle the assembly sheet gives
+    for (const m of [cube, cut, L, open, primitive('geodome')]) {
+      const made = applyObject(newProject(), meshParams(newProject(), m))
+      if ('error' in made) throw new Error(made.error)
+      const sheet = objectJoints(made.shape!.object!).flatMap((j) => (j.angle === null ? [] : [j.angle])).sort((a, b) => a - b)
+      const here = all(m).filter((a) => a !== null).sort((a, b) => a - b)
+      expect(here.length).toBe(sheet.length)
+      here.forEach((a, i) => expect(Math.abs(a - sheet[i])).toBeLessThan(0.11))
+    }
   })
   it('rounds edges in flat strips', () => {
     const m = box(4, 4, 4)

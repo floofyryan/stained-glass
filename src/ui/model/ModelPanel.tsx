@@ -1,6 +1,6 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { buildObject } from '../../geometry/object3d'
-import { checkMesh, DEFAULT_CHECK, edgeEnds, edges, faceArea, faceBox, faceLabel, faceVerts, flatness, meshBounds } from '../../mesh/mesh'
+import { angleText, checkMesh, DEFAULT_CHECK, edgeAngle, edgeEnds, edges, faceArea, faceBox, faceLabel, faceVerts, flatness, meshBounds } from '../../mesh/mesh'
 import { moveVerts, noSel, resizeMesh, selFrom } from '../../mesh/ops'
 import { parseOBJ, parseSTL, prepareImport, toOBJ, toSTL } from '../../mesh/io'
 import { buildSurface, primitive, PRIMITIVES, PROFILE_NAMES, radiusForSide, type PrimitiveName, type ProfileName, type SurfaceSpec } from '../../mesh/shapes'
@@ -382,6 +382,7 @@ function SelectionInfo({ mesh, sheet }: { mesh: Mesh; sheet: [number, number] })
           </p>
         )
       })()}
+      {sm === 'edge' && s.edges.length > 0 && <EdgeAngles mesh={mesh} keys={s.edges} />}
       {face && (() => {
         const ps = faceVerts(mesh, face)
         const [L, S] = faceBox(ps)
@@ -576,5 +577,22 @@ function LiveChanges({ mods }: { mods: Modifier[] }) {
         )}
       </div>
     </div>
+  )
+}
+
+/** What angle the glass meets at along the edges picked: what to set a jig to. */
+function EdgeAngles({ mesh, keys }: { mesh: Mesh; keys: string[] }) {
+  const all = keys.map((k) => edgeAngle(mesh, k))
+  const counts = new Map<number, number>()
+  for (const a of all) if (a !== null) counts.set(a, (counts.get(a) ?? 0) + 1)
+  if (!counts.size) return <p className="small">No jig needed: {keys.length === 1 ? 'only one piece of glass has this edge' : 'no two pieces of glass meet at these edges'}.</p>
+  const flat = counts.size === 1 && counts.has(180)
+  return (
+    <>
+      <p className="edge-angle">
+        <span>Glass meets at</span> <strong>{[...counts].sort((a, b) => b[1] - a[1]).map(([a, n]) => angleText(a) + (keys.length > 1 ? ` × ${n}` : '')).join(', ')}</strong>
+      </p>
+      <p className="hint">{flat ? 'These pieces lie flat against each other, so there is no corner to prop.' : 'The angle inside the object, between the two pieces. Set your jig to this.'}</p>
+    </>
   )
 }
