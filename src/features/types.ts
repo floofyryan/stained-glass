@@ -32,7 +32,7 @@ export type FeatureBody =
   | { kind: 'move'; body: string | null; d: V3; turn: { axis: 0 | 1 | 2; angle: number } | null; scale: number }
   | { kind: 'repeat'; of: string | null; how: 'row' | 'round' | 'mirror'; /** a direction of the model, or across / up the face it was drawn on */ axis: 0 | 1 | 2 | 'u' | 'v'; count: number; gap: number }
   | { kind: 'border'; faces: FaceRef[]; w: number }
-  | { kind: 'bevel'; edges: EdgeRef[]; w: number }
+  | { kind: 'bevel'; edges: EdgeRef[]; w: number; /** more than one makes a rounded edge, in flat strips */ flats?: number }
   | { kind: 'open'; faces: FaceRef[]; open: boolean }
   | { kind: 'erase'; sketches: string[] }
   /** the part of a drawing under a point goes, as far as the next line each way */

@@ -33,7 +33,7 @@ function barFor(s: ReturnType<typeof useModel.getState>, open: boolean, lid: boo
   if (s.body !== null) return [['move', 'Move'], ['rotate', 'Turn'], ['mirror', 'Mirror']]
   if (s.selectMode === 'edge') return [['bevel', 'Bevel'], ['seam', 'Seam']]
   if (s.selectMode === 'vert') return [['move', 'Move'], ['merge', 'Merge'], ['connect', 'Connect']]
-  return [...(open || s.sketch || s.sel.faces.length !== 1 ? [] : [['sketch', 'Draw on it'] as [string, string]]), ['pull', 'Push/Pull'], ...(open || s.sketch || s.sel.faces.length !== 1 ? [] : [door ? ['door-swing', 'Open it'] : ['hw-door', lid ? 'Make it a lid' : 'Make it a door']] as [string, string][]), ['border', 'Border'], open ? ['glass-back', 'Put glass back'] : ['no-glass', 'No glass']]
+  return [...(open || s.sketch || s.sel.faces.length !== 1 ? [] : [['sketch', 'Draw on it'] as [string, string]]), ['pull', 'Push/Pull'], ...(open || s.sketch || s.sel.faces.length !== 1 ? [] : [door ? ['door-swing', 'Open it'] : ['hw-door', lid ? 'Make it a lid' : 'Make it a door']] as [string, string][]), ['border', 'Border'], ...(open || s.sketch ? [] : [['bevel', 'Bevel'] as [string, string]]), open ? ['glass-back', 'Put glass back'] : ['no-glass', 'No glass']]
 }
 
 /** What an empty model is framed on: a floor, and room to pull something up from it. */
@@ -133,7 +133,10 @@ export function ModelMode() {
           else {
             const half = el.offsetWidth / 2 + 4, w = holder.current?.clientWidth ?? 600
             el.style.visibility = 'visible'
-            el.style.transform = `translate(${Math.round(Math.max(half, Math.min(w - half, p.x)))}px, ${Math.round(Math.max(44, p.y - 18))}px) translate(-50%, -100%)`
+            // never over the drawing tools
+            const bar = holder.current?.querySelector<HTMLElement>('.sketch-bar')
+            const top = Math.max(44, bar ? bar.offsetTop + bar.offsetHeight + el.offsetHeight + 6 : 0)
+            el.style.transform = `translate(${Math.round(Math.max(half, Math.min(w - half, p.x)))}px, ${Math.round(Math.max(top, p.y - 18))}px) translate(-50%, -100%)`
           }
         },
         card: (p) => {

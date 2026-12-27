@@ -698,12 +698,24 @@ function runBevel(m0: Mesh, f: FeatureOf<'bevel'>): RunOut {
     const [va, vb] = edgeEnds(k)
     const pv = vdist(m0.verts[va], p) < 1e-9 ? va : vb, qv = pv === va ? vb : va
     const a0 = vadd(p, vscale(d, free(pv) ? -Math.min(L, f.w * 3) : 0)), b0 = vadd(q, vscale(d, free(qv) ? Math.min(L, f.w * 3) : 0))
-    const tri = (c: V3): V3[] => [vadd(c, vscale(t1, f.w)), vadd(c, vscale(t2, f.w)), vadd(c, out)]
-    const verts = [...tri(a0), ...tri(b0)]
-    const key = `${f.key}.b${i}`
+    // from one face to the other: straight, or round in flat strips that start and end level with the faces
+    const N = Math.max(1, Math.min(8, Math.round(f.flats ?? 1)))
+    const half = Math.acos(Math.max(-1, Math.min(1, vdot(t1, t2)))) / 2
+    const mid = vscale(vnorm(vadd(t1, t2)), f.w / Math.cos(half))
+    const e1 = vsub(vscale(t1, f.w), mid), e2 = vsub(vscale(t2, f.w), mid)
+    const span = Math.PI - 2 * half
+    const across = [...Array(N + 1).keys()].map((s) => {
+      const u = s / N
+      return s === 0 || s === N || span < 1e-6 ? vadd(vscale(t1, f.w * (1 - u)), vscale(t2, f.w * u)) : vadd(mid, vadd(vscale(e1, Math.sin((1 - u) * span) / Math.sin(span)), vscale(e2, Math.sin(u * span) / Math.sin(span))))
+    })
+    const M = N + 2
+    const slab = (c: V3): V3[] => [...across, out].map((x) => vadd(c, x))
+    const verts = [...slab(a0), ...slab(b0)]
     const tool = outward({ verts, faces: [
-      { id: key, loop: [0, 1, 4, 3] }, { id: `${f.key}.x${i}a`, loop: [1, 2, 5, 4] }, { id: `${f.key}.x${i}b`, loop: [2, 0, 3, 5] },
-      { id: `${f.key}.x${i}c`, loop: [0, 2, 1] }, { id: `${f.key}.x${i}d`, loop: [3, 4, 5] },
+      // the first strip keeps its number however many there are
+      ...across.slice(1).map((_, s) => ({ id: `${f.key}.b${s ? f.edges.length + i * 7 + s - 1 : i}`, loop: [s, s + 1, s + 1 + M, s + M] })),
+      { id: `${f.key}.x${i}a`, loop: [N, N + 1, N + 1 + M, N + M] }, { id: `${f.key}.x${i}b`, loop: [N + 1, 0, M, N + 1 + M] },
+      { id: `${f.key}.x${i}c`, loop: [...Array(M).keys()].reverse() }, { id: `${f.key}.x${i}d`, loop: [...Array(M).keys()].map((x) => x + M) },
     ] })
     wedges.push({ body: bodyId(F), tool, op: convex ? 'cut' : 'join' })
   }

@@ -37,7 +37,7 @@ export function featureName(f: Feature, op?: RunResult['op']): string {
     case 'move': return f.turn?.angle ? 'Turn part' : f.scale !== 1 ? 'Scale part' : 'Move part'
     case 'repeat': return f.how === 'mirror' ? 'Mirror' : f.how === 'round' ? `Repeat round × ${f.count}` : `Repeat × ${f.count}`
     case 'border': return `Border ${inch(f.w)}`
-    case 'bevel': return `Bevel ${inch(f.w)}`
+    case 'bevel': return `${(f.flats ?? 1) > 1 ? 'Round' : 'Bevel'} ${inch(f.w)}`
     case 'erase': return 'Delete drawing'
     case 'trim': return 'Trim'
     case 'hardware': return hardwareName({ ...f.item, id: '' })
@@ -113,7 +113,8 @@ export function fieldsOf(f: Feature): Field[] {
       ...(f.how === 'mirror' ? [] : [{ key: 'count', label: 'Total', type: 'num', value: f.count, min: 2, max: 48, step: 1 } as Field]),
       ...(f.how === 'row' ? [{ key: 'gap', label: f.of === null ? 'Gap' : 'Spacing', type: 'in', value: f.gap, min: -500 } as Field] : []),
     ]
-    case 'border': case 'bevel': return [{ key: 'w', label: 'Width', type: 'in', value: f.w }]
+    case 'bevel': return [{ key: 'w', label: 'Width', type: 'in', value: f.w }, { key: 'flats', label: 'Flat sections', type: 'num', value: f.flats ?? 1, min: 1, max: 8, step: 1 }]
+    case 'border': return [{ key: 'w', label: 'Width', type: 'in', value: f.w }]
     case 'open': return [{ key: 'open', label: 'No glass here', type: 'check', value: f.open }]
     default: return []
   }
@@ -153,6 +154,6 @@ export function setField(f: Feature, key: string, v: number | string | boolean):
   if (f.kind === 'move' && key === 'angle') return { ...f, turn: { axis: f.turn?.axis ?? 1, angle: n } }
   if (f.kind === 'pull' && key === 'extent') return { ...f, extent: v === 'face' ? f.extent : { to: v as 'distance' | 'all' } }
   if (f.kind === 'repeat' && key === 'axis') return { ...f, axis: v === 'u' || v === 'v' ? v : (n as 0 | 1 | 2) }
-  if (key === 'sides' || key === 'count') return { ...f, [key]: Math.round(n) } as Feature
+  if (key === 'sides' || key === 'count' || key === 'flats') return { ...f, [key]: Math.round(n) } as Feature
   return { ...f, [key]: v } as Feature
 }

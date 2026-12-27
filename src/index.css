@@ -3550,3 +3550,22 @@ kbd {
 .design-options.floating {
   width: 292px;
 }
+
+/* short screens: the whole toolbar still fits */
+@media (max-height: 800px) {
+  .tool-shelf button {
+    height: 28px;
+    min-height: 0;
+    padding-block: 0;
+  }
+  .tool-shelf button[data-gap] {
+    margin-top: 4px;
+  }
+  .tool-shelf button svg {
+    width: 18px;
+    height: 18px;
+  }
+  .tool-shelf .menu-list button {
+    height: auto;
+  }
+}

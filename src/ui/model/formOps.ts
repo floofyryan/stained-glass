@@ -286,7 +286,10 @@ export function bevelEdges(): boolean {
     const e = E.get(k)
     return e?.faces.length === 2 && vdot(newell(faceVerts(m, m.faces[e.faces[0]])), newell(faceVerts(m, m.faces[e.faces[1]]))) < 1 - 1e-6
   })
-  if (!ks.length) return false
+  if (!ks.length) {
+    toast('There is no corner here to bevel: pick an edge where two faces meet at an angle.')
+    return false
+  }
   return begin({ kind: 'bevel', edges: ks.map((k) => refEdge(m, k)), w: 0.25 })
 }
 

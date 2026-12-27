@@ -4,6 +4,7 @@
  * 1 in test square on every page. Everything here is pure and unit-tested;
  * render.ts turns pages into SVG or PDF.
  */
+import { placeTags, type LabelBox, type SeamTag } from '../geometry/assembly'
 import { flattenLoops } from '../geometry/loops'
 import { flattenLine } from '../geometry/bezier'
 import { bbox, type Poly } from '../geometry/polygon'
@@ -212,7 +213,7 @@ export type PrintSource = {
   /** visual width of the lead / foil line on the pattern */
   leadWidth: number
   /** 3D objects: letters on the edges that solder together but are apart in the layout */
-  seamTags?: { label: string; at: Pt }[]
+  seamTags?: SeamTag[]
   /** where hangers are soldered on a flat panel */
   hangers?: Pt[]
 }
@@ -265,16 +266,25 @@ export function patternDrawing(src: PrintSource, o: DrawOptions): Drawing {
     ? flattenLoops(src.outline, 0.005)
     : [[{ x: 0, y: 0 }, { x: src.width, y: 0 }, { x: src.width, y: src.height }, { x: 0, y: src.height }]]
   for (const pts of edges) prims.push({ kind: 'poly', pts, closed: true, stroke: INK, width: w })
-  for (const p of src.pieces) prims.push(...pieceLabels(p.outer, p.holes, p.number, lib.get(src.assigned.get(p.id)?.glassId ?? ''), src.assigned.get(p.id), o, p.label))
-  for (const t of src.seamTags ?? []) {
-    prims.push({ kind: 'circle', x: t.at.x, y: t.at.y, r: 0.13, stroke: INK, width: 0.012, fill: '#ffffff' })
-    prims.push({ kind: 'text', x: t.at.x, y: t.at.y + 0.05, size: t.label.length > 1 ? 0.1 : 0.14, text: t.label, anchor: 'middle', bold: true })
+  const labels = src.pieces.flatMap((p) => pieceLabels(p.outer, p.holes, p.number, lib.get(src.assigned.get(p.id)?.glassId ?? ''), src.assigned.get(p.id), o, p.label))
+  prims.push(...labels)
+  for (const t of placeTags(src.seamTags ?? [], labels.map(labelBox), () => 0.27, 0.27)) {
+    const k = t.scale
+    prims.push({ kind: 'circle', x: t.at.x, y: t.at.y, r: 0.13 * k, stroke: INK, width: 0.012, fill: '#ffffff' })
+    prims.push({ kind: 'text', x: t.at.x, y: t.at.y + 0.05 * k, size: (t.label.length > 1 ? 0.1 : 0.14) * k, text: t.label, anchor: 'middle', bold: true })
   }
   for (const h of src.hangers ?? []) {
     prims.push({ kind: 'poly', pts: [{ x: h.x, y: h.y }, { x: h.x - 0.09, y: h.y + 0.2 }, { x: h.x + 0.09, y: h.y + 0.2 }], closed: true, fill: INK })
     prims.push({ kind: 'text', x: h.x, y: h.y + 0.33, size: 0.1, text: 'hanger', anchor: 'middle' })
   }
   return { width: src.width, height: src.height, prims }
+}
+
+/** Roughly the room a label takes up. The number matters most. */
+function labelBox(p: Prim): LabelBox {
+  if (p.kind === 'text') return { x: p.x, y: p.y - p.size * 0.36, w: p.text.length * p.size * (p.bold ? 0.58 : 0.5), h: p.size * 0.8, weight: p.bold ? 20 : 1 }
+  const b = bbox(p.kind === 'poly' ? p.pts : [{ x: p.x - p.r, y: p.y - p.r }, { x: p.x + p.r, y: p.y + p.r }])
+  return { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2, w: b.maxX - b.minX, h: b.maxY - b.minY }
 }
 
 function pieceLabels(outer: Poly, holes: Poly[], number: number, g: GlassSheet | undefined, a: PieceAssignment | undefined, o: DrawOptions, at?: Pt): Prim[] {

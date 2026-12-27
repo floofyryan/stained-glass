@@ -562,14 +562,14 @@ const TOOL_INFO: Record<EditTool, [string, string, string]> = {
   inset: ['Offset border', 'border', 'Drag a face to put a border inside it.'],
   combine: ['Join, cut or intersect', 'combine', 'Click one part, then the other.'],
   measure: ['Measure', 'measure', 'Click two corners, edges or faces.'],
-  bevel: ['Bevel', 'bevel', 'Drag an edge to cut the corner off.'],
+  bevel: ['Bevel', 'bevel', 'Drag an edge to cut the corner off, or a face for every edge round it. Shift-click picks more edges; ↑ ↓ make it rounder.'],
   cursor: ['3D cursor', '', 'Click a face to put the 3D cursor there.'],
   extrude: ['Extrude freely', '', 'Drag a face to give it new sides, without joining or cutting.'],
   loopcut: ['Loop cut', 'loopcut', 'Point at an edge and click to cut the ring of faces across it.'],
   knife: ['Knife', 'knife', 'Click points on face edges to cut; Enter to finish.'],
 }
-const TOOLS: EditTool[][] = [['select'], ['sketch', 'line', 'rect', 'circle'], ['pull', 'move', 'rotate', 'scale'], ['slice', 'inset', 'combine'], ['measure']]
-const POINT_TOOLS: EditTool[] = ['bevel', 'extrude', 'loopcut', 'knife', 'cursor']
+const TOOLS: EditTool[][] = [['select'], ['sketch', 'line', 'rect', 'circle'], ['pull', 'move', 'rotate', 'scale'], ['bevel', 'slice', 'inset', 'combine'], ['measure']]
+const POINT_TOOLS: EditTool[] = ['extrude', 'loopcut', 'knife', 'cursor']
 const keyOf = (t: EditTool) => (t === 'select' ? 'Esc' : (keyText(TOOL_INFO[t][1]) ?? ''))
 
 export const toolName = (t: EditTool) => TOOL_INFO[t][0]

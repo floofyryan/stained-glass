@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { ObjectParams } from '../../model/types'
-import { angleGroups, foldedFaces, jointTotals, objectJoints, seamLetter, seamTags } from '../assembly'
+import { angleGroups, foldedFaces, jointTotals, objectJoints, placeTags, seamLetter, seamTags } from '../assembly'
 import { buildObject, defaultParams, profileTiers, regularFootprint } from '../object3d'
+import { pointInPolygon } from '../polygon'
 
 const obj = (p: ObjectParams) => buildObject(p).shape.object!
 const d3 = (a: number[], b: number[]) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])
@@ -20,6 +21,16 @@ describe('assembly', () => {
     expect(js.filter((j) => j.kind === 'seam').map((j) => j.label)).toEqual(['A', 'B', 'C', 'D', 'E', 'F', 'G'])
     expect(seamTags(o, 0.3).length).toBe(14)
     expect(angleGroups(o)).toEqual([{ angle: 90, count: 12, length: expect.any(Number) }])
+  })
+  it('keeps letters off the piece numbers, on their own edge, inside the face', () => {
+    const o = obj({ ...defaultParams('box'), top: true, bottom: true, width: 0.6, depth: 1.2, height: 1.4 } as ObjectParams)
+    const tags = seamTags(o, 0.3)
+    const numbers = o.faces.map((f) => ({ x: f.net.reduce((s, p) => s + p.x, 0) / f.net.length, y: f.net.reduce((s, p) => s + p.y, 0) / f.net.length, w: 0.2, h: 0.18 }))
+    const hits = (list: { at: { x: number; y: number }; scale?: number }[]) => list.filter((t) => numbers.some((n) => Math.abs(n.x - t.at.x) < (n.w + 0.27 * (t.scale ?? 1)) / 2 - 1e-6 && Math.abs(n.y - t.at.y) < (n.h + 0.27 * (t.scale ?? 1)) / 2 - 1e-6)).length
+    expect(hits(tags)).toBeGreaterThan(0)
+    const placed = placeTags(tags, numbers, () => 0.27, 0.27)
+    expect(hits(placed)).toBe(0)
+    for (const t of placed) expect(pointInPolygon(t.at, t.net)).toBe(true)
   })
   it('an open-topped lantern has a rim and side joints at the polygon angle', () => {
     for (const kind of ['lantern', 'lampshade', 'terrarium', 'pyramid'] as const) {

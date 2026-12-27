@@ -133,7 +133,7 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
     const f = md().filter
     if (f === 'body') return 'face'
     if (f !== 'auto') return f
-    if (PRESS.includes(md().tool)) return md().tool === 'bevel' ? 'edge' : 'face'
+    if (PRESS.includes(md().tool)) return md().tool === 'bevel' && base.pickEdge(ctx, m, p, 12) ? 'edge' : 'face'
     const face = base.pickFace(ctx, p)
     // on a face that's small on screen, stay clear of its corners and edges
     let room = 1
@@ -217,6 +217,7 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
     const f = md().session?.feature
     const h: [string, string][] = [[lead?.drag ? 'Let go' : 'Click / Enter', 'done'], ['0–9', 'type a size'], ['Esc', 'cancel']]
     if (f?.kind === 'pull') h.push(['Tab', 'join / cut / intersect / separate'], ['Point at a face', 'level with it'], ...(f.faces ? ([['Ctrl', 'keep the seam']] as [string, string][]) : []))
+    if (f?.kind === 'bevel') h.push(['↑ ↓', `flat sections (${f.flats ?? 1})`])
     h.push(['Shift', 'fine'])
     md().set({ hints: h })
   }
@@ -338,16 +339,24 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
     }
     return openPlane(ctx)
   }
+  /** Started at the foot of a wall, and the pointer has gone out over the floor: the floor. */
+  function footOf(ctx: ViewCtx, at: V3): Plane | null {
+    const floor = openPlane(ctx)
+    if (!plane?.on || Math.abs(at[1]) > 1e-6 || floor.frame.n[1] < 0.9 || Math.abs(plane.frame.n[1]) > 0.7) return null
+    const p = onPlane(ctx, plane.frame, q)
+    // below the wall, not just past the side or the top of it
+    return p && to3(plane.frame, p)[1] < -ippAt(ctx, at) * 4 ? floor : null
+  }
   /** Started on an edge or corner two faces share: draw on the one the pointer goes to. */
   function changeFace(ctx: ViewCtx, m: Mesh) {
     const from = start?.p ?? (path.length === 1 ? path[0] : null)
     if (held || ends || md().sketch || !plane || !from || sizes.w !== undefined || sizes.h !== undefined) return
-    const i = base.pickFace(ctx, q)
-    if (i === null || !ctx.faces[i]?.facing || m.faces[i].open || m.faces[i].id === plane.on?.id) return
-    const next = facePlane(m, i)
     const at = to3(plane.frame, from)
+    const i = base.pickFace(ctx, q)
+    const next = i !== null && ctx.faces[i]?.facing && !m.faces[i].open && m.faces[i].id !== plane.on?.id ? facePlane(m, i) : footOf(ctx, at)
+    if (!next) return
     const p = to2(next.frame, at)
-    if (vdist(to3(next.frame, p), at) > 1e-6 || !onRim(m, p, next)) return
+    if (vdist(to3(next.frame, p), at) > 1e-6 || (next.on && !onRim(m, p, next))) return
     plane = next
     if (start) {
       start = { ...start, p }
@@ -780,7 +789,7 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
     if (f.kind === 'pull' && t && !t.curve) return void make({ ...f, faces: t.faces.length ? m.faces.filter((x) => t.faces.includes(x.id)).map((x) => refFace(m, x)) : undefined, regions: t.regions.length ? t.regions : undefined })
     if (f.kind === 'border' && t?.faces.length) return void make({ ...f, faces: m.faces.filter((x) => t.faces.includes(x.id)).map((x) => refFace(m, x)) })
     if (f.kind === 'bevel' && bevelEdges()) {
-      change((g) => ({ ...g, w: f.w }) as Feature)
+      change((g) => ({ ...g, w: f.w, flats: f.flats }) as Feature)
       return void confirm()
     }
     if (f.kind === 'move' && md().body !== null) return void make({ ...f, body: md().body })
@@ -1181,8 +1190,17 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
         if (t !== 'pull') {
           if (t === 'bevel') {
             const e = base.pickEdge(ctx, m, q, 12)
-            if (!e) return false
-            if (!md().sel.edges.includes(e.key) || md().selectMode !== 'edge') md().set({ selectMode: 'edge', sel: selFrom(m, 'edge', { edges: p.shift ? [...md().sel.edges, e.key] : [e.key] }) })
+            const s = md(), had = s.selectMode === 'edge' ? s.sel.edges : []
+            if (e) {
+              const on = had.includes(e.key)
+              if (p.shift) s.set({ selectMode: 'edge', sel: selFrom(m, 'edge', { edges: on ? had.filter((k) => k !== e.key) : [...had, e.key] }) })
+              else if (!on) s.set({ selectMode: 'edge', sel: selFrom(m, 'edge', { edges: [e.key] }) })
+            } else {
+              // a face: every edge round it
+              const f = base.pickFace(ctx, q)
+              if (f === null || m.faces[f].open) return false
+              if (s.selectMode !== 'face' || !s.sel.faces.includes(m.faces[f].id)) s.set({ selectMode: 'face', sel: selFrom(m, 'face', { faces: p.shift && s.selectMode === 'face' ? [...s.sel.faces, m.faces[f].id] : [m.faces[f].id] }) })
+            }
           } else {
             const f = targetAt()?.faces
             if (!f?.length) return false
@@ -1344,6 +1362,12 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
           const now = s.feature.op === 'auto' ? (s.out?.op ?? 'join') : s.feature.op
           const order = ['join', 'cut', 'intersect', 'new'] as const
           change({ op: order[(order.indexOf(now) + (e.shiftKey ? 3 : 1)) % 4] } as Partial<Feature>)
+          return true
+        }
+        if (s?.feature.kind === 'bevel' && (k === 'ArrowUp' || k === 'ArrowDown')) {
+          flush()
+          change({ flats: Math.max(1, Math.min(8, (s.feature.flats ?? 1) + (k === 'ArrowUp' ? 1 : -1))) } as Partial<Feature>)
+          hints()
           return true
         }
         if (typeKey(e)) {
@@ -1599,7 +1623,7 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
       }
 
       // the action bar above the selection, and the card
-      const idle = !lead && !session?.live && !drawing() && !press && !base.busy() && ['select', 'pull', 'move', 'rotate', 'scale', 'extrude'].includes(t)
+      const idle = !lead && !session?.live && !drawing() && !press && !base.busy() && ['select', 'pull', 'move', 'rotate', 'scale', 'extrude', 'bevel'].includes(t)
       if (opts.anchor) {
         let pts: { x: number; y: number }[] = []
         if (idle && saved) {

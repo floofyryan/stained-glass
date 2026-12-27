@@ -205,6 +205,27 @@ describe('parts, repeats, edges', () => {
     const inner = [...edges(L).keys()].find((e) => edgeEnds(e).every((v) => Math.abs(L.verts[v][0]) < 1e-6 && Math.abs(L.verts[v][1] - 4) < 1e-6))!
     sound(run(L, { kind: 'bevel', edges: [refEdge(L, inner)], w: 1 }).mesh, 96 + 2)
   })
+  it('rounds edges in flat strips', () => {
+    const m = box(4, 4, 4)
+    const upright = [...edges(m).keys()].filter((e) => { const [a, b] = edgeEnds(e); return Math.abs(m.verts[a][1] - m.verts[b][1]) > 1 })
+    // the strips lie along a circle that just touches both faces
+    for (const flats of [1, 2, 3, 6]) {
+      const r = run(m, { kind: 'bevel', edges: upright.map((e) => refEdge(m, e)), w: 1, flats })
+      const arc = 1 - (flats * Math.sin(Math.PI / 2 / flats)) / 2
+      sound(r.mesh, 64 - 4 * 4 * arc)
+      expect(r.mesh.faces.length).toBe(6 + 4 * flats)
+      expect(r.sel.length).toBe(4 * flats)
+    }
+    const top = [...edges(m).keys()].filter((e) => edgeEnds(e).every((v) => m.verts[v][1] > 3.9))
+    const t = run(m, { kind: 'bevel', edges: top.map((e) => refEdge(m, e)), w: 0.75, flats: 3 })
+    sound(t.mesh)
+    expect(t.mesh.faces.length).toBe(18)
+    sound(run(m, { kind: 'bevel', edges: [...edges(m).keys()].map((e) => refEdge(m, e)), w: 0.75, flats: 2 }).mesh)
+    // an inside corner is filled, hollow side out
+    const L = pull(rect(box(4, 4, 4), UP, -1, 0, 2, 4), 4).mesh
+    const inner = [...edges(L).keys()].find((e) => edgeEnds(e).every((v) => Math.abs(L.verts[v][0]) < 1e-6 && Math.abs(L.verts[v][1] - 4) < 1e-6))!
+    sound(run(L, { kind: 'bevel', edges: [refEdge(L, inner)], w: 1, flats: 2 }).mesh, 96 + 4 * (1 - Math.SQRT1_2))
+  })
   it('a border fits any outline, or says it doesn’t', () => {
     const L = pull(rect(box(4, 4, 4), UP, -1, 0, 2, 4), 4).mesh
     const r = run(L, { kind: 'border', faces: [ref(L, FRONT)], w: 0.5 })

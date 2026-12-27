@@ -59,7 +59,9 @@ and join them. Every face is one flat piece of glass.
   intersect and a separate part; Ctrl keeps the seam; pointing at a face stops
   level with it; double-click repeats the last distance. A line pulls up into a
   ridge.
-- **Cut and join**: slice (K), offset border (I), bevel edges (Ctrl+B), and
+- **Cut and join**: slice (K), offset border (I), bevel edges (Ctrl+B: drag an
+  edge, or a face for every edge round it; Shift-click picks more; ↑ ↓ or *Flat
+  sections* makes it rounder), and
   join, cut or intersect two parts (B). Touching shapes join by themselves,
   with no seam left between them. A face with a hole is split into pieces that
   can really be cut.

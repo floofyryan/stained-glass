@@ -192,6 +192,12 @@ export type EditTool3D = ViewTool & {
   pills: () => LengthPill[]
 }
 
+/** The point of an edge seen `t` of the way along it on screen: with perspective that isn't `t` of its length. */
+const edgeSpot = (ctx: ViewCtx, a: V3, b: V3, t: number): V3 => {
+  const ka = ctx.cam.depth(a).k, kb = ctx.cam.depth(b).k
+  return vlerp(a, b, (t * kb) / (t * kb + (1 - t) * ka))
+}
+
 /** Corner-by-corner selecting and editing; the form tool sits on top of it. */
 export function makeEditTool(opts: EditToolOpts): EditTool3D {
   let modal: Modal | null = null
@@ -209,6 +215,12 @@ export function makeEditTool(opts: EditToolOpts): EditTool3D {
   const activeVerts = (m: Mesh) => selVerts(m, md().sel, md().selectMode)
 
   // ---- picking ------------------------------------------------------------
+  /** Is a point of the shape behind some other face's glass? `own` says which faces it's on. */
+  const behind = (ctx: ViewCtx, m: Mesh, p: V3, own: (face: number) => boolean) => {
+    if (md().xray) return false
+    const h = ctx.hit(ctx.toScreen(p))
+    return !!h && h.face < m.faces.length && !own(h.face) && !m.faces[h.face].open && ctx.cam.depth(h.xyz).z > ctx.cam.depth(p).z + 0.02
+  }
   const pickVert = (ctx: ViewCtx, m: Mesh, q: Pt, r = 12): number | null => {
     const vis = visibleFaces(ctx)
     const vf = vertexFaces(m)
@@ -218,7 +230,7 @@ export function makeEditTool(opts: EditToolOpts): EditTool3D {
       if (!vf[i].some((fi) => vis[fi])) return
       const s = ctx.toScreen(p)
       const d = Math.hypot(s.x - q.x, s.y - q.y)
-      if (d < bd) (bd = d), (best = i)
+      if (d < bd && !behind(ctx, m, p, (f) => vf[i].includes(f))) (bd = d), (best = i)
     })
     return best
   }
@@ -233,7 +245,7 @@ export function makeEditTool(opts: EditToolOpts): EditTool3D {
       const l2 = dx * dx + dy * dy || 1
       const t = Math.max(0, Math.min(1, ((q.x - a.x) * dx + (q.y - a.y) * dy) / l2))
       const d = Math.hypot(a.x + t * dx - q.x, a.y + t * dy - q.y)
-      if (d < bd) (bd = d), (best = { key: k, t })
+      if (d < bd && !behind(ctx, m, edgeSpot(ctx, m.verts[e.a], m.verts[e.b], t), (f) => e.faces.includes(f))) (bd = d), (best = { key: k, t })
     }
     return best
   }
