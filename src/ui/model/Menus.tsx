@@ -9,9 +9,9 @@ import { bodyIds } from '../../features/refs'
 import { currentMesh, setNav, useModel, type EditTool, type Filter, type PopupKind } from '../../store/model'
 import { openStep } from '../../store/session'
 import { useStore } from '../../store/store'
-import { command, partName, setLength } from './formOps'
+import { command, partName, setLength, resizeWhole } from './formOps'
 import { keyText, NAV_HINTS } from './keymap'
-import { LengthPopup } from './OpCard'
+import { LengthPopup, SizePopup } from './OpCard'
 import { OPERATORS, opById, viewKey } from './operators'
 
 export type MenuItem = { label: string; key?: string; run: () => void; checked?: boolean; disabled?: boolean; hint?: string } | { heading: string } | 'sep'
@@ -87,7 +87,7 @@ export function selectItems(): MenuItem[] {
 
 /** Everything for making the shape, and the corner-by-corner tools under More. */
 export function hardwareItems(): MenuItem[] {
-  return [{ heading: 'Hang it' }, ...ops('hw-hanger', 'hw-chain'), { heading: 'Open and close it' }, ...ops('hw-hinge', 'hw-clasp', 'hw-lock', 'hw-knob', 'hw-handle'), { heading: 'Stand it' }, ...ops('hw-foot')]
+  return [{ heading: 'Hang it' }, ...ops('hw-hanger', 'hw-chain'), { heading: 'Open and close it' }, ...ops('hw-door', 'hw-hinge', 'hw-clasp', 'hw-lock', 'hw-knob', 'hw-handle'), { heading: 'Stand it' }, ...ops('hw-foot')]
 }
 export function shapeItems(): MenuItem[] {
   const s = md()
@@ -375,6 +375,15 @@ export function ViewPopup({ w, h }: { w: number; h: number }) {
         <LengthPopup edge={popup.edge} x={Math.max(4, Math.min(w - 230, popup.x - 100))} y={Math.max(4, Math.min(h - 130, popup.y + 12))} onDone={(len, end) => {
           close()
           if (len !== undefined && end) setLength(popup.edge!, len, end)
+        }} />
+      </div>
+    )
+  if (kind === 'size' && popup.axis !== undefined)
+    return (
+      <div className="popup-backdrop" onPointerDown={(e) => e.target === e.currentTarget && close()}>
+        <SizePopup axis={popup.axis} x={Math.max(4, Math.min(w - 230, popup.x - 100))} y={Math.max(4, Math.min(h - 80, popup.y + 12))} onDone={(v) => {
+          close()
+          if (v) resizeWhole(popup.axis!, v, 0)
         }} />
       </div>
     )

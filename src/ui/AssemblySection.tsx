@@ -55,7 +55,7 @@ export function AssemblySection({ object }: { object: Object3D }) {
                   {object.faces[j.a].name} ↔ {object.faces[j.b!].name}
                 </button>
                 <span className="num">
-                  {fmtIn(j.length, 16)} · {j.angle}°
+                  {fmtIn(j.length, 16)} · {j.angle}°{j.opens ? ' · opens' : ''}
                 </span>
               </li>
             ))}

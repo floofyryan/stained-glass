@@ -1,7 +1,7 @@
 /** What hardware looks like in the 3D view: small shaded solids, as triangles. */
 import type { Hardware, Mesh, V3 } from '../model/types'
-import { vadd, vcross, vdot, vlerp, vnorm, vscale, vsub } from '../mesh/v3'
-import { FINISHES, spotsOf, type Spot } from './hardware'
+import { rotateAbout, vadd, vcross, vdot, vlerp, vnorm, vscale, vsub } from '../mesh/v3'
+import { doorOf, doorsOf, FINISHES, isLid, latchOf, spotsOf, type Spot } from './hardware'
 
 export type Solids = { pos: number[]; col: number[] }
 const LIGHT = vnorm([-0.4, 0.7, 0.6])
@@ -61,22 +61,26 @@ function maker(out: Solids, hex: string) {
   return { at, box, tube, loop, ball }
 }
 
-function build(h: Hardware, s: Spot, out: Solids) {
+/** over: where what's fixed on the far side of an edge goes (it stays put when a lid opens). */
+function build(h: Hardware, s: Spot, out: Solids, over = out) {
   const { at, box, tube, loop, ball } = maker(out, FINISHES[h.finish][1])
+  const O = maker(over, FINISHES[h.finish][1])
   const dark = maker(out, '#1b1a19')
   const w = h.size
   /** a plate lying on a face, from the edge inwards */
-  const plate = (d: V3, n: V3, wide: number, from: number, to: number, thick = 0.035) => box(at(s.o, [d, (from + to) / 2], [n, 0.07 + thick]), vscale(s.u, wide / 2), vscale(d, (to - from) / 2), vscale(n, thick))
+  const plate = (d: V3, n: V3, wide: number, from: number, to: number, thick = 0.035, on = box) => on(at(s.o, [d, (from + to) / 2], [n, 0.07 + thick]), vscale(s.u, wide / 2), vscale(d, (to - from) / 2), vscale(n, thick))
   switch (h.kind) {
+    case 'door': break
     case 'hinge': {
       const r = Math.max(0.06, w * 0.055), deep = Math.max(0.3, w * 0.32)
       const c = at(s.o, [s.n, r + 0.04])
       // knuckles, with thin gaps between them
-      for (let i = 0; i < 5; i++) tube(at(c, [s.u, w * (i / 5 - 0.5) + 0.012]), at(c, [s.u, w * ((i + 1) / 5 - 0.5) - 0.012]), r)
-      tube(at(c, [s.u, -w / 2 - r * 0.6]), at(c, [s.u, w / 2 + r * 0.6]), r * 0.6)
+      for (let i = 0; i < 5; i++) O.tube(at(c, [s.u, w * (i / 5 - 0.5) + 0.012]), at(c, [s.u, w * ((i + 1) / 5 - 0.5) - 0.012]), r)
+      O.tube(at(c, [s.u, -w / 2 - r * 0.6]), at(c, [s.u, w / 2 + r * 0.6]), r * 0.6)
       for (const [d, n] of [[s.a, s.na], ...(s.b ? [[s.b, s.nb]] : [])] as [V3, V3][]) {
-        plate(d, n, w, 0, deep)
-        for (const k of [-0.3, 0, 0.3]) tube(at(s.o, [d, deep * 0.65], [s.u, w * k], [n, 0.1]), at(s.o, [d, deep * 0.65], [s.u, w * k], [n, 0.17]), 0.045, 0.03)
+        const M = d === s.a ? { box, tube } : O
+        plate(d, n, w, 0, deep, undefined, M.box)
+        for (const k of [-0.3, 0, 0.3]) M.tube(at(s.o, [d, deep * 0.65], [s.u, w * k], [n, 0.1]), at(s.o, [d, deep * 0.65], [s.u, w * k], [n, 0.17]), 0.045, 0.03)
       }
       break
     }
@@ -84,11 +88,11 @@ function build(h: Hardware, s: Spot, out: Solids) {
     case 'lock': {
       const lock = h.kind === 'lock'
       const tall = lock ? w * 0.95 : w * 1.1
-      if (s.b) plate(s.b, s.nb, w * 0.6, 0, w * 0.6)
+      if (s.b) plate(s.b, s.nb, w * 0.6, 0, w * 0.6, undefined, O.box)
       // the strap over the edge
-      box(at(s.o, [s.n, 0.1]), vscale(s.u, w * 0.2), vscale(s.n, 0.05), vscale(vcross(s.u, s.n), 0.09))
+      O.box(at(s.o, [s.n, 0.1]), vscale(s.u, w * 0.2), vscale(s.n, 0.05), vscale(vcross(s.u, s.n), 0.09))
       plate(s.a, s.na, w, w * 0.18, w * 0.18 + tall, lock ? 0.08 : 0.03)
-      plate(s.a, s.na, w * 0.4, 0, w * 0.75, lock ? 0.11 : 0.06)
+      plate(s.a, s.na, w * 0.4, 0, w * 0.75, lock ? 0.11 : 0.06, O.box)
       const front = at(s.o, [s.a, w * 0.18 + tall * 0.6], [s.na, lock ? 0.24 : 0.17])
       if (lock) {
         dark.tube(at(front, [s.na, -0.06]), at(front, [s.na, 0.012]), w * 0.085)
@@ -149,12 +153,29 @@ function build(h: Hardware, s: Spot, out: Solids) {
 }
 
 /** Every piece of hardware on a shape; the picked one is tinted. */
-export function hardwareSolids(m: Mesh, picked: string | null = null): Solids | null {
+export function hardwareSolids(m: Mesh, picked: string | null = null, ajar: Record<string, number> = {}): Solids | null {
   if (!m.hardware?.length) return null
   const out: Solids = { pos: [], col: [] }
+  const doors = doorsOf(m)
   for (const h of m.hardware) {
     const from = out.col.length
-    for (const s of spotsOf(m, h) ?? []) build(h, s, out)
+    const mine = doors.find((d) => d.h === h)
+    // on a lid or door, it goes round with it
+    const on = mine ?? doors.find((d) => d.face === h.face.id)
+    const moving: Solids = { pos: [], col: [] }
+    if (mine) {
+      for (const s of mine.hinges) build({ ...h, kind: 'hinge' }, s, moving, out)
+      const l = latchOf(h, mine)
+      const s = mine.latch!
+      // a lid's clasp hangs on the box; a door's is on the door
+      if (l) isLid(h) && s.b && l.kind !== 'knob' ? build(l, { ...s, a: s.b, b: s.a, na: s.nb, nb: s.na }, out, moving) : build(l, s, moving, out)
+    } else for (const s of spotsOf(m, h) ?? []) build(h, s, on ? moving : out)
+    const a = ((on && ajar[on.h.id]) || 0) * (Math.PI / 180)
+    if (on) for (let i = 0; i < moving.pos.length; i += 3) {
+      const p: V3 = [moving.pos[i], moving.pos[i + 1], moving.pos[i + 2]]
+      out.pos.push(...(a ? rotateAbout(p, on.turn.o, on.turn.u, a) : p))
+    }
+    for (const c of moving.col) out.col.push(c)
     if (h.id === picked) for (let i = from; i < out.col.length; i += 4) [out.col[i], out.col[i + 1], out.col[i + 2]] = vlerp([out.col[i], out.col[i + 1], out.col[i + 2]], [0.9, 0.35, 0.02], 0.5)
   }
   return out.pos.length ? out : null
@@ -162,8 +183,12 @@ export function hardwareSolids(m: Mesh, picked: string | null = null): Solids | 
 
 /** The middle of each piece, for picking it in the view. */
 export function hardwareMiddles(m: Mesh, h: Hardware): V3[] {
+  if (h.kind === 'door') {
+    const d = doorOf(m, h), l = d && latchOf(h, d)
+    return d ? [...d.hinges.map((s) => vadd(s.o, vscale(s.n, 0.1))), ...(l ? [vadd(d.latch!.o, vscale(d.latch!.n, 0.2))] : [])] : []
+  }
   return (spotsOf(m, h) ?? []).map((s) => {
-    const k: Record<Hardware['kind'], [V3, number]> = { hinge: [s.n, 0.1], clasp: [s.a, h.size * 0.6], lock: [s.a, h.size * 0.6], hanger: [s.up, 0.25 + h.size / 2], chain: [s.up, 0.5], knob: [s.n, h.size * 0.8], handle: [s.n, Math.max(0.5, h.size * 0.25)], foot: [s.n[1] < 0.35 ? [0, -1, 0] : s.n, h.size / 2] }
-    return vadd(s.o, vscale(...k[h.kind]))
+    const k: Record<Exclude<Hardware['kind'], 'door'>, [V3, number]> = { hinge: [s.n, 0.1], clasp: [s.a, h.size * 0.6], lock: [s.a, h.size * 0.6], hanger: [s.up, 0.25 + h.size / 2], chain: [s.up, 0.5], knob: [s.n, h.size * 0.8], handle: [s.n, Math.max(0.5, h.size * 0.25)], foot: [s.n[1] < 0.35 ? [0, -1, 0] : s.n, h.size / 2] }
+    return vadd(s.o, vscale(...k[h.kind as Exclude<Hardware['kind'], 'door'>]))
   })
 }

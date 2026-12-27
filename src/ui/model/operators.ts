@@ -69,6 +69,7 @@ const FORM: Operator[] = [
   cmd('circle', 'Circle or polygon', 'Draw', 'Click the middle, then how wide; ↑ ↓ change the number of sides'),
   { id: 'guide', label: 'Guide line', group: 'Draw', edit: false, hint: 'A line only for lining things up', run: () => drawGuidesNow() },
   ...KINDS.map((k) => cmd(`hw-${k}`, HARDWARE[k].name, 'Hardware', HARDWARE[k].hint)),
+  cmd('door-swing', 'Open or close the lid or door', 'Hardware', 'Swing it, to see it open'),
   cmd('pull', 'Push/Pull', 'Form', 'Pull a face or a drawn area out to add, push it in to cut'),
   cmd('move', 'Move', 'Form', 'Moves what’s selected; X, Y, Z lock a direction'),
   cmd('rotate', 'Turn', 'Form'),

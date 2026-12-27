@@ -5,7 +5,7 @@ import { newell, rotateAbout, vadd, vcross, vdist, vdot, vmean, vnorm, vscale, v
 import { offsetPolygon } from '../geometry/offset'
 import { pointInPolygon } from '../geometry/polygon'
 import { combine, isClosed, NOT_READY, type BoolOp, type SolidError } from '../solid/boolean'
-import { keepHardware, spotsOf } from '../hardware/hardware'
+import { doorsOf, keepHardware, spotsOf } from '../hardware/hardware'
 import { solid } from '../solid/engine'
 import { splitHoles } from '../solid/splitHoles'
 import { stitch } from '../solid/stitch'
@@ -54,6 +54,7 @@ export function runFeature(m: Mesh, f: Feature, ctx: RunContext = {}): RunOut {
       case 'trim': return runTrim(m, f)
       case 'hardware': {
         const h = { ...f.item, id: f.key }
+        if (h.kind === 'door' && spotsOf(m, h) && doorsOf(m).some((d) => d.face === findFace(m, h.face)?.id)) return { error: 'This piece already opens.' }
         return spotsOf(m, h) ? { mesh: { ...m, hardware: [...(m.hardware ?? []), h] }, sel: [] } : { error: 'The face this was fixed to is gone. Delete this step and put it somewhere else.' }
       }
       case 'unhardware': return { mesh: { ...m, hardware: (m.hardware ?? []).filter((h) => !f.ids.includes(h.id)) }, sel: [] }

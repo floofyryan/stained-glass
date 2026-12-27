@@ -172,7 +172,7 @@ function readHardware(v: unknown): Hardware | null {
   const kind = KINDS.find((k) => k === v.kind), where = (['edge', 'corner', 'face'] as const).find((k) => k === v.at)
   if (!at || !n || !p || !kind || !where) return null
   const finish = (['brass', 'black', 'silver', 'copper'] as const).find((k) => k === v.finish) ?? 'brass'
-  return { id: v.id, kind, at: where, face: { id: v.face.id, at, n }, p, t: num(v.t, 0.5, 0, 1), size: num(v.size, 0.5, 0.05, 48), finish, count: Math.round(num(v.count, 1, 1, 12)), length: num(v.length, 6, 0.5, 240), ...(v.all === true ? { all: true } : {}), ...(v.upright === true ? { upright: true } : {}) }
+  return { id: v.id, kind, at: where, face: { id: v.face.id, at, n }, p, t: num(v.t, 0.5, 0, 1), size: num(v.size, 0.5, 0.05, 48), finish, count: Math.round(num(v.count, 1, 1, 12)), length: num(v.length, 6, 0.5, 240), ...(v.all === true ? { all: true } : {}), ...(v.upright === true ? { upright: true } : {}), ...(v.latch === 'clasp' || v.latch === 'lock' || v.latch === 'knob' ? { latch: v.latch } : {}) }
 }
 
 function readCurve(c: unknown, deep = 0): SketchCurve | null {

@@ -1,7 +1,7 @@
 /** What steps are called, and the settings of each that can be changed. */
 import type { Pt, SketchCurve } from '../model/types'
 import { formatFraction } from '../model/units'
-import { FINISHES, HARDWARE, hardwareName } from '../hardware/hardware'
+import { FINISHES, HARDWARE, HINGED, hardwareName, hingedOn, isLid } from '../hardware/hardware'
 import { isClosedCurve } from './curves'
 import type { Feature, RunResult, SolidOp } from './types'
 
@@ -81,10 +81,14 @@ export function fieldsOf(f: Feature): Field[] {
     case 'hardware': {
       const h = f.item
       return [
+        ...(h.kind === 'door' ? [
+          { key: 'side', label: 'Hinged at the', type: 'choice', value: hingedOn(h), options: isLid(h) ? [['top', h.face.n[1] > 0 ? 'back' : 'front'], ['bottom', h.face.n[1] > 0 ? 'front' : 'back'], ['left', 'left'], ['right', 'right']] : [['left', 'left'], ['right', 'right'], ['top', 'top'], ['bottom', 'bottom']] } as Field,
+          { key: 'latch', label: 'Kept shut by', type: 'choice', value: h.latch ?? 'none', options: [['clasp', 'a clasp'], ['lock', 'a lock'], ['knob', 'just a knob'], ['none', 'nothing']] } as Field,
+        ] : []),
         { key: 'size', label: HARDWARE[h.kind].sizeName, type: 'in', value: h.size, min: 0.1 },
         ...(h.kind === 'chain' ? [{ key: 'length', label: 'Chain length', type: 'in', value: h.length, min: 0.5 } as Field] : []),
-        ...(h.at === 'edge' ? [{ key: 'count', label: 'How many', type: 'num', value: h.count, min: 1, max: 12, step: 1 } as Field] : []),
-        ...(h.at === 'edge' && h.count === 1 ? [{ key: 'along', label: 'Along edge %', type: 'num', value: Math.round(h.t * 100), min: 0, max: 100, step: 5 } as Field] : []),
+        ...(h.at === 'edge' ? [{ key: 'count', label: h.kind === 'door' ? 'Hinges' : 'How many', type: 'num', value: h.count, min: 1, max: 12, step: 1 } as Field] : []),
+        ...(h.at === 'edge' && h.count === 1 && h.kind !== 'door' ? [{ key: 'along', label: 'Along edge %', type: 'num', value: Math.round(h.t * 100), min: 0, max: 100, step: 5 } as Field] : []),
         ...(h.at === 'corner' ? [{ key: 'all', label: h.kind === 'chain' ? 'From every corner to one ring' : 'Every corner at this height', type: 'check', value: !!h.all } as Field] : []),
         ...(h.at === 'face' ? [{ key: 'x', label: 'Across', type: 'in', value: h.p.x, min: -500 } as Field, { key: 'y', label: 'Up', type: 'in', value: h.p.y, min: -500 } as Field] : []),
         ...(h.kind === 'handle' ? [{ key: 'upright', label: 'Upright', type: 'check', value: !!h.upright } as Field] : []),
@@ -134,6 +138,8 @@ export function setField(f: Feature, key: string, v: number | string | boolean):
   }
   if (f.kind === 'hardware') {
     const h = f.item
+    if (key === 'side') return { ...f, item: { ...h, p: HINGED[v as keyof typeof HINGED] } }
+    if (key === 'latch') return { ...f, item: { ...h, latch: v === 'none' ? undefined : (v as 'clasp') } }
     if (key === 'along') return { ...f, item: { ...h, t: Math.max(0, Math.min(1, n / 100)) } }
     if (key === 'x' || key === 'y') return { ...f, item: { ...h, p: { ...h.p, [key]: n } } }
     return { ...f, item: { ...h, [key]: key === 'finish' || typeof v === 'boolean' ? v : key === 'count' ? Math.round(n) : n } }

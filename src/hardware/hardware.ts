@@ -12,6 +12,7 @@ import { formatFraction } from '../model/units'
 
 type Info = { name: string; many: string; where: Hardware['at'][]; size: number; sizeName: string; hint: string }
 export const HARDWARE: Record<HardwareKind, Info> = {
+  door: { name: 'Lid or door', many: 'Lids and doors', where: ['face'], size: 1.5, sizeName: 'Hinge length', hint: 'Makes a piece of glass open, with hinges and a clasp' },
   hanger: { name: 'Hanging ring', many: 'Hanging rings', where: ['corner', 'edge'], size: 0.5, sizeName: 'Ring across', hint: 'A loop to hang it by, on an edge or a corner' },
   chain: { name: 'Hanging chain', many: 'Hanging chains', where: ['corner', 'edge'], size: 0.375, sizeName: 'Link width', hint: 'A ring with chain going straight up from it' },
   hinge: { name: 'Hinge', many: 'Hinges', where: ['edge'], size: 1.5, sizeName: 'Length', hint: 'Joins a lid or door along an edge' },
@@ -25,7 +26,10 @@ export const KINDS = Object.keys(HARDWARE) as HardwareKind[]
 export const FINISHES: Record<HardwareFinish, [string, string]> = { brass: ['Brass', '#c69a3f'], black: ['Black', '#3a3a3c'], silver: ['Silver', '#b9bfc4'], copper: ['Copper', '#b86a43'] }
 
 const inch = (x: number) => `${formatFraction(x, 16)}"`
+/** A lid lies on top (or underneath); a door stands. */
+export const isLid = (h: Pick<Hardware, 'face'>) => Math.abs(h.face.n[1]) > 0.7
 export const hardwareName = (h: Hardware) => {
+  if (h.kind === 'door') return isLid(h) ? 'Lid' : 'Door'
   const i = HARDWARE[h.kind]
   return h.at === 'edge' && h.count > 1 ? `${h.count} ${i.many.toLowerCase()}` : i.name
 }
@@ -67,11 +71,84 @@ const into = (m: Mesh, f: MeshFace, p: V3, q: V3): V3 => {
   return vnorm(vcross(newell(faceVerts(m, f)), d))
 }
 
+// ---- lids and doors -------------------------------------------------------------
+
+type Side = { p: V3; q: V3; /** the face over this side, part way along */ next: (t: number) => MeshFace | null }
+/** A face's straight sides: corners in the middle of a straight run (where something else meets it) don't count. */
+function sidesOf(m: Mesh, f: MeshFace): Side[] {
+  const n = f.loop.length, at = (i: number) => m.verts[f.loop[(i + n) % n]]
+  const turns = f.loop.map((_, i) => i).filter((i) => Math.hypot(...vcross(vnorm(vsub(at(i), at(i - 1))), vnorm(vsub(at(i + 1), at(i))))) > 1e-4)
+  const E = edges(m)
+  return turns.map((i, k) => {
+    const j = turns[(k + 1) % turns.length] + (k + 1 === turns.length ? n : 0)
+    const p = at(i), q = at(j)
+    return { p, q, next: (t) => {
+      const d = t * vdist(p, q)
+      let s = i
+      while (s < j - 1 && vdist(p, at(s + 1)) < d) s++
+      const g = E.get(edgeKey(f.loop[s % n], f.loop[(s + 1) % n]))?.faces.map((x) => m.faces[x]).find((x) => x !== f)
+      return g && !g.open ? g : null
+    } }
+  })
+}
+function sideSpot(m: Mesh, nf: V3, s: Side, t: number): Spot {
+  const u = vnorm(vsub(s.q, s.p)), g = s.next(t), nb = g ? newell(faceVerts(m, g)) : nf
+  const n = vnorm(vadd(nf, nb))
+  return { o: vlerp(s.p, s.q, t), u, n, a: vcross(nf, u), b: g ? vcross(nb, vscale(u, -1)) : null, na: nf, nb, up: n }
+}
+/** Where a side is hinged: 0 to 1 across and up the face. */
+export const HINGED: Record<'left' | 'right' | 'top' | 'bottom', Pt> = { left: { x: 0, y: 0.5 }, right: { x: 1, y: 0.5 }, top: { x: 0.5, y: 1 }, bottom: { x: 0.5, y: 0 } }
+export const hingedOn = (h: Pick<Hardware, 'p'>) => (Object.keys(HINGED) as (keyof typeof HINGED)[]).reduce((a, b) => (Math.hypot(HINGED[b].x - h.p.x, HINGED[b].y - h.p.y) < Math.hypot(HINGED[a].x - h.p.x, HINGED[a].y - h.p.y) - 1e-6 ? b : a))
+
+export type Turn = { o: V3; u: V3 }
+/** The hinges of a lid or door, what holds it shut (a: into the glass that opens), and the line it swings about. */
+export function doorOf(m: Mesh, h: Hardware): { face: string; hinges: Spot[]; latch: Spot | null; turn: Turn } | null {
+  const f = findFace(m, h.face)
+  if (!f || f.open) return null
+  const nf = newell(faceVerts(m, f)), { of } = spread(m, f)
+  const sides = sidesOf(m, f)
+  if (sides.length < 3) return null
+  const mid = (s: Side) => vlerp(s.p, s.q, 0.5)
+  const far = (s: Side) => { const p = of(mid(s)); return Math.hypot(p.x - h.p.x, p.y - h.p.y) }
+  const side = sides.reduce((a, b) => (far(b) < far(a) - 1e-9 ? b : a))
+  const hinges = Array.from({ length: h.count }, (_, i) => sideSpot(m, nf, side, h.count > 1 ? 0.2 + (0.6 * i) / (h.count - 1) : 0.5))
+  const { a, u } = hinges[0], o = mid(side)
+  // opposite: furthest from the hinges, then nearest the middle
+  const reach = (s: Side) => vdot(vsub(mid(s), o), a) - 0.01 * Math.abs(vdot(vsub(mid(s), o), u))
+  const over = sides.reduce((x, y) => (reach(y) > reach(x) + 1e-9 ? y : x))
+  let latch: Spot | null = null
+  if (h.latch) {
+    latch = sideSpot(m, nf, over, 0.5)
+    if (h.latch === 'knob') latch = { ...latch, o: vadd(latch.o, vscale(latch.a, Math.min(0.75, reach(over) / 4))), n: nf }
+  }
+  // turning by a positive angle swings it out
+  return { face: f.id, hinges, latch, turn: { o, u: vdot(vcross(u, a), nf) > 0 ? u : vscale(u, -1) } }
+}
+/** The latch as a piece of its own. */
+export function latchOf(h: Hardware, d: { latch: Spot | null }): Hardware | null {
+  return h.latch && d.latch ? { ...h, kind: h.latch, at: h.latch === 'knob' ? 'face' : 'edge', count: 1, size: HARDWARE[h.latch].size } : null
+}
+/** A new lid or door on a face: hinged at the back or the left if there's glass there to fix it to. */
+export function newDoor(m: Mesh, f: MeshFace, finish: HardwareFinish): Omit<Hardware, 'id'> {
+  const lid = isLid({ face: refFace(m, f) })
+  const base = { kind: 'door' as const, at: 'edge' as const, face: refFace(m, f), t: 0.5, finish, count: 2, length: 6, latch: 'clasp' as const, size: 1.5 }
+  const { of } = spread(m, f)
+  const sides = sidesOf(m, f)
+  const pick = (way: keyof typeof HINGED) => sides.reduce((a, b) => { const d = (s: Side) => { const p = of(vlerp(s.p, s.q, 0.5)); return Math.hypot(p.x - HINGED[way].x, p.y - HINGED[way].y) }; return d(b) < d(a) - 1e-9 ? b : a })
+  const ways: (keyof typeof HINGED)[] = lid ? ['top', 'left', 'right', 'bottom'] : ['left', 'right', 'top', 'bottom']
+  const way = ways.find((w) => pick(w).next(0.5)) ?? ways[0]
+  const side = pick(way)
+  return { ...base, p: HINGED[way], size: Math.max(0.375, Math.min(1.5, Math.round(vdist(side.p, side.q) * 0.3 * 8) / 8)) }
+}
+/** Faces that open. */
+export const doorsOf = (m: Mesh) => (m.hardware ?? []).flatMap((h) => { const d = h.kind === 'door' ? doorOf(m, h) : null; return d ? [{ h, ...d }] : [] })
+
 /** Every place a piece of hardware goes, or null if its edge, corner or face is no longer there. */
 export function spotsOf(m: Mesh, h: Hardware): Spot[] | null {
   const f = findFace(m, h.face)
   if (!f) return null
   const nf = newell(faceVerts(m, f))
+  if (h.kind === 'door') return doorOf(m, h)?.hinges ?? null
   if (h.at === 'face') {
     const fr = faceFrame(m, f)
     const [u, v] = h.upright ? [fr.v, fr.u] : [fr.u, fr.v]
@@ -151,7 +228,13 @@ export function keepHardware(was: Mesh, now: Mesh): Mesh {
 /** The parts to buy, alike ones counted together. */
 export function hardwareList(m: Mesh): { name: string; detail: string; count: number }[] {
   const out = new Map<string, { name: string; detail: string; count: number }>()
-  for (const h of m.hardware ?? []) {
+  const all = (m.hardware ?? []).flatMap((h): Hardware[] => {
+    const d = h.kind === 'door' ? doorOf(m, h) : null
+    if (!d) return [h]
+    const l = latchOf(h, d)
+    return [{ ...h, kind: 'hinge' }, ...(l ? [l] : [])]
+  })
+  for (const h of all) {
     const spots = spotsOf(m, h), n = spots?.length ?? 0
     if (!spots || !n) continue
     const detail = hardwareDetail({ ...h, length: Math.max(h.kind === 'chain' ? spots[0].to ?? 0 : 0, h.length) }), key = `${h.kind} ${detail}`

@@ -66,7 +66,8 @@ export type ObjectKind = 'box' | 'lantern' | 'lampshade' | 'pyramid' | 'terrariu
 export type MeshFace = { id: string; loop: number[]; name?: string; open?: boolean; body?: string }
 /** A polygon mesh in inches, y up. seams: edges ("a-b", smaller index first) never folded in the pattern. Two faces lying flush in one plane are a deliberate glass cut: operations tidy away any they make by accident. */
 export type Mesh = { verts: V3[]; faces: MeshFace[]; seams?: string[]; bodies?: Body[]; /** shapes drawn on faces or the floor */ sketches?: Sketch[]; /** hinges, hangers and other metal parts */ hardware?: Hardware[] }
-export type HardwareKind = 'hanger' | 'chain' | 'hinge' | 'clasp' | 'lock' | 'knob' | 'handle' | 'foot'
+/** door: a piece of glass that opens, with its hinges and what holds it shut */
+export type HardwareKind = 'door' | 'hanger' | 'chain' | 'hinge' | 'clasp' | 'lock' | 'knob' | 'handle' | 'foot'
 export type HardwareFinish = 'brass' | 'black' | 'silver' | 'copper'
 /**
  * p: where on its face. For a face, inches from its middle; for an edge or a
@@ -88,6 +89,8 @@ export type Hardware = {
   length: number
   /** at every corner of the part at the same height */
   all?: boolean
+  /** what holds a lid or door shut (nothing, if absent) */
+  latch?: 'clasp' | 'lock' | 'knob'
   /** a handle that runs up the face */
   upright?: boolean
 }

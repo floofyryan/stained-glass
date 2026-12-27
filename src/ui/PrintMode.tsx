@@ -9,7 +9,8 @@ import { leadWidth } from './glassLayers'
 import { InchInput } from './InchInput'
 import { panelOf } from '../geometry/outline'
 import { hosted, saveFileOrWarn } from './save'
-import { hardwareList } from '../hardware/hardware'
+import { faceLabel } from '../mesh/mesh'
+import { doorsOf, hardwareList, isLid } from '../hardware/hardware'
 import { hangerSpots } from '../hardware/panel'
 import { angleGroups, jointTotals, objectJoints, seamTags } from '../geometry/assembly'
 import { fmtIn } from '../model/units'
@@ -63,8 +64,8 @@ export function PrintMode() {
       const tot = jointTotals(object)
       const seams = objectJoints(object)
         .filter((j) => j.kind === 'seam')
-        .map((j) => ({ label: j.label!, a: object.faces[j.a].name, b: object.faces[j.b!].name, length: j.length, angle: j.angle }))
-      out.push(...assemblyPages({ name: project.name, panels: object.faces.length, joints: tot.joints, jointLength: tot.jointLength, angles: angleGroups(object), seams, hardware: object.params.mesh ? hardwareList(object.params.mesh) : [] }, spec, (v) => fmtIn(v, 16)))
+        .map((j) => ({ label: j.label!, a: object.faces[j.a].name, b: object.faces[j.b!].name, length: j.length, angle: j.angle, opens: j.opens }))
+      out.push(...assemblyPages({ name: project.name, panels: object.faces.length, joints: tot.joints, jointLength: tot.jointLength, angles: angleGroups(object), seams, doors: object.params.mesh ? doorsOf(object.params.mesh).map((d) => ({ name: isLid(d.h) ? 'Lid' : 'Door', face: faceLabel(object.params.mesh!.faces.find((f) => f.id === d.face)!) })) : [], hardware: object.params.mesh ? hardwareList(object.params.mesh) : [] }, spec, (v) => fmtIn(v, 16)))
     }
     return out
   }, [pattern, src, o, spec, withPattern, withTemplates, project.name, object, withAssembly])

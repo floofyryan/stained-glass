@@ -10,7 +10,7 @@ import { samePlane, to2, to3 } from '../../features/frame'
 import { bodyId, bodyIds, refFace } from '../../features/refs'
 import type { Feature, FeatureBody, FeatureOf, RegionRef } from '../../features/types'
 import { pointInPolygon } from '../../geometry/polygon'
-import { edgeEnds, edges, faceArea, faceCentre, faceLabel, faceVerts } from '../../mesh/mesh'
+import { edgeEnds, edges, meshBounds, faceArea, faceCentre, faceLabel, faceVerts } from '../../mesh/mesh'
 import { noSel, selFrom } from '../../mesh/ops'
 import { newell, vadd, vcross, vdist, vdot, vlerp, vmean, vnorm, vscale, vsub } from '../../mesh/v3'
 import type { Frame, Hardware, HardwareKind, Mesh, MeshFace, Pt, Sketch, SketchCurve, V3 } from '../../model/types'
@@ -19,10 +19,10 @@ import { currentMesh, repeatLast, useModel, type EditTool, type Filter, type Sel
 import { begin, cancel, change, closeCard, confirm, make, typeKey } from '../../store/session'
 import { useStore } from '../../store/store'
 import type { ViewCtx, ViewTool } from '../viewport/types'
-import { HARDWARE, hardwareName, onCorner, onEdge, onFace, spotsOf } from '../../hardware/hardware'
+import { doorsOf, HARDWARE, hardwareName, newDoor, onCorner, onEdge, onFace, spotsOf } from '../../hardware/hardware'
 import { hardwareMiddles } from '../../hardware/shapes'
 import { hideFaces, makeEditTool, revealAll } from './editTool'
-import { bevelEdges, combineParts, facesChosen, pickDrawn, pickHardware, remove, selectBody } from './formOps'
+import { bevelEdges, combineParts, facesChosen, pickDrawn, makeDoor, pickHardware, remove, resized, resizeWhole, selectBody, swingDoor } from './formOps'
 import { commandFor } from './keymap'
 import { opById, setGuides } from './operators'
 import { drawnRegions, facePlane, ippAt, neatStep, onPlane, openPlane, pickCurve, pickRegion, segDist, snapTo, type Plane, type ShownRegion, type Snap } from './tools/plane'
@@ -107,6 +107,10 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
   let sizes: { w?: number; h?: number; dia?: number; bulge?: number } = {}
   /** the last thing drawn on the face, picked when you finish */
   let drew: string | null = null
+  /** the arrows that change the whole shape's size, and the drag on one */
+  let ends3: { axis: number; end: -1 | 1; at: Pt; dir: Pt }[] = []
+  let sizePills: { axis: number; x: number; y: number; w: number }[] = []
+  let sizing: { axis: number; end: -1 | 1; q0: Pt; base: Mesh; was: number; now: number; px: Pt; every: boolean } | null = null
   let fitting: { item: Omit<Hardware, 'id'>; mark: V3[] } | null = null
   let trimming: { sketch: Sketch; at: Pt; gone: Pt[] } | null = null
   // measuring and joining
@@ -753,6 +757,12 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
       }
       case 'frame': case 'fit': case 'front': case 'side': case 'top': case 'ortho': case 'undo': case 'redo': return false
     }
+    if (id === 'door-swing') {
+      const all = doorsOf(m), d = all.find((x) => x.h.id === s.hw || s.sel.faces.includes(x.face)) ?? (all.length === 1 ? all[0] : null)
+      if (d) swingDoor(d.h.id)
+      else toast(all.length ? 'Pick the lid or door first.' : 'Nothing opens yet. Click a piece of glass and press “Make it a lid” or “Make it a door”.')
+      return true
+    }
     if (id.startsWith('hw-')) return startHardware(ctx, m, id.slice(3) as HardwareKind), true
     const o = opById(id)
     if (!o) return false
@@ -839,6 +849,97 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
     const i = glass.find((x) => x === base.pickFace(ctx, q)) ?? glass.find((x) => ctx.faces[x]?.facing) ?? glass[0]
     return i === undefined ? null : m.faces[i]
   }
+  // ---- the whole shape's size ---------------------------------------------------
+
+  /** The size arrow under the pointer. */
+  const endAt = () => ends3.find((e) => Math.hypot(q.x - e.at.x, q.y - e.at.y) < 11)
+  function startSize(ctx: ViewCtx, e: (typeof ends3)[number]) {
+    const m = currentMesh()!
+    const b = meshBounds(m)
+    const a = [...b.centre] as V3, z = [...b.centre] as V3
+    a[e.axis] = b.min[e.axis]
+    z[e.axis] = b.max[e.axis]
+    const A = ctx.toScreen(a), Z = ctx.toScreen(z), was = b.max[e.axis] - b.min[e.axis]
+    // how far on screen an inch that way is
+    sizing = { axis: e.axis, end: e.end, q0: q, base: m, was, now: was, px: { x: ((Z.x - A.x) / was) * e.end, y: ((Z.y - A.y) / was) * e.end }, every: false }
+    md().set({ hints: [['Drag', 'change the size'], ['Shift', 'all sizes together'], ['Ctrl', 'finer'], ['Esc', 'cancel']], sel: noSel(), body: null })
+  }
+  function followSize(shift: boolean, ctrl: boolean) {
+    if (!sizing) return
+    const { px, q0, was } = sizing
+    const d = ((q.x - q0.x) * px.x + (q.y - q0.y) * px.y) / (px.x ** 2 + px.y ** 2)
+    const step = ctrl ? 1 / 16 : 1 / 4
+    const now = Math.abs(d) < step / 2 ? was : Math.max(0.25, Math.round((was + d) / step) * step)
+    if (now === sizing.now && shift === sizing.every) return
+    sizing.now = now
+    sizing.every = shift
+    md().set({ preview: now === was ? null : resized(sizing.base, sizing.axis, now, sizing.end, shift) })
+  }
+  function endSize(keep: boolean) {
+    const s = sizing
+    sizing = null
+    md().set({ preview: null, hints: [], status: '' })
+    if (s && keep && s.now !== s.was) resizeWhole(s.axis, s.now, s.end, s.every)
+  }
+  /** Width, height and depth beside the shape, with an arrow at each end to drag. */
+  function drawSizes(g: CanvasRenderingContext2D, ctx: ViewCtx, m: Mesh) {
+    ends3 = []
+    sizePills = []
+    const b = meshBounds(m), dpr = ctx.dpr
+    const mid = ctx.toScreen(b.centre)
+    for (const axis of [0, 1, 2]) {
+      const [j, k] = [0, 1, 2].filter((i) => i !== axis)
+      if (b.max[axis] - b.min[axis] < 1e-6) continue
+      // of the four edges of its box that run this way, the one furthest down (or to the right, for the height)
+      const all = [0, 1, 2, 3].map((c) => {
+        const at = (v: number) => { const p: V3 = [0, 0, 0]; p[axis] = v; p[j] = c & 1 ? b.max[j] : b.min[j]; p[k] = c & 2 ? b.max[k] : b.min[k]; return ctx.toScreen(p) }
+        return [at(b.min[axis]), at(b.max[axis])] as const
+      })
+      const score = ([p, r]: (typeof all)[number]) => (axis === 1 ? p.x + r.x + (p.y + r.y) * 0.01 : p.y + r.y)
+      const [p, r] = all.reduce((x, y) => (score(y) > score(x) + 1e-6 ? y : x))
+      const L = Math.hypot(r.x - p.x, r.y - p.y)
+      // end-on from here: there's nothing to drag along
+      if (L < 34) continue
+      const d = { x: (r.x - p.x) / L, y: (r.y - p.y) / L }
+      let n = { x: -d.y, y: d.x }
+      if ((p.x + r.x) / 2 * n.x + (p.y + r.y) / 2 * n.y < mid.x * n.x + mid.y * n.y) n = { x: -n.x, y: -n.y }
+      const out = 24, A = { x: p.x + n.x * out, y: p.y + n.y * out }, Z = { x: r.x + n.x * out, y: r.y + n.y * out }
+      const busy = sizing?.axis === axis
+      const line = (a: Pt, z: Pt, col: string, w: number) => {
+        g.strokeStyle = col
+        g.lineWidth = w * dpr
+        g.beginPath()
+        g.moveTo(a.x * dpr, a.y * dpr)
+        g.lineTo(z.x * dpr, z.y * dpr)
+        g.stroke()
+      }
+      for (const [c, e] of [[p, A], [r, Z]] as const) line({ x: c.x + n.x * 6, y: c.y + n.y * 6 }, e, 'rgba(60,90,130,0.35)', 1)
+      line(A, Z, busy ? LINE : 'rgba(31,111,208,0.55)', busy ? 2 : 1.3)
+      for (const end of [-1, 1] as const) {
+        // the bottom stays on the floor
+        if (axis === 1 && end < 0) continue
+        const at = end < 0 ? A : Z, u = { x: d.x * end, y: d.y * end }
+        const e = { axis, end, at: { x: at.x + u.x * 2, y: at.y + u.y * 2 }, dir: u }
+        ends3.push(e)
+        const hot = (busy && sizing!.end === end) || (!sizing && Math.hypot(q.x - e.at.x, q.y - e.at.y) < 11)
+        const s = hot ? 10 : 8
+        g.beginPath()
+        g.moveTo((at.x + u.x * s) * dpr, (at.y + u.y * s) * dpr)
+        g.lineTo((at.x - u.x * 3 - u.y * s * 0.75) * dpr, (at.y - u.y * 3 + u.x * s * 0.75) * dpr)
+        g.lineTo((at.x - u.x * 3 + u.y * s * 0.75) * dpr, (at.y - u.y * 3 - u.x * s * 0.75) * dpr)
+        g.closePath()
+        g.lineWidth = 3 * dpr
+        g.strokeStyle = '#fff'
+        g.stroke()
+        g.fillStyle = hot ? '#3d9bff' : LINE
+        g.fill()
+      }
+      const x = (A.x + Z.x) / 2, y = (A.y + Z.y) / 2, text = fmt(b.max[axis] - b.min[axis])
+      tag(g, text, x * dpr, y * dpr, dpr)
+      sizePills.push({ axis, x, y, w: g.measureText(text).width / dpr + 14 })
+    }
+  }
+
   /** Where the piece being placed would go. */
   function aimHardware(ctx: ViewCtx, m: Mesh) {
     fitting = null
@@ -857,6 +958,7 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
     } else if (where.includes('face')) {
       const i = base.pickFace(ctx, q)
       if (i === null || !m.faces[i] || m.faces[i].open) return
+      if (kind === 'door') return void (fitting = { item: newDoor(m, m.faces[i], finishUsed()), mark: faceVerts(m, m.faces[i]) })
       plane = facePlane(m, i)
       const s = snapTo(ctx, m, plane.frame, q, {})
       if (s) fitting = { item: newHardware(kind, onFace(m, m.faces[i], to3(plane.frame, s.p))), mark: faceVerts(m, m.faces[i]) }
@@ -867,11 +969,17 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
     fitting = null
     md().set({ tool: 'select', shelfTool: 'select', hints: [], status: '', session: null })
     if (keys.length) pickHardware(keys[keys.length - 1])
+    if (keys.length && items[0].kind === 'door') swingDoor(keys[0])
   }
   /** Put it on the edges, corners or face selected, or wait for a click. */
   function startHardware(ctx: ViewCtx, m: Mesh, kind: HardwareKind) {
     const s = md(), where = HARDWARE[kind].where
     md().set({ hwKind: kind })
+    if (kind === 'door') {
+      if (makeDoor(finishUsed())) return
+      pickTool('hardware')
+      return md().set({ hints: [['Click', 'the piece of glass that opens'], ['Esc', 'stop']] })
+    }
     const on = (f: MeshFace | null, get: (f: MeshFace) => Pick<Hardware, 'at' | 'face' | 'p' | 't'>) => (f ? [newHardware(kind, get(f))] : [])
     let items: Omit<Hardware, 'id'>[] = []
     if (s.selectMode === 'edge' && where.includes('edge')) items = s.sel.edges.flatMap((k) => on(holder(ctx, m, edges(m).get(k)?.faces ?? []), (f) => onEdge(m, f, k, 0.5)))
@@ -908,6 +1016,8 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
     cursor: () => {
       const t = md().tool
       if (lead) return 'ns-resize'
+      const e3 = sizing ? ends3.find((x) => x.axis === sizing!.axis) : endAt()
+      if (e3) return Math.abs(e3.dir.x) > 2 * Math.abs(e3.dir.y) ? 'ew-resize' : Math.abs(e3.dir.y) > 2 * Math.abs(e3.dir.x) ? 'ns-resize' : e3.dir.x * e3.dir.y > 0 ? 'nwse-resize' : 'nesw-resize'
       if (DRAWS.includes(t) || t === 'measure') return 'crosshair'
       if (t === 'sketch' || t === 'trim' || t === 'hardware') return 'pointer'
       if (arrow && segDist(q, arrow.a, arrow.b) < 9) return 'ns-resize'
@@ -968,6 +1078,16 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
         return true
       }
       if (base.busy()) return base.down?.(p, ctx) ?? false
+      if (sizing) return endSize(false), true
+      if (p.button === 0 && !p.alt) {
+        const e = endAt()
+        if (e) return closeCard(), startSize(ctx, e), true
+        const s = sizePills.find((x) => Math.abs(q.x - x.x) < x.w / 2 && Math.abs(q.y - x.y) < 10)
+        if (s) {
+          press = { q, what: 'pill', run: () => md().set({ popup: { kind: 'size', x: s.x, y: s.y, axis: s.axis } }) }
+          return true
+        }
+      }
       if (p.button === 2 && start) return stopDrawing(), true
       if (p.button !== 0 || p.alt) return p.button === 2 && p.shift ? (base.down?.(p, ctx) ?? false) : false
       // a length on the selection: type a new one
@@ -1105,6 +1225,7 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
         return true
       }
       if (base.busy()) return base.move?.(p, ctx, dragging) ?? false
+      if (sizing) return followSize(p.shift, p.ctrl), true
       if (DRAWS.includes(t)) {
         // Shift holds the plane you're on
         if (!drawing()) held = p.shift ? (held ?? plane) : null
@@ -1159,6 +1280,7 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
         return true
       }
       if (base.busy()) return base.up?.(p, ctx) ?? false
+      if (sizing) return endSize(true), true
       const was = press
       press = null
       if (DRAWS.includes(md().tool)) {
@@ -1230,6 +1352,7 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
         }
         return true
       }
+      if (sizing) return k === 'Escape' && endSize(false), true
       if (base.busy()) return base.key?.(e, ctx) ?? false
       if (DRAWS.includes(md().tool) && drawKey(e, ctx, m)) return true
       if (k === 'Escape') {
@@ -1335,6 +1458,10 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
         }
       }
       base.draw?.(g, ctx)
+      ends3 = []
+      sizePills = []
+      // with a card open there's something else to look at
+      if (sizing || (t === 'select' && m.faces.length && !lead && !session && !s.sketch && !s.hw && !s.points && !s.popup && nothing() && !press && !base.busy() && !Object.values(s.ajar).some((x) => x > 0))) drawSizes(g, ctx, m)
 
       // drawings
       if (hoverRegion && drawnRegions(m).includes(hoverRegion) && seen(hoverRegion.frame) && !lead && !session?.live) fillRegion(hoverRegion, 'rgba(61,127,214,0.28)')

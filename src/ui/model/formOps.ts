@@ -5,17 +5,18 @@
 import { featureName } from '../../features/describe'
 import { bodyId, bodyIds, bodyName, refEdge, refFace } from '../../features/refs'
 import { curvePoints, isClosedCurve, mirrorCurve } from '../../features/curves'
-import { facesInPlane, refRegion, segmentsIn } from '../../features/regions'
+import { facesInPlane, findRegion, refRegion, segmentsIn } from '../../features/regions'
 import { faceFrame, to2, to3 } from '../../features/frame'
 import { pointInPolygon } from '../../geometry/polygon'
 import { drawnRegions } from './tools/plane'
 import type { FeatureBody, RegionRef } from '../../features/types'
+import { doorsOf, newDoor } from '../../hardware/hardware'
 import { basisIdx } from '../../geometry/object3d'
 import { edgeEnds, edges, faceVerts, meshBounds } from '../../mesh/mesh'
-import { edgesOfVerts, moveVerts, noSel, selFrom } from '../../mesh/ops'
+import { edgesOfVerts, moveVerts, resizeMesh, noSel, selFrom } from '../../mesh/ops'
 import { newell, vadd, vdist, vdot, vnorm, vscale, vsub } from '../../mesh/v3'
-import type { LeadLine, Mesh, Pt, Sketch, SketchCurve, V3 } from '../../model/types'
-import { commitMesh, currentMesh, useModel } from '../../store/model'
+import type { HardwareFinish, LeadLine, Mesh, Pt, Sketch, SketchCurve, V3 } from '../../model/types'
+import { commitMesh, currentMesh, runOp, useModel } from '../../store/model'
 import { begin, make, openStep } from '../../store/session'
 import { newLineId, useStore } from '../../store/store'
 
@@ -43,6 +44,49 @@ export function pickHardware(id: string) {
   md().set({ sel: noSel(), body: null, session: null })
   if (step) openStep(step.id)
   md().set({ hw: id })
+}
+
+/** Swing a lid or door open, or shut. */
+export function swingDoor(id: string) {
+  const from = md().ajar[id] ?? 0, to = from > 50 ? 0 : 105
+  const t0 = performance.now()
+  if (md().sel.verts.length) pickHardware(id)
+  const step = () => {
+    const t = Math.min(1, (performance.now() - t0) / 420), k = t * t * (3 - 2 * t)
+    md().set({ ajar: { ...md().ajar, [id]: from + (to - from) * k } })
+    if (t < 1) requestAnimationFrame(step)
+  }
+  step()
+}
+/** Make the piece of glass picked open: hinges on one side, a clasp on the other. An area drawn on a face is cut out first. */
+export function makeDoor(finish: HardwareFinish): boolean {
+  const s = md()
+  let m = currentMesh()
+  if (!m) return false
+  let face = s.selectMode === 'face' && s.body === null && s.sel.faces.length === 1 ? m.faces.find((f) => f.id === s.sel.faces[0]) : undefined
+  if (s.regions.length === 1) {
+    const r = findRegion(m, s.regions[0])
+    if ('error' in r) return toast(r.error), true
+    const at = to3(r.frame, r.at)
+    const under = (x: Mesh) => x.faces.find((f) => {
+      const fr = faceFrame(x, f)
+      return vdot(fr.n, r.frame.n) > 1 - 1e-6 && Math.abs(vdot(vsub(at, fr.o), fr.n)) < 2e-3 && pointInPolygon(to2(fr, at), faceVerts(x, f).map((p) => to2(fr, p)))
+    })
+    const whole = under(m)
+    if (!whole || whole.open) return toast('Draw the door on a face with glass.'), true
+    if (!make({ kind: 'imprint', regions: s.regions, sketches: [], as: 'cut' })) return true
+    m = currentMesh()!
+    face = under(m)
+  }
+  if (!face) return false
+  if (face.open) return toast('There’s no glass there. Put the glass back first.'), true
+  const had = doorsOf(m).find((d) => d.face === face!.id)
+  if (had) return pickHardware(had.h.id), true
+  if (!make({ kind: 'hardware', item: newDoor(m, face, finish) })) return true
+  const id = md().session!.feature.key
+  pickHardware(id)
+  swingDoor(id)
+  return true
 }
 
 export function selectBody(id: string | null) {
@@ -288,4 +332,18 @@ export function setLength(key: string, len: number, end: 'a' | 'b' | 'both') {
 export const wholeSize = (m: Mesh) => {
   const b = meshBounds(m)
   return [0, 1, 2].map((k) => b.max[k] - b.min[k])
+}
+
+/** The whole shape with one size changed. end: which end moves (-1, 1), or 0 to keep its middle (and its floor). every: the other sizes go with it. */
+export function resized(m: Mesh, axis: number, v: number, end: -1 | 0 | 1, every = false): Mesh {
+  const b = meshBounds(m), was = b.max[axis] - b.min[axis]
+  if (!(was > 1e-6) || !(v > 0)) return m
+  const k = v / was
+  const { mesh } = resizeMesh(m, b, [0, 1, 2].map((i) => (every || i === axis ? k : 1)) as V3)
+  // slide it back so the other end stays where it was
+  const now = meshBounds(mesh), shift = end === 0 ? 0 : end > 0 ? b.min[axis] - now.min[axis] : b.max[axis] - now.max[axis]
+  return Math.abs(shift) < 1e-9 ? mesh : { ...mesh, verts: mesh.verts.map((p) => p.map((x, i) => (i === axis ? x + shift : x)) as V3) }
+}
+export function resizeWhole(axis: number, v: number, end: -1 | 0 | 1, every = false) {
+  runOp('Resize', (m) => ({ mesh: resized(m, axis, v, end, every), sel: noSel() }), undefined, 'stretch')
 }

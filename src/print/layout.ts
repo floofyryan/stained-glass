@@ -487,7 +487,8 @@ export type AssemblyInfo = {
   joints: number
   jointLength: number
   angles: { angle: number; count: number }[]
-  seams: { label: string; a: string; b: string; length: number; angle: number | null }[]
+  seams: { label: string; a: string; b: string; length: number; angle: number | null; opens?: boolean }[]
+  doors?: { name: string; face: string }[]
   hardware?: { name: string; detail: string; count: number }[]
 }
 
@@ -523,6 +524,16 @@ export function assemblyPages(info: AssemblyInfo, spec: PageSpec, fmt: (inches: 
   }
   text(b.x, 'Measured inside the object. Prop panels at this angle while you tack-solder.', 0.11, false, '#555555')
   next(0.45)
+  if (info.doors?.length) {
+    text(b.x, 'What opens', 0.15, true)
+    next()
+    for (const d of info.doors) {
+      text(b.x, `${d.name}: ${d.face}`)
+      next()
+    }
+    text(b.x, 'Don’t solder these to the rest: only the hinges hold them. Leave about 1/16" all round so they move.', 0.11, false, '#555555')
+    next(0.45)
+  }
   if (info.hardware?.length) {
     text(b.x, 'Hardware', 0.15, true)
     next()
@@ -539,7 +550,7 @@ export function assemblyPages(info: AssemblyInfo, spec: PageSpec, fmt: (inches: 
     for (const s of info.seams) {
       prims.push({ kind: 'circle', x: b.x + 0.12, y: y - 0.045, r: 0.11, stroke: INK, width: 0.01 })
       prims.push({ kind: 'text', x: b.x + 0.12, y: y, size: s.label.length > 1 ? 0.09 : 0.12, text: s.label, anchor: 'middle', bold: true })
-      text(b.x + 0.4, `${s.a}  joins  ${s.b}`)
+      text(b.x + 0.4, `${s.a}  ${s.opens ? 'closes on' : 'joins'}  ${s.b}`)
       text(b.x + b.w - 0.1, `${fmt(s.length)}${s.angle !== null ? ` · ${s.angle}°` : ''}`)
       prims[prims.length - 1] = { ...(prims[prims.length - 1] as TextPrim), anchor: 'end' }
       next()

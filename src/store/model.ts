@@ -21,8 +21,8 @@ export type SelectMode = 'vert' | 'edge' | 'face'
 /** The tool shelf, as Blender's toolbar: what a left-drag in the view does. */
 export type EditTool = 'sketch' | 'hardware' | 'arc' | 'curve' | 'slot' | 'trim' | 'pull' | 'line' | 'rect' | 'circle' | 'slice' | 'combine' | 'measure' | 'select' | 'cursor' | 'move' | 'rotate' | 'scale' | 'extrude' | 'inset' | 'bevel' | 'loopcut' | 'knife'
 /** Menus that open over the view: right-click, Shift+A, and the pie menus. */
-export type PopupKind = 'context' | 'add' | 'pie-view' | 'pie-snap' | 'pie-select' | 'pie-shade' | 'length'
-export type Popup = { kind: PopupKind; x: number; y: number; edge?: string }
+export type PopupKind = 'context' | 'add' | 'pie-view' | 'pie-snap' | 'pie-select' | 'pie-shade' | 'length' | 'size'
+export type Popup = { kind: PopupKind; x: number; y: number; edge?: string; axis?: number }
 export type Pivot = 'median' | 'cursor' | 'active'
 export type SnapMode = 'off' | 'increment' | 'vertex'
 
@@ -74,6 +74,8 @@ type ModelState = {
   /** the piece of hardware picked, and the kind being placed */
   hw: string | null
   hwKind: HardwareKind
+  /** how far each lid or door stands open in the view (degrees) */
+  ajar: Record<string, number>
   /** the corner-by-corner tools are showing */
   points: boolean
   nav: NavPreset
@@ -144,6 +146,7 @@ export const useModel = create<ModelState>((set) => ({
   gaps: true,
   hw: null,
   hwKind: 'hanger',
+  ajar: {},
   points: false,
   nav: readNav(),
   lastPull: null,

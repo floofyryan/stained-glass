@@ -2,7 +2,9 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ObjectFace } from '../../model/types'
 import { fmtIn } from '../../model/units'
 import { gapsOf } from '../../mesh/gaps'
-import { edgeEnds, edges, faceAsObjectFace, faceLabel } from '../../mesh/mesh'
+import { doorsOf } from '../../hardware/hardware'
+import { findRegion } from '../../features/regions'
+import { edgeEnds, edges, faceAsObjectFace, faceLabel, faceVerts, unitNormal } from '../../mesh/mesh'
 import { evalModifiers } from '../../mesh/modifiers'
 import { selFrom } from '../../mesh/ops'
 import { loadSolid } from '../../solid/engine'
@@ -24,14 +26,14 @@ import { OpCard } from './OpCard'
 import { opById, viewKey } from './operators'
 
 /** The few commands most worth a click, on the bar above what's selected. */
-function barFor(s: ReturnType<typeof useModel.getState>, open: boolean): [string, string][] {
+function barFor(s: ReturnType<typeof useModel.getState>, open: boolean, lid: boolean, door: boolean): [string, string][] {
   if (s.regions.length === 2) return [['pull', 'Push/Pull'], ['loft', 'Loft']]
-  if (s.regions.length) return [['pull', 'Push/Pull'], ['glass-cut', 'Cut the glass'], ['opening', 'Opening'], ...(s.sketch ? [['sk-offset', 'Offset'], ['sk-mirror', 'Mirror']] as [string, string][] : [])]
+  if (s.regions.length) return [['pull', 'Push/Pull'], ['hw-door', lid ? 'Make it a lid' : 'Make it a door'], ['glass-cut', 'Cut the glass'], ['opening', 'Opening'], ...(s.sketch ? [['sk-offset', 'Offset'], ['sk-mirror', 'Mirror']] as [string, string][] : [])]
   if (s.curves.length) return [['pull', 'Ridge'], ['glass-cut', 'Cut the glass'], ['to-lead', 'Lead line'], ...(s.sketch ? [['sk-offset', 'Offset'], ['sk-mirror', 'Mirror']] as [string, string][] : [])]
   if (s.body !== null) return [['move', 'Move'], ['rotate', 'Turn'], ['mirror', 'Mirror']]
   if (s.selectMode === 'edge') return [['bevel', 'Bevel'], ['seam', 'Seam']]
   if (s.selectMode === 'vert') return [['move', 'Move'], ['merge', 'Merge'], ['connect', 'Connect']]
-  return [...(open || s.sketch || s.sel.faces.length !== 1 ? [] : [['sketch', 'Draw on it'] as [string, string]]), ['pull', 'Push/Pull'], ['border', 'Border'], open ? ['glass-back', 'Put glass back'] : ['no-glass', 'No glass']]
+  return [...(open || s.sketch || s.sel.faces.length !== 1 ? [] : [['sketch', 'Draw on it'] as [string, string]]), ['pull', 'Push/Pull'], ...(open || s.sketch || s.sel.faces.length !== 1 ? [] : [door ? ['door-swing', 'Open it'] : ['hw-door', lid ? 'Make it a lid' : 'Make it a door']] as [string, string][]), ['border', 'Border'], open ? ['glass-back', 'Put glass back'] : ['no-glass', 'No glass']]
 }
 
 /** What an empty model is framed on: a floor, and room to pull something up from it. */
@@ -176,6 +178,8 @@ export function ModelMode() {
     return (id: string) => (mine.has(id) || id.startsWith(`${key}.`) || id.startsWith(`${key}g`) ? col : null)
   }, [session])
   const display = useMemo(() => (showMesh && mesh ? meshDisplay(mesh, 1 / 32, md.edit ? md.hidden : [], mods, tint) : undefined), [showMesh, mesh, md.edit, md.hidden, mods, tint])
+  // a lid stands open while you look; it shuts when you pick something or work on the shape
+  const ajar = !md.edit || (md.tool === 'select' && !live && !md.sketch && !md.sel.verts.length && !md.preview) ? md.ajar : undefined
   // the camera keeps still while you work, unless the model outgrows the view or is far smaller than it
   const [refit, setRefit] = useState(0)
   const kept = useRef<{ key: string; faces: ObjectFace[] } | null>(null)
@@ -226,9 +230,13 @@ export function ModelMode() {
       ? [['', toolHelp(md.tool)], ['Esc', 'stop']]
       : sel
         ? [['Drag the arrow', 'push or pull'], ['Right-click', 'what can I do?'], ...NAV_HINTS[md.nav].slice(0, 1)]
-        : [['Click', 'pick'], ['Double-click', 'whole part'], ...NAV_HINTS[md.nav], ['Right-click', 'menu']]
+        : [['Click', 'pick'], ...(mesh.faces.length ? [['Drag a blue arrow', 'change the size'] as [string, string]] : []), ['Double-click', 'whole part'], ...NAV_HINTS[md.nav], ['Right-click', 'menu']]
   const hints = md.hints.length ? md.hints : toolHints
   const size = mesh.faces.length ? wholeSize(mesh) : null
+  const one = mesh.faces.find((f) => f.id === md.sel.faces[0])
+  const doorSel = !!one && doorsOf(mesh).some((d) => d.face === one.id)
+  const on1 = md.regions.length === 1 ? findRegion(mesh, md.regions[0]) : null
+  const lidSel = Math.abs(on1 && !('error' in on1) ? on1.frame.n[1] : one ? unitNormal(faceVerts(mesh, one))[1] : 0) > 0.7
   const openSel = mesh.faces.some((f) => f.open && md.sel.faces.includes(f.id))
   const toggle = (on: boolean, label: string, title: string, flip: () => void) => (
     <button className={`toggle ${on ? 'on' : ''}`} aria-pressed={on} title={title} onClick={flip}>
@@ -322,6 +330,7 @@ export function ModelMode() {
             onHover={(f) => !md.edit && set({ hoverFace: f })}
             view={view}
             hardware={mesh}
+            ajar={ajar}
             pickedHardware={md.edit ? md.hw : null}
             gaps={md.gaps && !md.preview && on < 0 ? gaps : undefined}
             tool={tool}
@@ -350,7 +359,7 @@ export function ModelMode() {
           )}
           {md.edit && (
             <div className="sel-bar" ref={selBar} style={{ visibility: 'hidden' }} role="toolbar" aria-label="Quick actions for the selection" onMouseDown={(e) => e.preventDefault()}>
-              {barFor(md, openSel).map(([id, label]) => {
+              {barFor(md, openSel, lidSel, doorSel).map(([id, label]) => {
                 const o = opById(id)
                 return (
                   <button key={id} title={`${o.hint ?? o.label}${o.key ? ` (${o.key})` : ''}`} onClick={() => o.run()}>

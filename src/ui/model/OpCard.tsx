@@ -12,7 +12,7 @@ import { fmtIn } from '../../model/units'
 import { currentMesh, useModel } from '../../store/model'
 import { change, closeCard, readField } from '../../store/session'
 import { useStore } from '../../store/store'
-import { pickHardware, remove, repeat } from './formOps'
+import { pickHardware, remove, repeat, swingDoor, wholeSize } from './formOps'
 import { TONE } from './formTool'
 
 const problems = (m: Mesh) => checkMesh({ ...m, faces: m.faces.filter((f) => !f.open) }).filter((i) => i.severity === 'error')
@@ -26,6 +26,7 @@ const glass = (m: Mesh) => m.faces.filter((f) => !f.open).length
 
 export function OpCard({ at, w, h }: { at: { x: number; y: number } | null; w: number; h: number }) {
   const s = useModel((x) => x.session)
+  const ajar = useModel((x) => x.ajar)
   // checking the glass can take longer than a frame on a big model, so it catches up when the pointer rests
   const later = useDeferredValue(s)
   const now = later && (later.live ? later.out?.mesh : currentMesh())
@@ -60,6 +61,7 @@ export function OpCard({ at, w, h }: { at: { x: number; y: number } | null; w: n
       )}
       {!s.live && s.feature.kind === 'hardware' && (
         <div className="op-card-more">
+          {s.feature.item.kind === 'door' && <button className="primary" onClick={() => swingDoor(s.feature.key)}>{(ajar[s.feature.key] ?? 0) > 50 ? 'Close it' : 'Open it'}</button>}
           <button onClick={() => (pickHardware(s.feature.key), remove())}>Remove</button>
         </div>
       )}
@@ -180,6 +182,24 @@ export function LengthPopup({ edge, x, y, onDone }: { edge: string; x: number; y
         <button className={first === 'b' ? 'primary' : ''} onClick={() => go('b')}>{nameB}</button>
         <button onClick={() => go('both')}>both</button>
       </div>
+    </div>
+  )
+}
+
+/** Type a new width, height or depth for the whole shape. */
+export function SizePopup({ axis, x, y, onDone }: { axis: number; x: number; y: number; onDone: (v?: number) => void }) {
+  const m = useStore(() => currentMesh())
+  const [v, setV] = useState(() => (m ? fmtIn(wholeSize(m)[axis], 16) : ''))
+  return (
+    <div className="op-card length-card" style={{ left: x, top: y }} role="dialog" aria-label="Size" onKeyDown={(e) => {
+      if (e.key === 'Escape') onDone()
+      if (e.key === 'Enter') onDone(readField({ key: '', label: '', type: 'in', value: 0 }, v.replace(/["”]/g, '')) ?? undefined)
+      e.stopPropagation()
+    }}>
+      <label className="field">
+        <span>{['Width', 'Height', 'Depth'][axis]}</span>
+        <input autoFocus value={v} onFocus={(e) => e.target.select()} onChange={(e) => setV(e.target.value)} />
+      </label>
     </div>
   )
 }

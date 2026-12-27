@@ -17,8 +17,8 @@ import { NextStep } from '../NextStep'
 import { Section } from '../Section'
 import { bodyId, bodyIds, bodyName } from '../../features/refs'
 import { make } from '../../store/session'
-import { HARDWARE, hardwareDetail, hardwareList, spotsOf } from '../../hardware/hardware'
-import { combineParts, pickHardware, remove, selectBody } from './formOps'
+import { HARDWARE, hardwareDetail, hardwareList, hardwareName, spotsOf } from '../../hardware/hardware'
+import { combineParts, pickHardware, remove, selectBody, swingDoor } from './formOps'
 import { opById, OPERATORS, viewKey } from './operators'
 
 const r3 = (x: number) => Math.round(x * 1000) / 1000
@@ -81,9 +81,14 @@ export function ModelPanel({ mesh }: { mesh: Mesh }) {
               return (
                 <li key={h.id} className={md.hw === h.id ? 'on' : ''}>
                   <button className="link" onClick={() => (md.set({ edit: true }), pickHardware(h.id))}>
-                    {n > 1 ? `${n} ${HARDWARE[h.kind].many.toLowerCase()}` : HARDWARE[h.kind].name}
+                    {h.kind === 'door' ? hardwareName(h) : n > 1 ? `${n} ${HARDWARE[h.kind].many.toLowerCase()}` : HARDWARE[h.kind].name}
                   </button>
                   <span className={n ? 'muted small' : 'warn-text small'}>{n ? hardwareDetail(h) : 'the glass it was on is gone'}</span>
+                  {h.kind === 'door' && n > 0 && (
+                    <button className="link" onClick={() => swingDoor(h.id)}>
+                      {(md.ajar[h.id] ?? 0) > 50 ? 'Close' : 'Open'}
+                    </button>
+                  )}
                   <button className="link" aria-label={`Remove ${HARDWARE[h.kind].name.toLowerCase()}`} onClick={() => (pickHardware(h.id), remove())}>
                     ✕
                   </button>

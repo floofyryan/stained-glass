@@ -4,6 +4,8 @@ import { camera, faceOnView, frameOf, splitByFace, type CamView } from '../geome
 import { faceNormal, faceTo3D } from '../geometry/object3d'
 import { pointInPolygon } from '../geometry/polygon'
 import type { Piece } from '../geometry/regions'
+import { doorsOf } from '../hardware/hardware'
+import { rotateAbout } from '../mesh/v3'
 import { hardwareSolids } from '../hardware/shapes'
 import type { LeadLine, Mesh, Object3D, ObjectFace, Pt, V3 } from '../model/types'
 import { drawGaps } from './viewport/drawGaps'
@@ -69,6 +71,8 @@ type Props = {
   /** the model whose hinges, hangers and so on are shown (else the object's own), and the one picked */
   hardware?: Mesh | null
   pickedHardware?: string | null
+  /** how far its lids and doors stand open (degrees, by name) */
+  ajar?: Record<string, number>
   /** a tool that takes clicks and keys first (draw, paint, modelling) */
   tool?: ViewTool | null
   /** number keys 1, 3, 7 pick views (the numpad always does) */
@@ -145,17 +149,23 @@ export function Viewer3D(props: Props) {
   cbs.current = { onPick: props.onPick, onHover: props.onHover, tool, nav: props.nav ?? 'mouse', onFit: props.onFit }
 
   // what's shown: posed object faces with their glass, or the given faces
+  const { ajar, hardware } = props
   const shown = useMemo(() => {
+    const doors = hardware && ajar && Object.values(ajar).some((a) => a > 0) ? doorsOf(hardware).filter((d) => ajar[d.h.id]) : []
+    const swing = (fs: ObjectFace[], id: (i: number) => string | undefined) => (doors.length ? fs.map((f, i) => {
+      const d = doors.find((x) => x.face === id(i))
+      return d ? { ...f, xyz: f.xyz.map((p) => rotateAbout(p, d.turn.o, d.turn.u, (ajar![d.h.id] * Math.PI) / 180)) } : f
+    }) : fs)
     if (props.display) {
-      const d = props.display
+      const d = { ...props.display, faces: swing(props.display.faces, (i) => hardware?.faces[i]?.id) }
       return { faces: d.faces, net: d.faces, scene: sceneFor(d.faces, d.faces, d.pieces ?? [], d.lines ?? [], d.tints) }
     }
     if (!object) return { faces: [] as ObjectFace[], net: [] as ObjectFace[], scene: { faces: [], lead: 0.07, edge: 0.11 } as SceneData }
     const posed = foldedFaces(object, fold)
-    const faces = object.faces.map((f, i) => ({ ...f, xyz: posed[i] }))
+    const faces = swing(object.faces.map((f, i) => ({ ...f, xyz: posed[i] })), (i) => object.faces[i].id)
     const tints = object.faces.map((_, i) => (i === picked ? '#e08a14' : null))
     return { faces, net: object.faces, scene: sceneFor(faces, object.faces, props.pieces ?? [], props.lines ?? [], tints) }
-  }, [props.display, object, fold, props.pieces, props.lines, picked])
+  }, [props.display, object, fold, props.pieces, props.lines, picked, ajar, hardware])
   const frameSrc = props.frameFaces ?? object?.faces ?? shown.faces
   const data = useRef({ shown, frameSrc, seamLabels, highlight, picked, object })
   data.current = { shown, frameSrc, seamLabels, highlight, picked, object }
@@ -166,7 +176,7 @@ export function Viewer3D(props: Props) {
 
   const own = object?.params.kind === 'mesh' && fold === 1 ? object.params.mesh : null
   const metalOf = props.hardware === undefined ? own : props.hardware
-  const metal = useMemo(() => (metalOf ? hardwareSolids(metalOf, props.pickedHardware) : null), [metalOf, props.pickedHardware])
+  const metal = useMemo(() => (metalOf ? hardwareSolids(metalOf, props.pickedHardware, ajar) : null), [metalOf, props.pickedHardware, ajar])
   const metalRef = useRef(metal)
   metalRef.current = metal
   useEffect(() => glass.current?.setMetal(metal), [metal])

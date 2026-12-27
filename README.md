@@ -34,6 +34,15 @@ and join them. Every face is one flat piece of glass.
   line, smooth curve, arc, rectangle, circle, slot and trim; pick a drawing
   there to offset or mirror it. A rectangle's card rounds its corners. Curves
   are made of flat sections, as glass is; their card sets how many.
+- **Lids and doors**: click a piece of glass and press *Make it a lid* or
+  *Make it a door* (or draw a shape on a face first, for a door in a wall).
+  It gets hinges and a clasp and swings open so you can see it. The card
+  changes which side is hinged and what keeps it shut; *Open* and *Close* are
+  there and in the side panel. It isn't counted as soldered, and the assembly
+  sheet says so.
+- **Size arrows**: with nothing picked, the width, height and depth are shown
+  beside the shape. Drag a blue arrow (Shift for all sizes together, Ctrl for
+  1/16") or click a number and type.
 - **Hardware** (the Hardware menu, or the ring on the toolbar): hanging rings,
   chain, hinges, clasps, locks, knobs, handles and feet. Pick one, then click
   an edge, corner or face (or select the place first). Its card sets the size,

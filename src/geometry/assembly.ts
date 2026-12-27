@@ -4,6 +4,7 @@
  * the layout folds up (for the animation in the 3D view).
  */
 import type { Object3D, Pt, V3 } from '../model/types'
+import { doorsOf } from '../hardware/hardware'
 import { faceNormal } from './object3d'
 
 const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
@@ -21,7 +22,7 @@ const unit = (a: V3): V3 => mul(a, 1 / (len(a) || 1))
  * `angle` is the angle between the two panels measured inside the object, in degrees
  * (90 for a box corner, more than 180 where a corner turns inwards).
  */
-export type Joint = { kind: 'fold' | 'seam' | 'rim'; a: number; ai: number; b: number | null; bi: number | null; length: number; angle: number | null; label?: string }
+export type Joint = { kind: 'fold' | 'seam' | 'rim'; a: number; ai: number; b: number | null; bi: number | null; length: number; angle: number | null; label?: string; /** round a lid or door: hinged or left free, not soldered */ opens?: boolean }
 
 const key3 = (p: V3) => p.map((x) => (Math.round(x * 1e4) / 1e4 || 0).toFixed(4)).join(',')
 const samePt = (p: Pt, q: Pt) => Math.abs(p.x - q.x) < 1e-5 && Math.abs(p.y - q.y) < 1e-5
@@ -82,6 +83,9 @@ export function objectJoints(o: Object3D): Joint[] {
     out.push({ kind: fold ? 'fold' : 'seam', a, ai, b, bi, length, angle })
   }
   out.sort((x, y) => x.a - y.a || x.ai - y.ai)
+  const mesh = o.params.mesh
+  const doors = new Set(mesh?.hardware?.length ? doorsOf(mesh).map((d) => d.face) : [])
+  if (doors.size) for (const j of out) if (j.b !== null && [j.a, j.b].some((i) => doors.has(o.faces[i].id ?? ''))) j.opens = true
   let n = 0
   for (const j of out) if (j.kind === 'seam') j.label = seamLetter(n++)
   cache.set(o, out)
@@ -116,7 +120,7 @@ export type AngleGroup = { angle: number; count: number; length: number }
 export function angleGroups(o: Object3D): AngleGroup[] {
   const m = new Map<number, AngleGroup>()
   for (const j of objectJoints(o)) {
-    if (j.angle === null) continue
+    if (j.angle === null || j.opens) continue
     const g = m.get(j.angle)
     if (g) {
       g.count++
@@ -128,7 +132,7 @@ export function angleGroups(o: Object3D): AngleGroup[] {
 
 /** Totals for the bill of materials: solder seam length (inside joints) and open rim length. */
 export function jointTotals(o: Object3D) {
-  const js = objectJoints(o)
+  const js = objectJoints(o).filter((j) => !j.opens)
   const sum = (k: Joint['kind']) => js.filter((j) => j.kind === k).reduce((t, j) => t + j.length, 0)
   return { joints: js.filter((j) => j.kind !== 'rim').length, jointLength: sum('fold') + sum('seam'), seams: js.filter((j) => j.kind === 'seam').length, rim: sum('rim') }
 }
