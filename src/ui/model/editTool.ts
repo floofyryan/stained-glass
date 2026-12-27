@@ -4,7 +4,7 @@
  * an axis and typed numbers; loop cut and knife. formTool.ts sits on top.
  */
 import { faceTo3D } from '../../geometry/object3d'
-import { edgeAngle, edgeEnds, edgeKey, edges, faceAsObjectFace, faceCentre, faceVerts, meshBounds, vertexFaces, type EdgeKey } from '../../mesh/mesh'
+import { edgeCorner, edgeEnds, edgeKey, edges, faceAsObjectFace, faceCentre, faceVerts, meshBounds, vertexFaces, type EdgeKey } from '../../mesh/mesh'
 import {
   bevelVerts, dissolveEdges, dissolveFaces, dissolveVerts, duplicateFaces, edgeLoop, edgeRing, extrudeEdges, extrudeFaces, 
   knifeCut, loopCut, mirrorPartners, moveVerts, noSel, regionNormal, selFrom, 
@@ -196,6 +196,47 @@ export type EditTool3D = ViewTool & {
 const edgeSpot = (ctx: ViewCtx, a: V3, b: V3, t: number): V3 => {
   const ka = ctx.cam.depth(a).k, kb = ctx.cam.depth(b).k
   return vlerp(a, b, (t * kb) / (t * kb + (1 - t) * ka))
+}
+
+/** The angle at an edge, as an arc from one piece of glass to the other, with its size beside it. */
+function drawAngle(g: CanvasRenderingContext2D, ctx: ViewCtx, m: Mesh, key: EdgeKey, dpr: number) {
+  const c = edgeCorner(m, key)
+  if (!c) return
+  // near the end that's lower on screen, clear of the length, the arrows and the buttons above
+  const ends = edgeEnds(key).map((v) => m.verts[v])
+  const [lo, hi] = ctx.toScreen(ends[0]).y > ctx.toScreen(ends[1]).y ? ends : [ends[1], ends[0]]
+  const at = vlerp(lo, hi, 0.2)
+  const o = ctx.toScreen(at)
+  const px = Math.max(...[c.from, c.inside].map((d) => { const p = ctx.toScreen(vadd(at, d)); return Math.hypot(p.x - o.x, p.y - o.y) }), 1e-6)
+  const r = Math.min(36 / px, c.reach * 0.8)
+  const spot = (deg: number, k = 1) => {
+    const a = (deg * Math.PI) / 180
+    return ctx.toScreen(vadd(at, vadd(vscale(c.from, Math.cos(a) * r * k), vscale(c.inside, Math.sin(a) * r * k))))
+  }
+  const arc = (a: number, b: number, dashed: boolean) => {
+    const pts = [...Array(33).keys()].map((i) => spot(a + ((b - a) * i) / 32))
+    g.beginPath()
+    g.moveTo(o.x * dpr, o.y * dpr)
+    for (const p of pts) g.lineTo(p.x * dpr, p.y * dpr)
+    g.closePath()
+    g.fillStyle = dashed ? 'rgba(224, 138, 20, 0.12)' : 'rgba(224, 138, 20, 0.3)'
+    g.fill()
+    g.beginPath()
+    pts.forEach((p, i) => (i ? g.lineTo(p.x * dpr, p.y * dpr) : g.moveTo(p.x * dpr, p.y * dpr)))
+    g.setLineDash(dashed ? [4 * dpr, 3 * dpr] : [])
+    g.strokeStyle = '#c76f00'
+    g.lineWidth = 2 * dpr
+    g.stroke()
+    g.setLineDash([])
+    // the size, just past the middle of the arc, however thin the arc looks from here
+    const mid = spot((a + b) / 2)
+    const dx = mid.x - o.x, dy = mid.y - o.y, l = Math.hypot(dx, dy)
+    const [ux, uy] = l > 1 ? [dx / l, dy / l] : [1, 0]
+    pill(g, `${Math.round((b - a) * 10) / 10}°`, (mid.x + ux * 20) * dpr, (mid.y + uy * 13) * dpr, dpr)
+  }
+  arc(0, c.angle, false)
+  // an inward corner is propped from outside, so that angle is marked as well
+  if (c.angle > 180) arc(c.angle, 360, true)
 }
 
 /** Corner-by-corner selecting and editing; the form tool sits on top of it. */
@@ -1020,9 +1061,9 @@ export function makeEditTool(opts: EditToolOpts): EditTool3D {
             const [a, b] = edgeEnds(k)
             if (!m.verts[a] || !m.verts[b]) continue
             const mid = S(vlerp(m.verts[a], m.verts[b], 0.5))
-            // an edge that was picked says what angle the glass meets at, too
-            const angle = sm === 'edge' ? edgeAngle(m, k) : null
-            const text = inch(Math.hypot(...(vsub(m.verts[a], m.verts[b]) as [number, number, number]))) + (angle === null ? '' : ` · ${angle}°`)
+            const text = inch(Math.hypot(...(vsub(m.verts[a], m.verts[b]) as [number, number, number])))
+            // an edge that was picked shows the angle the glass meets at, too
+            if (sm === 'edge') drawAngle(g, ctx, m, k, dpr)
             pill(g, text, mid.x, mid.y, dpr)
             pills.push({ edge: k, x: mid.x / dpr, y: mid.y / dpr, w: text.length * 7 + 8, h: 18 })
           }

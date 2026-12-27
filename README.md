@@ -60,7 +60,7 @@ and join them. Every face is one flat piece of glass.
   level with it; double-click repeats the last distance. A line pulls up into a
   ridge.
 - **Joint angles**: click an edge to see its length and the angle the two
-  pieces of glass meet at, to match to a jig. It's the assembly sheet's angle.
+  pieces of glass meet at, marked with an arc, to match to a jig. It's the assembly sheet's angle.
 - **Cut and join**: slice (K), offset border (I), bevel edges (Ctrl+B: drag an
   edge, or a face for every edge round it; Shift-click picks more; ↑ ↓ or *Flat
   sections* makes it rounder), and

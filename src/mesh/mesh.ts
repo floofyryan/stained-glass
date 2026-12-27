@@ -338,17 +338,29 @@ export const unitNormal = (ps: V3[]) => vnorm(newell(ps))
  * the corner turns inwards. What a jig is set to, and what the assembly sheet
  * says. Null where fewer than two pieces of glass meet.
  */
-export function edgeAngle(m: Mesh, key: EdgeKey): number | null {
+export const edgeAngle = (m: Mesh, key: EdgeKey): number | null => edgeCorner(m, key)?.angle ?? null
+
+/**
+ * An edge's angle with where it lies: `from` runs into the first piece, square
+ * to the edge, and turning it towards `inside` by the angle reaches the second.
+ * `reach` is how far the narrower piece goes from the edge.
+ */
+export function edgeCorner(m: Mesh, key: EdgeKey): { angle: number; from: V3; inside: V3; reach: number } | null {
   const e = edges(m).get(key)
   const fs = e?.faces.map((i) => m.faces[i]).filter((f) => !f.open) ?? []
   if (fs.length !== 2) return null
-  const [F, G] = fs, L = G.loop
-  const n1 = newell(faceVerts(m, F)), n2 = newell(faceVerts(m, G))
-  const i = L.findIndex((v, k) => edgeKey(v, L[(k + 1) % L.length]) === key)
-  // into the second face, square to the edge: behind the first face at an outside corner
-  const into = vcross(n2, vsub(m.verts[L[(i + 1) % L.length]], m.verts[L[i]]))
-  const between = (Math.acos(Math.max(-1, Math.min(1, vdot(n1, n2)))) * 180) / Math.PI
-  return Math.round((vdot(n1, into) < 1e-9 ? 180 - between : 180 + between) * 10) / 10
+  const side = (f: MeshFace) => {
+    const n = newell(faceVerts(m, f))
+    const i = f.loop.findIndex((v, k) => edgeKey(v, f.loop[(k + 1) % f.loop.length]) === key)
+    const a = m.verts[f.loop[i]]
+    const into = vnorm(vcross(n, vsub(m.verts[f.loop[(i + 1) % f.loop.length]], a)))
+    return { n, into, reach: Math.max(...faceVerts(m, f).map((p) => vdot(vsub(p, a), into))) }
+  }
+  const A = side(fs[0]), B = side(fs[1])
+  const between = (Math.acos(Math.max(-1, Math.min(1, vdot(A.n, B.n)))) * 180) / Math.PI
+  // the second piece is behind the first at an outside corner
+  const angle = Math.round((vdot(A.n, B.into) < 1e-9 ? 180 - between : 180 + between) * 10) / 10
+  return { angle, from: A.into, inside: [-A.n[0], -A.n[1], -A.n[2]], reach: Math.min(A.reach, B.reach) }
 }
 /** An edge's angle in words. An inward corner is propped from outside, so it gives that angle too. */
 export const angleText = (a: number) => (a > 180 ? `${a}° inside, ${Math.round((360 - a) * 10) / 10}° outside` : `${a}°`)

@@ -3,7 +3,7 @@ import { objectJoints } from '../geometry/assembly'
 import { newProject } from '../model/defaults'
 import { applyObject, meshParams } from '../store/features'
 import type { Mesh, V3 } from '../model/types'
-import { angleText, checkMesh, edgeAngle, edges, edgeEnds, faceVerts, flatness, meshBounds } from '../mesh/mesh'
+import { angleText, checkMesh, edgeAngle, edgeCorner, edges, edgeEnds, faceVerts, flatness, meshBounds } from '../mesh/mesh'
 import { primitive } from '../mesh/shapes'
 import { newell, vdot, vnorm } from '../mesh/v3'
 import { isClosed, volume } from '../solid/boolean'
@@ -218,6 +218,15 @@ describe('parts, repeats, edges', () => {
     const L = pull(rect(box(4, 4, 4), UP, -1, 0, 2, 4), 4).mesh
     expect(all(L).filter((a) => a === 270).length).toBe(1)
     expect(angleText(270)).toBe('270° inside, 90° outside')
+    // turning from the first piece through the inside by the angle reaches the second, as the arc is drawn
+    for (const m of [cube, cut, L])
+      for (const [e, info] of edges(m)) {
+        const c = edgeCorner(m, e)!, a = (c.angle * Math.PI) / 180
+        const end = c.from.map((x, i) => x * Math.cos(a) + c.inside[i] * Math.sin(a)) as V3
+        const other = m.faces[info.faces[1]], n = newell(faceVerts(m, other)), at = m.verts[info.a]
+        expect(Math.abs(vdot(end, n))).toBeLessThan(2e-3)
+        expect(Math.max(...faceVerts(m, other).map((p) => vdot([p[0] - at[0], p[1] - at[1], p[2] - at[2]], end)))).toBeGreaterThan(0.5)
+      }
     // no angle where a side has no glass
     const open = { ...cube, faces: cube.faces.map((f) => (f.id === face(cube, UP).id ? { ...f, open: true } : f)) }
     expect(all(open).filter((a) => a === null).length).toBe(4)

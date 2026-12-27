@@ -592,7 +592,7 @@ function EdgeAngles({ mesh, keys }: { mesh: Mesh; keys: string[] }) {
       <p className="edge-angle">
         <span>Glass meets at</span> <strong>{[...counts].sort((a, b) => b[1] - a[1]).map(([a, n]) => angleText(a) + (keys.length > 1 ? ` × ${n}` : '')).join(', ')}</strong>
       </p>
-      <p className="hint">{flat ? 'These pieces lie flat against each other, so there is no corner to prop.' : 'The angle inside the object, between the two pieces. Set your jig to this.'}</p>
+      <p className="hint">{flat ? 'These pieces lie flat against each other, so there is no corner to prop.' : [...counts.keys()].some((x) => x > 180) ? 'A corner that turns inwards is propped from outside: set your jig to the outside angle, shown by the dashed arc.' : 'The angle inside the object, between the two pieces, shown by the arc. Set your jig to this.'}</p>
     </>
   )
 }
