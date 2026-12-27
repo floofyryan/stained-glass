@@ -3427,3 +3427,98 @@ kbd {
 .hanger rect {
   fill: #a37a2b;
 }
+
+/* ---- Design: patterns, shapes and which faces they go on ---- */
+.object-view .design-tools {
+  flex-wrap: wrap;
+}
+.object-view .design-tools button {
+  flex: 1 0 22%;
+}
+.object-view:not(.docked):not(.big) .design-options {
+  max-width: 392px;
+}
+.design-options {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  margin: 0 0 6px;
+  font-size: 12px;
+}
+.design-options.floating {
+  position: absolute;
+  z-index: 6;
+  left: 10px;
+  top: 46px;
+  width: 250px;
+  max-width: calc(100% - 20px);
+  box-sizing: border-box;
+  max-height: calc(100% - 60px);
+  overflow: auto;
+  margin: 0;
+  padding: 10px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14);
+}
+.design-options .row {
+  margin: 0;
+  gap: 6px;
+}
+.design-options .row label {
+  flex: 0 0 74px;
+}
+.design-options .row input[type='range'] {
+  flex: 1;
+  min-width: 0;
+}
+.design-options .row input[type='text'],
+.design-options .row > input:not([type]) {
+  width: 58px;
+}
+.design-options .row select {
+  flex: 1;
+  min-width: 0;
+}
+.design-options .num {
+  min-width: 34px;
+  text-align: right;
+}
+.design-options .check {
+  margin: 0;
+}
+.design-options .hint {
+  margin: 0;
+}
+.design-options .seg {
+  margin: 0;
+}
+.design-options .seg button {
+  min-width: 0;
+  padding: 4px 1px;
+  font-size: 11.5px;
+}
+.pattern-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));
+  gap: 4px;
+}
+.pattern-grid button {
+  min-width: 0;
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  padding: 5px 2px 3px;
+  font-size: 11px;
+}
+.pattern-grid button.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: #b8cfee;
+}
+.pattern-grid svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+}

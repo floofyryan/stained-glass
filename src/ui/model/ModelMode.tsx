@@ -13,7 +13,7 @@ import { currentMesh, useModel, type Pivot, type SnapMode } from '../../store/mo
 import { closeCard } from '../../store/session'
 import { useStore } from '../../store/store'
 import { Viewer3D, viewPieces, type ViewJump } from '../Viewer3D'
-import { DesignToolbar, designKey, useDesignTool, type DesignMode } from '../viewport/useDesignTool'
+import { designHint, DesignOptions, DesignToolbar, designKey, useDesignTool, type DesignMode } from '../viewport/useDesignTool'
 import { meshDisplay } from './editTool'
 import { command, setCommander, wholeSize } from './formOps'
 import { makeFormTool, TONE } from './formTool'
@@ -200,7 +200,9 @@ export function ModelMode() {
   // with live copies, as it will be made
   const made = useMemo(() => (mesh ? evalModifiers(mesh, mods) : null), [mesh, mods])
   const gaps = useMemo(() => (made ? gapsOf(made) : []), [made])
-  const glassCount = made ? made.faces.filter((f) => !f.open).length : 0
+  // the pieces to cut, lead lines and all; while the shape is changing, just its faces
+  const faceCount = made ? made.faces.filter((f) => !f.open).length : 0
+  const glassCount = lines.length && !md.preview && !session?.live ? Math.max(pieces.length, faceCount) : faceCount
   const vp = useMemo(() => {
     const lib = new Map(library.map((g) => [g.id, g]))
     return viewPieces(pieces, (id) => lib.get(assigned.get(id)?.glassId ?? '')?.color ?? null)
@@ -224,7 +226,7 @@ export function ModelMode() {
   const sel = md.sel.faces.length || md.regions.length || md.curves.length || md.sel.verts.length
   const toolHints: [string, string][] = !md.edit
     ? design !== 'orbit'
-      ? [['Q', 'back to looking']]
+      ? [['', designHint(design)], ['Q', 'back to looking']]
       : [...NAV_HINTS[md.nav], [keyText('design')!, 'change the shape']]
     : md.tool !== 'select'
       ? [['', toolHelp(md.tool)], ['Esc', 'stop']]
@@ -303,6 +305,7 @@ export function ModelMode() {
               <button onClick={() => command('line')}>Lines</button>
             </div>
           )}
+          {!md.edit && <DesignOptions mode={design} floating />}
           {on >= 0 && saved && <SketchBar name={faceLabel(saved.faces[on])} />}
           <div className="view-bar model-views" role="toolbar" aria-label="Views">
             <button title={`Fit everything (${keyText('fit')})`} onClick={() => {

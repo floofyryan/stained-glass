@@ -920,7 +920,7 @@ export function affineFrom3(a: Pt, b: Pt, c: Pt, A: Pt, B: Pt, C: Pt): Affine {
   return [ma, mb, mc, md, A.x - ma * a.x - mc * a.y, A.y - mb * a.x - md * a.y]
 }
 
-function facePanel(f: ObjectFace, id: IdFn): Panel {
+export function facePanel(f: ObjectFace, id: IdFn): Panel {
   const lines: LeadLine[] = f.net.map((q, i) => ({ id: id(), p0: q, p1: f.net[(i + 1) % f.net.length] }))
   return { width: 0, height: 0, shape: { kind: 'rect' }, rect: false, lines, poly: f.net, polys: [f.net], folds: [] }
 }

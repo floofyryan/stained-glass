@@ -79,8 +79,19 @@ and join them. Every face is one flat piece of glass.
   cut, knife, merge, connect, seams, proportional editing.
 - **Look around** with a mouse (middle-drag, wheel) or a trackpad (two fingers,
   pinch); choose under View. `.` looks straight at a face, Home fits everything.
-- **Design** (Tab) switches to drawing lead, erasing and painting glass straight
-  onto the shape (D / X / P).
+- **Design** (Tab) switches to designing the glass straight on the shape:
+  - **Pattern** (T): squares, diamonds, bricks, stripes, waves, sunburst,
+    medallion or a border, on its own or round another pattern. Point at a face
+    to see it, click to put it on. *Put it on* takes in this face, every face
+    the same shape, all the sides, or every face. The pattern just put on
+    follows the settings until you do something else. *Plain* clears a face.
+  - **Line** (D), **Curve** (C: start, end, then the bend) and **Shape** (S:
+    circle, rectangle, polygon, star). Shapes get lines out to the edges, so
+    the glass round them can be cut; untick *Join it to the edges* to leave
+    them off. *Put it on* here is the Faces setting of Draw's Symmetry.
+  - **Erase** (X) and **Paint glass** (P). The same tools are in the 3D view
+    beside the flat drawing. The piece count by the size counts the pieces the
+    lead makes.
 - Right-click (or W) lists what fits the selection, `?` lists every key, and F3
   finds any command. "Show me how" under View walks through a first shape.
 - **Hide (H)**: hide faces to reach the inside of a closed shape; Shift+H hides
