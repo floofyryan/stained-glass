@@ -59,8 +59,11 @@ and join them. Every face is one flat piece of glass.
   intersect and a separate part; Ctrl keeps the seam; pointing at a face stops
   level with it; double-click repeats the last distance. A line pulls up into a
   ridge.
-- **Joint angles**: click an edge to see its length and the angle the two
-  pieces of glass meet at, marked with an arc, to match to a jig. It's the assembly sheet's angle.
+- **Joint angles**: click an edge to see its length and the angle to set a jig
+  to. The two pieces of glass are tinted, an arc runs between them, and the side
+  panel draws the joint seen end on. Under *Jigs*, list the angles you own
+  (`90, 135, 60-120`): edges you have no jig for turn pink on the model and are
+  noted in the Seams step and on the printed assembly sheet.
 - **Cut and join**: slice (K), offset border (I), bevel edges (Ctrl+B: drag an
   edge, or a face for every edge round it; Shift-click picks more; ↑ ↓ or *Flat
   sections* makes it rounder), and

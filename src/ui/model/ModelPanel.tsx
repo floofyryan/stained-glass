@@ -1,6 +1,7 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { buildObject } from '../../geometry/object3d'
-import { angleText, checkMesh, DEFAULT_CHECK, edgeAngle, edgeEnds, edges, faceArea, faceBox, faceLabel, faceVerts, flatness, meshBounds } from '../../mesh/mesh'
+import { edgesWithoutJig, hasJig, jigAngle, jigsText, readJigs } from '../../geometry/jigs'
+import { checkMesh, DEFAULT_CHECK, edgeAngle, edgeCorner, edgeEnds, edges, faceArea, faceBox, faceLabel, faceVerts, flatness, meshBounds } from '../../mesh/mesh'
 import { moveVerts, noSel, resizeMesh, selFrom } from '../../mesh/ops'
 import { parseOBJ, parseSTL, prepareImport, toOBJ, toSTL } from '../../mesh/io'
 import { buildSurface, primitive, PRIMITIVES, PROFILE_NAMES, radiusForSide, type PrimitiveName, type ProfileName, type SurfaceSpec } from '../../mesh/shapes'
@@ -8,7 +9,7 @@ import { vadd, vdist, vmean } from '../../mesh/v3'
 import type { Mesh, V3 } from '../../model/types'
 import { fmtIn } from '../../model/units'
 import { addShape } from '../../store/addShape'
-import { adjustLast, applyModifiers, commitMesh, commitModifiers, runOp, useModel } from '../../store/model'
+import { adjustLast, applyModifiers, commitMesh, commitModifiers, runOp, setJigs, useModel } from '../../store/model'
 import { evalModifiers, MODIFIER_NAMES } from '../../mesh/modifiers'
 import type { Modifier } from '../../model/types'
 import { useStore } from '../../store/store'
@@ -17,8 +18,9 @@ import { NextStep } from '../NextStep'
 import { Section } from '../Section'
 import { bodyId, bodyIds, bodyName } from '../../features/refs'
 import { make } from '../../store/session'
-import { HARDWARE, hardwareDetail, hardwareList, hardwareName, spotsOf } from '../../hardware/hardware'
+import { doorsOf, HARDWARE, hardwareDetail, hardwareList, hardwareName, spotsOf } from '../../hardware/hardware'
 import { combineParts, pickHardware, remove, selectBody, swingDoor } from './formOps'
+import { PIECE_COL } from './editTool'
 import { opById, OPERATORS, viewKey } from './operators'
 
 const r3 = (x: number) => Math.round(x * 1000) / 1000
@@ -46,6 +48,8 @@ export function ModelPanel({ mesh }: { mesh: Mesh }) {
   // the shape shows first and its check catches up
   const checked = useDeferredValue(full)
   const issues = useMemo(() => checkMesh(checked, { ...DEFAULT_CHECK, sheet }), [checked, sheet])
+  const jigs = md.jigs
+  const noJig = edgesWithoutJig(full, jigs).length
   const parts = useMemo(() => {
     if (object?.params.kind !== 'mesh') return null
     try {
@@ -101,6 +105,9 @@ export function ModelPanel({ mesh }: { mesh: Mesh }) {
       )}
       <Section id="model-check" title="Glass check" openWhen={issues.some((i) => i.severity === 'error')} note={issues.some((i) => i.severity === 'error') ? undefined : issues.length ? `${issues.length} to consider` : 'all good'} badge={issues.filter((i) => i.severity === 'error').length ? <span className="tab-badge todo">{issues.filter((i) => i.severity === 'error').length}</span> : undefined}>
         <GlassCheck mesh={full} issues={issues} sheet={sheet} />
+      </Section>
+      <Section id="model-jigs" title="Jigs" defaultOpen={false} note={noJig ? undefined : jigs.list.length ? 'all covered' : 'list yours'} badge={noJig ? <span className="tab-badge todo">{noJig}</span> : undefined}>
+        <JigList mesh={mesh} full={full} />
       </Section>
       <Section id="model-pattern" title="Pattern" defaultOpen={false}>
         <p className="small">
@@ -582,17 +589,137 @@ function LiveChanges({ mods }: { mods: Modifier[] }) {
 
 /** What angle the glass meets at along the edges picked: what to set a jig to. */
 function EdgeAngles({ mesh, keys }: { mesh: Mesh; keys: string[] }) {
-  const all = keys.map((k) => edgeAngle(mesh, k))
+  const jigs = useModel((s) => s.jigs)
   const counts = new Map<number, number>()
-  for (const a of all) if (a !== null) counts.set(a, (counts.get(a) ?? 0) + 1)
+  for (const k of keys) {
+    const a = edgeAngle(mesh, k)
+    if (a !== null) counts.set(a, (counts.get(a) ?? 0) + 1)
+  }
   if (!counts.size) return <p className="small">No jig needed: {keys.length === 1 ? 'only one piece of glass has this edge' : 'no two pieces of glass meet at these edges'}.</p>
-  const flat = counts.size === 1 && counts.has(180)
+  if (counts.size === 1 && jigAngle([...counts.keys()][0]) > 179.5) return <p className="small">No jig needed: these pieces lie flat against each other.</p>
+  const door = doorsOf(mesh).some((d) => keys.length === 1 && edges(mesh).get(keys[0])?.faces.some((i) => mesh.faces[i].id === d.face))
   return (
     <>
-      <p className="edge-angle">
-        <span>Glass meets at</span> <strong>{[...counts].sort((a, b) => b[1] - a[1]).map(([a, n]) => angleText(a) + (keys.length > 1 ? ` × ${n}` : '')).join(', ')}</strong>
-      </p>
-      <p className="hint">{flat ? 'These pieces lie flat against each other, so there is no corner to prop.' : [...counts.keys()].some((x) => x > 180) ? 'A corner that turns inwards is propped from outside: set your jig to the outside angle, shown by the dashed arc.' : 'The angle inside the object, between the two pieces, shown by the arc. Set your jig to this.'}</p>
+      {keys.length === 1 && <JointDrawing mesh={mesh} edge={keys[0]} />}
+      <ul className="edge-angles">
+        {[...counts].sort((a, b) => b[1] - a[1]).map(([a, n]) => {
+          const ok = hasJig(jigs, a)
+          return (
+            <li key={a}>
+              <span>
+                {jigAngle(a) > 179.5 ? 'Flat, no jig needed' : 'Set the jig to'}
+                {keys.length > 1 && ` (${n} edge${n === 1 ? '' : 's'})`}
+              </span>
+              <strong>{jigAngle(a)}°</strong>
+              {jigAngle(a) <= 179.5 && !door && ok !== null && <em className={ok ? 'have' : 'none'}>{ok ? 'You have it' : 'No jig'}</em>}
+            </li>
+          )
+        })}
+      </ul>
+      {door && <p className="hint">This edge is round a door or lid, so it isn’t soldered.</p>}
+      {[...counts.keys()].some((x) => x > 180) && <p className="hint">{keys.length === 1 ? 'This corner turns' : 'Some of these corners turn'} inwards, so the angle is the one outside the object, where the jig goes.</p>}
+      {!jigs.list.length && <p className="hint">List the jigs you own under Jigs, below, and edges you have none for are marked.</p>}
+    </>
+  )
+}
+
+/** The joint seen straight along its edge: the two pieces of glass, and the angle between them. */
+function JointDrawing({ mesh, edge }: { mesh: Mesh; edge: string }) {
+  const c = edgeCorner(mesh, edge)
+  if (!c) return null
+  const a = jigAngle(c.angle), inward = c.angle > 180
+  const half = (a * Math.PI) / 360
+  // opening downwards, as if standing on the bench
+  const O = { x: 120, y: a > 120 ? 46 : 26 }
+  const at = (side: number, r: number) => ({ x: O.x + side * Math.sin(half) * r, y: O.y + Math.cos(half) * r })
+  const L = 84, R = 40
+  const [p, q] = [at(-1, R), at(1, R)]
+  const H = Math.max(O.y + Math.cos(half) * L, O.y + R + 28) + 24
+  return (
+    <figure className="joint-drawing">
+      <svg viewBox={`0 0 240 ${H}`} role="img" aria-label={`Seen along the edge, the two pieces of glass meet at ${a} degrees`}>
+        <path d={`M${O.x} ${O.y}L${p.x} ${p.y}A${R} ${R} 0 0 0 ${q.x} ${q.y}Z`} className="wedge" />
+        <path d={`M${p.x} ${p.y}A${R} ${R} 0 0 0 ${q.x} ${q.y}`} className="arc" />
+        {[-1, 1].map((side, i) => {
+          const e = at(side, L)
+          return (
+            <g key={side}>
+              <line x1={O.x} y1={O.y} x2={e.x} y2={e.y} stroke={PIECE_COL[i]} strokeWidth={7} strokeLinecap="round" />
+              <text x={Math.max(4, Math.min(236, e.x))} y={e.y + 18} fill={PIECE_COL[i]} textAnchor={e.x < 60 ? 'start' : e.x > 180 ? 'end' : side < 0 ? 'end' : 'start'}>
+                {faceLabel(mesh.faces[c.faces[i]])}
+              </text>
+            </g>
+          )
+        })}
+        <circle cx={O.x} cy={O.y} r={5} className="lead" />
+        <text x={O.x} y={O.y + R + 20} textAnchor="middle" className="deg">
+          {a}°
+        </text>
+      </svg>
+      <figcaption>Looking straight along the edge. The arc is {inward ? 'outside' : 'inside'} the object.</figcaption>
+    </figure>
+  )
+}
+
+/** The jigs you own, and the edges you have none for. */
+function JigList({ mesh, full }: { mesh: Mesh; full: Mesh }) {
+  const jigs = useModel((s) => s.jigs)
+  const mark = useModel((s) => s.markJigs)
+  const [text, setText] = useState(() => jigsText(jigs.list))
+  const [bad, setBad] = useState(false)
+  const save = () => {
+    const list = readJigs(text)
+    setBad(!list)
+    if (!list) return
+    setText(jigsText(list))
+    if (jigsText(list) !== jigsText(jigs.list)) setJigs({ ...jigs, list })
+  }
+  const counts = new Map<number, number>()
+  for (const x of edgesWithoutJig(full, jigs)) counts.set(x.angle, (counts.get(x.angle) ?? 0) + 1)
+  const pick = (angle: number) => {
+    const ks = edgesWithoutJig(mesh, jigs).filter((x) => x.angle === angle).map((x) => x.edge)
+    useModel.getState().set({ edit: true, tool: 'select', selectMode: 'edge', sel: selFrom(mesh, 'edge', { edges: ks }) })
+  }
+  return (
+    <>
+      <label className="field jig-field">
+        <span>Angles you have</span>
+        <input type="text" inputMode="text" value={text} placeholder="90, 135, 60-120" aria-invalid={bad} onChange={(e) => setText(e.target.value)} onBlur={save} onKeyDown={(e) => e.key === 'Enter' && save()} />
+      </label>
+      {bad ? <p className="warn-text">Type angles under 180, with commas between: 90, 135. For a jig that adjusts, type its range: 60-120.</p> : <p className="hint">Put commas between them. For a jig that adjusts, type its range, such as 60-120. Kept for all your projects.</p>}
+      <label className="field">
+        <span>Close enough within</span>
+        <select value={jigs.slack} onChange={(e) => setJigs({ ...jigs, slack: +e.target.value })}>
+          {[0, 0.5, 1, 2, 3, 5].map((d) => (
+            <option key={d} value={d}>
+              {d === 0 ? 'exact' : `${d}°`}
+            </option>
+          ))}
+        </select>
+      </label>
+      {!!jigs.list.length && (counts.size ? (
+        <>
+          <p className="small">No jig for:</p>
+          <ul className="edge-angles">
+            {[...counts].sort((a, b) => b[1] - a[1]).map(([a, n]) => (
+              <li key={a}>
+                <strong>{a}°</strong>
+                <span>
+                  {n} edge{n === 1 ? '' : 's'}
+                </span>
+                <button className="link" onClick={() => pick(a)} aria-label={`Show the edges at ${a}°`}>
+                  Show
+                </button>
+              </li>
+            ))}
+          </ul>
+          <label className="chk-row">
+            <input type="checkbox" checked={mark} onChange={(e) => useModel.getState().set({ markJigs: e.target.checked })} /> Mark them in pink on the model
+          </label>
+        </>
+      ) : (
+        <p className="small ok-text">You have a jig for every edge.</p>
+      ))}
     </>
   )
 }

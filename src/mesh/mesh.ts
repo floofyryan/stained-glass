@@ -345,10 +345,11 @@ export const edgeAngle = (m: Mesh, key: EdgeKey): number | null => edgeCorner(m,
  * to the edge, and turning it towards `inside` by the angle reaches the second.
  * `reach` is how far the narrower piece goes from the edge.
  */
-export function edgeCorner(m: Mesh, key: EdgeKey): { angle: number; from: V3; inside: V3; reach: number } | null {
+export function edgeCorner(m: Mesh, key: EdgeKey): { angle: number; from: V3; inside: V3; reach: number; faces: [number, number] } | null {
   const e = edges(m).get(key)
-  const fs = e?.faces.map((i) => m.faces[i]).filter((f) => !f.open) ?? []
-  if (fs.length !== 2) return null
+  const is = e?.faces.filter((i) => !m.faces[i].open) ?? []
+  if (is.length !== 2) return null
+  const fs = is.map((i) => m.faces[i])
   const side = (f: MeshFace) => {
     const n = newell(faceVerts(m, f))
     const i = f.loop.findIndex((v, k) => edgeKey(v, f.loop[(k + 1) % f.loop.length]) === key)
@@ -360,7 +361,5 @@ export function edgeCorner(m: Mesh, key: EdgeKey): { angle: number; from: V3; in
   const between = (Math.acos(Math.max(-1, Math.min(1, vdot(A.n, B.n)))) * 180) / Math.PI
   // the second piece is behind the first at an outside corner
   const angle = Math.round((vdot(A.n, B.into) < 1e-9 ? 180 - between : 180 + between) * 10) / 10
-  return { angle, from: A.into, inside: [-A.n[0], -A.n[1], -A.n[2]], reach: Math.min(A.reach, B.reach) }
+  return { angle, from: A.into, inside: [-A.n[0], -A.n[1], -A.n[2]], reach: Math.min(A.reach, B.reach), faces: [is[0], is[1]] }
 }
-/** An edge's angle in words. An inward corner is propped from outside, so it gives that angle too. */
-export const angleText = (a: number) => (a > 180 ? `${a}° inside, ${Math.round((360 - a) * 10) / 10}° outside` : `${a}°`)

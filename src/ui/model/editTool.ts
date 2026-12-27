@@ -3,6 +3,7 @@
  * for a box, Alt-click for a loop; move, turn and scale with X / Y / Z to lock
  * an axis and typed numbers; loop cut and knife. formTool.ts sits on top.
  */
+import { edgesWithoutJig, hasJig, jigAngle } from '../../geometry/jigs'
 import { faceTo3D } from '../../geometry/object3d'
 import { edgeCorner, edgeEnds, edgeKey, edges, faceAsObjectFace, faceCentre, faceVerts, meshBounds, vertexFaces, type EdgeKey } from '../../mesh/mesh'
 import {
@@ -198,45 +199,84 @@ const edgeSpot = (ctx: ViewCtx, a: V3, b: V3, t: number): V3 => {
   return vlerp(a, b, (t * kb) / (t * kb + (1 - t) * ka))
 }
 
-/** The angle at an edge, as an arc from one piece of glass to the other, with its size beside it. */
-function drawAngle(g: CanvasRenderingContext2D, ctx: ViewCtx, m: Mesh, key: EdgeKey, dpr: number) {
+/** The two pieces of glass at a picked edge, in the same colours as the side panel's drawing of the joint. */
+export const PIECE_COL = ['#0b8a86', '#7a4fd0'] as const
+const NO_JIG = '#e0218a'
+
+/**
+ * The angle a jig is set to at an edge: an arc between two lines, one lying on
+ * each piece of glass. `alone`: the only edge picked, so its two pieces are
+ * tinted as well.
+ */
+function drawAngle(g: CanvasRenderingContext2D, ctx: ViewCtx, m: Mesh, key: EdgeKey, dpr: number, alone: boolean) {
   const c = edgeCorner(m, key)
-  if (!c) return
+  if (!c || jigAngle(c.angle) > 179.5) return
+  const none = hasJig(md().jigs, c.angle) === false
   // near the end that's lower on screen, clear of the length, the arrows and the buttons above
   const ends = edgeEnds(key).map((v) => m.verts[v])
   const [lo, hi] = ctx.toScreen(ends[0]).y > ctx.toScreen(ends[1]).y ? ends : [ends[1], ends[0]]
   const at = vlerp(lo, hi, 0.2)
   const o = ctx.toScreen(at)
   const px = Math.max(...[c.from, c.inside].map((d) => { const p = ctx.toScreen(vadd(at, d)); return Math.hypot(p.x - o.x, p.y - o.y) }), 1e-6)
-  const r = Math.min(36 / px, c.reach * 0.8)
+  const r = Math.min((alone ? 46 : 30) / px, c.reach * 0.75)
   const spot = (deg: number, k = 1) => {
     const a = (deg * Math.PI) / 180
     return ctx.toScreen(vadd(at, vadd(vscale(c.from, Math.cos(a) * r * k), vscale(c.inside, Math.sin(a) * r * k))))
   }
-  const arc = (a: number, b: number, dashed: boolean) => {
-    const pts = [...Array(33).keys()].map((i) => spot(a + ((b - a) * i) / 32))
+  if (alone)
+    c.faces.forEach((f, i) => {
+      g.beginPath()
+      m.faces[f].loop.forEach((v, k) => {
+        const p = ctx.toScreen(m.verts[v])
+        if (k) g.lineTo(p.x * dpr, p.y * dpr)
+        else g.moveTo(p.x * dpr, p.y * dpr)
+      })
+      g.closePath()
+      g.fillStyle = PIECE_COL[i] + '38'
+      g.fill()
+    })
+  // an inward corner is held from outside, so the arc goes round that way
+  const [a, b] = c.angle > 180 ? [c.angle, 360] : [0, c.angle]
+  const pts = [...Array(33).keys()].map((i) => spot(a + ((b - a) * i) / 32))
+  g.beginPath()
+  g.moveTo(o.x * dpr, o.y * dpr)
+  for (const p of pts) g.lineTo(p.x * dpr, p.y * dpr)
+  g.closePath()
+  g.fillStyle = none ? 'rgba(208, 24, 127, 0.28)' : 'rgba(255, 165, 30, 0.45)'
+  g.fill()
+  g.lineCap = 'round'
+  ;[0, c.angle].forEach((deg, i) => {
+    const p = spot(deg, 1.25)
     g.beginPath()
     g.moveTo(o.x * dpr, o.y * dpr)
-    for (const p of pts) g.lineTo(p.x * dpr, p.y * dpr)
-    g.closePath()
-    g.fillStyle = dashed ? 'rgba(224, 138, 20, 0.12)' : 'rgba(224, 138, 20, 0.3)'
-    g.fill()
-    g.beginPath()
-    pts.forEach((p, i) => (i ? g.lineTo(p.x * dpr, p.y * dpr) : g.moveTo(p.x * dpr, p.y * dpr)))
-    g.setLineDash(dashed ? [4 * dpr, 3 * dpr] : [])
-    g.strokeStyle = '#c76f00'
-    g.lineWidth = 2 * dpr
+    g.lineTo(p.x * dpr, p.y * dpr)
+    g.strokeStyle = PIECE_COL[i]
+    g.lineWidth = 3.5 * dpr
     g.stroke()
-    g.setLineDash([])
-    // the size, just past the middle of the arc, however thin the arc looks from here
-    const mid = spot((a + b) / 2)
-    const dx = mid.x - o.x, dy = mid.y - o.y, l = Math.hypot(dx, dy)
-    const [ux, uy] = l > 1 ? [dx / l, dy / l] : [1, 0]
-    pill(g, `${Math.round((b - a) * 10) / 10}°`, (mid.x + ux * 20) * dpr, (mid.y + uy * 13) * dpr, dpr)
-  }
-  arc(0, c.angle, false)
-  // an inward corner is propped from outside, so that angle is marked as well
-  if (c.angle > 180) arc(c.angle, 360, true)
+  })
+  g.lineCap = 'butt'
+  g.beginPath()
+  pts.forEach((p, i) => (i ? g.lineTo(p.x * dpr, p.y * dpr) : g.moveTo(p.x * dpr, p.y * dpr)))
+  g.strokeStyle = none ? NO_JIG : '#c76f00'
+  g.lineWidth = 2.5 * dpr
+  g.stroke()
+  // the size, just past the middle of the arc, however thin the arc looks from here
+  const mid = spot((a + b) / 2)
+  const dx = mid.x - o.x, dy = mid.y - o.y, l = Math.hypot(dx, dy)
+  const [ux, uy] = l > 1 ? [dx / l, dy / l] : [1, 0]
+  const text = `${jigAngle(c.angle)}°${none ? ' · no jig' : ''}`
+  const size = (alone ? 14 : 11) * dpr
+  g.font = `700 ${size}px system-ui, sans-serif`
+  const w = g.measureText(text).width + 12 * dpr, h = size + 8 * dpr
+  const x = mid.x * dpr + ux * (w / 2 + 5 * dpr), y = mid.y * dpr + uy * (h / 2 + 5 * dpr)
+  g.fillStyle = none ? NO_JIG : '#a85c00'
+  g.beginPath()
+  g.roundRect(x - w / 2, y - h / 2, w, h, 5 * dpr)
+  g.fill()
+  g.fillStyle = '#fff'
+  g.textAlign = 'center'
+  g.textBaseline = 'middle'
+  g.fillText(text, x, y + 0.5 * dpr)
 }
 
 /** Corner-by-corner selecting and editing; the form tool sits on top of it. */
@@ -921,6 +961,21 @@ export function makeEditTool(opts: EditToolOpts): EditTool3D {
       const s = md().session?.live ? noSel() : md().sel
       const sm = mode()
       const hid = hiddenIdx(m)
+      // edges there's no jig for
+      if (md().markJigs && !modal && !md().session?.live && !md().sketch)
+        for (const { edge } of edgesWithoutJig(m, md().jigs)) {
+          const fs = edges(m).get(edge)!.faces
+          if (fs.every((i) => hid.has(i))) continue
+          const [p, q] = edgeEnds(edge).map((v) => S(m.verts[v]))
+          g.strokeStyle = NO_JIG
+          g.globalAlpha = fs.some((i) => vis[i]) ? 1 : 0.35
+          g.lineWidth = 5.5 * dpr
+          g.beginPath()
+          g.moveTo(p.x, p.y)
+          g.lineTo(q.x, q.y)
+          g.stroke()
+          g.globalAlpha = 1
+        }
       {
         // selected faces
         const fsel = new Set(s.faces)
@@ -1063,7 +1118,7 @@ export function makeEditTool(opts: EditToolOpts): EditTool3D {
             const mid = S(vlerp(m.verts[a], m.verts[b], 0.5))
             const text = inch(Math.hypot(...(vsub(m.verts[a], m.verts[b]) as [number, number, number])))
             // an edge that was picked shows the angle the glass meets at, too
-            if (sm === 'edge') drawAngle(g, ctx, m, k, dpr)
+            if (sm === 'edge') drawAngle(g, ctx, m, k, dpr, ks.length === 1)
             pill(g, text, mid.x, mid.y, dpr)
             pills.push({ edge: k, x: mid.x / dpr, y: mid.y / dpr, w: text.length * 7 + 8, h: 18 })
           }

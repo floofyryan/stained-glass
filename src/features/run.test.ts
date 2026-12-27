@@ -3,7 +3,7 @@ import { objectJoints } from '../geometry/assembly'
 import { newProject } from '../model/defaults'
 import { applyObject, meshParams } from '../store/features'
 import type { Mesh, V3 } from '../model/types'
-import { angleText, checkMesh, edgeAngle, edgeCorner, edges, edgeEnds, faceVerts, flatness, meshBounds } from '../mesh/mesh'
+import { checkMesh, edgeAngle, edgeCorner, edges, edgeEnds, faceVerts, flatness, meshBounds } from '../mesh/mesh'
 import { primitive } from '../mesh/shapes'
 import { newell, vdot, vnorm } from '../mesh/v3'
 import { isClosed, volume } from '../solid/boolean'
@@ -217,7 +217,6 @@ describe('parts, repeats, edges', () => {
     // an L: its inside corner turns the other way
     const L = pull(rect(box(4, 4, 4), UP, -1, 0, 2, 4), 4).mesh
     expect(all(L).filter((a) => a === 270).length).toBe(1)
-    expect(angleText(270)).toBe('270° inside, 90° outside')
     // turning from the first piece through the inside by the angle reaches the second, as the arc is drawn
     for (const m of [cube, cut, L])
       for (const [e, info] of edges(m)) {

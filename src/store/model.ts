@@ -3,6 +3,7 @@
  * preview of an operation in progress, and the last operation (so its numbers
  * can be changed afterwards, as Blender's "Adjust last operation").
  */
+import { NO_JIGS, type Jigs } from '../geometry/jigs'
 import { create } from 'zustand'
 import { noSel, type OpResult, type Sel } from '../mesh/ops'
 import type { HardwareKind, Mesh, Modifier, Project, V3 } from '../model/types'
@@ -100,6 +101,9 @@ type ModelState = {
   statsOn: boolean
   /** edge lengths drawn on the selection */
   measure: boolean
+  /** the jigs you own, and whether edges with none are marked on the model */
+  jigs: Jigs
+  markJigs: boolean
   /** faces hidden while editing (H), by id; Alt+H shows them again */
   hidden: string[]
   /** the last command run on the selection, for Shift+R */
@@ -135,6 +139,26 @@ export function setNav(nav: NavPreset) {
   }
 }
 
+const JIG_KEY = 'gs-jigs'
+function readSavedJigs(): Jigs {
+  try {
+    const v = JSON.parse(localStorage.getItem(JIG_KEY) ?? 'null')
+    const ok = v && Array.isArray(v.list) && v.list.every((x: unknown) => Array.isArray(x) && x.length === 2 && x.every((n) => Number.isFinite(n))) && Number.isFinite(v.slack)
+    return ok ? { list: v.list, slack: v.slack } : NO_JIGS
+  } catch {
+    return NO_JIGS
+  }
+}
+/** Remember the jigs you own, for every project. */
+export function setJigs(jigs: Jigs) {
+  useModel.getState().set({ jigs })
+  try {
+    localStorage.setItem(JIG_KEY, JSON.stringify(jigs))
+  } catch {
+    /* only for this visit */
+  }
+}
+
 export const useModel = create<ModelState>((set) => ({
   edit: true,
   filter: 'auto',
@@ -165,6 +189,8 @@ export const useModel = create<ModelState>((set) => ({
   redoPing: 0,
   statsOn: true,
   measure: true,
+  jigs: readSavedJigs(),
+  markJigs: true,
   hidden: [],
   lastRun: null,
   hints: [],

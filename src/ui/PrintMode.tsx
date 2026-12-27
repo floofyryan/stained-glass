@@ -12,6 +12,8 @@ import { hosted, saveFileOrWarn } from './save'
 import { faceLabel } from '../mesh/mesh'
 import { doorsOf, hardwareList, isLid } from '../hardware/hardware'
 import { hangerSpots } from '../hardware/panel'
+import { hasJig, jigAngle } from '../geometry/jigs'
+import { useModel } from '../store/model'
 import { angleGroups, jointTotals, objectJoints, seamTags } from '../geometry/assembly'
 import { fmtIn } from '../model/units'
 
@@ -65,7 +67,7 @@ export function PrintMode() {
       const seams = objectJoints(object)
         .filter((j) => j.kind === 'seam')
         .map((j) => ({ label: j.label!, a: object.faces[j.a].name, b: object.faces[j.b!].name, length: j.length, angle: j.angle, opens: j.opens }))
-      out.push(...assemblyPages({ name: project.name, panels: object.faces.length, joints: tot.joints, jointLength: tot.jointLength, angles: angleGroups(object), seams, doors: object.params.mesh ? doorsOf(object.params.mesh).map((d) => ({ name: isLid(d.h) ? 'Lid' : 'Door', face: faceLabel(object.params.mesh!.faces.find((f) => f.id === d.face)!) })) : [], hardware: object.params.mesh ? hardwareList(object.params.mesh) : [] }, spec, (v) => fmtIn(v, 16)))
+      out.push(...assemblyPages({ name: project.name, panels: object.faces.length, joints: tot.joints, jointLength: tot.jointLength, angles: angleGroups(object).map((g) => ({ ...g, noJig: hasJig(useModel.getState().jigs, g.angle) === false ? `no ${jigAngle(g.angle)}° jig` : undefined })), seams, doors: object.params.mesh ? doorsOf(object.params.mesh).map((d) => ({ name: isLid(d.h) ? 'Lid' : 'Door', face: faceLabel(object.params.mesh!.faces.find((f) => f.id === d.face)!) })) : [], hardware: object.params.mesh ? hardwareList(object.params.mesh) : [] }, spec, (v) => fmtIn(v, 16)))
     }
     return out
   }, [pattern, src, o, spec, withPattern, withTemplates, project.name, object, withAssembly])
