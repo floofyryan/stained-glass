@@ -4,6 +4,7 @@
  * 1 in test square on every page. Everything here is pure and unit-tested;
  * render.ts turns pages into SVG or PDF.
  */
+import { flattenLoops } from '../geometry/loops'
 import { flattenLine } from '../geometry/bezier'
 import { bbox, type Poly } from '../geometry/polygon'
 import { labelPoint, type Piece } from '../geometry/regions'
@@ -259,20 +260,11 @@ export function patternDrawing(src: PrintSource, o: DrawOptions): Drawing {
   // lead/foil lines at true width, panel border included
   const w = Math.max(0.02, src.leadWidth)
   for (const l of src.lines) prims.push({ kind: 'poly', pts: flattenLine(l, 0.005), closed: false, stroke: INK, width: w })
-  prims.push({
-    kind: 'poly',
-    pts: src.outline?.length
-      ? src.outline.flatMap((l) => flattenLine(l, 0.005).slice(0, -1))
-      : [
-          { x: 0, y: 0 },
-          { x: src.width, y: 0 },
-          { x: src.width, y: src.height },
-          { x: 0, y: src.height },
-        ],
-    closed: true,
-    stroke: INK,
-    width: w,
-  })
+  // an object that unfolds into separate groups has an outline round each
+  const edges = src.outline?.length
+    ? flattenLoops(src.outline, 0.005)
+    : [[{ x: 0, y: 0 }, { x: src.width, y: 0 }, { x: src.width, y: src.height }, { x: 0, y: src.height }]]
+  for (const pts of edges) prims.push({ kind: 'poly', pts, closed: true, stroke: INK, width: w })
   for (const p of src.pieces) prims.push(...pieceLabels(p.outer, p.holes, p.number, lib.get(src.assigned.get(p.id)?.glassId ?? ''), src.assigned.get(p.id), o, p.label))
   for (const t of src.seamTags ?? []) {
     prims.push({ kind: 'circle', x: t.at.x, y: t.at.y, r: 0.13, stroke: INK, width: 0.012, fill: '#ffffff' })

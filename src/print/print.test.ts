@@ -134,6 +134,13 @@ describe('clipping', () => {
 })
 
 describe('print scale', () => {
+  it('draws an outline round each group of an object in two parts, with nothing between them', () => {
+    const square = (x: number): LeadLine[] => [[x, 0], [x + 1, 0], [x + 1, 1], [x, 1]].map(([a, b], i, q) => ({ id: `${x}${i}`, p0: { x: a, y: b }, p1: { x: q[(i + 1) % 4][0], y: q[(i + 1) % 4][1] } }))
+    const d = patternDrawing({ ...source(0), lines: [], pieces: [], outline: [...square(0), ...square(3)] }, { glassNames: false, grain: false, tint: false })
+    const edges = d.prims.filter((p) => p.kind === 'poly' && p.closed && p.stroke)
+    expect(edges).toHaveLength(2)
+    for (const e of edges) if (e.kind === 'poly') expect(Math.max(...e.pts.map((q) => q.x)) - Math.min(...e.pts.map((q) => q.x))).toBeCloseTo(1)
+  })
   it('pattern SVG is true size: inches as user units and width in inches', () => {
     const src = source(0)
     const d = patternDrawing(src, opts)
