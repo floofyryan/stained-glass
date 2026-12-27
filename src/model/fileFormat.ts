@@ -47,6 +47,10 @@ function readLine(v: unknown): LeadLine | null {
     out.c1 = c1
     out.c2 = c2
   }
+  if (isObj(v.part) && typeof v.part.of === 'string') {
+    const k = num(v.part.k, 0, 0, 1000), n = num(v.part.n, 1, 1, 1000), turn = num(v.part.turn, 0, 0, 1000)
+    out.part = { of: v.part.of, k, n, turn, ...(v.part.mirror === true ? { mirror: true } : {}), ...(v.part.join === true ? { join: true } : {}) }
+  }
   return out
 }
 

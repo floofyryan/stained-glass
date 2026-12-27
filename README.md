@@ -80,15 +80,29 @@ and join them. Every face is one flat piece of glass.
 - **Look around** with a mouse (middle-drag, wheel) or a trackpad (two fingers,
   pinch); choose under View. `.` looks straight at a face, Home fits everything.
 - **Design** (Tab) switches to designing the glass straight on the shape:
-  - **Pattern** (T): squares, diamonds, bricks, stripes, waves, sunburst,
-    medallion or a border, on its own or round another pattern. Point at a face
-    to see it, click to put it on. *Put it on* takes in this face, every face
-    the same shape, all the sides, or every face. The pattern just put on
-    follows the settings until you do something else. *Plain* clears a face.
+  - **Pattern** (T): squares, diamonds, bricks, stripes, waves, scales, petals,
+    ogee, vine, flowers, one flower, sunburst, medallion or a border, on its own
+    or round another pattern. Point at a face to see it, click to put it on.
+    *Put it on* takes in this face, every face the same shape, all the sides, or
+    every face. The pattern just put on follows the settings until you do
+    something else. *Plain* clears a face.
   - **Line** (D), **Curve** (C: start, end, then the bend) and **Shape** (S:
-    circle, rectangle, polygon, star). Shapes get lines out to the edges, so
-    the glass round them can be cut; untick *Join it to the edges* to leave
-    them off. *Put it on* here is the Faces setting of Draw's Symmetry.
+    circle, rectangle, polygon, star, flower, tulip, leaf, heart, drop, moon,
+    butterfly). A flower has settings for its petals, their shape, how full they
+    are and its middle, and follows them until you do something else. Shapes get
+    lines out to the edges, so the glass round them can be cut; untick *Join it
+    to the edges* to leave them off. *Put it on* here is the Faces setting of
+    Draw's Symmetry.
+  - **Adjust** (A): change lead that's already drawn. Drag a line to bend it, a
+    square to move its end, a round handle to shape the curve; the blue spot
+    moves a whole shape and the yellow one sizes and turns it. Every petal, or
+    both sides of a leaf, changes alike unless you untick it, and so do matching
+    faces. Delete removes the shape.
+  - **Snapping**: to ends, corners, middles, the centre of the face and of
+    shapes, lines and edges, in line with centres (a dashed line shows what), a
+    size already used, or a grid. It says what it caught. Untick *Snap*, or hold
+    Alt, to go without. The flat Draw step snaps to centres and middles too, and
+    has the same shapes; its select tool bends their curves.
   - **Erase** (X) and **Paint glass** (P). The same tools are in the 3D view
     beside the flat drawing. The piece count by the size counts the pieces the
     lead makes.

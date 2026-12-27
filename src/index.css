@@ -3522,3 +3522,31 @@ kbd {
   stroke: currentColor;
   stroke-width: 1.5;
 }
+.snap-guide {
+  stroke: #c03fa0;
+  stroke-width: 1.5px;
+  stroke-dasharray: 5 4;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+.snap-label {
+  fill: #2b2a28;
+  paint-order: stroke;
+  stroke: #fff;
+  stroke-width: 3px;
+  vector-effect: non-scaling-stroke;
+  font-weight: 600;
+  pointer-events: none;
+}
+.pattern-grid svg {
+  stroke-linejoin: round;
+}
+.design-options .row button {
+  flex: 1;
+}
+.design-options .row .check {
+  flex: 0 0 74px;
+}
+.design-options.floating {
+  width: 292px;
+}

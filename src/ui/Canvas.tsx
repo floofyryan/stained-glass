@@ -4,6 +4,9 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { isCurve, lineToSvgPath, nearestOnLine, quadControlThrough, quadToCubic } from '../geometry/bezier'
 import { pieceAt } from '../geometry/regions'
 import { faceAt } from '../geometry/object3d'
+import { faceMarks, snapOnFace, type FaceMarks } from '../geometry/faceSnap'
+import { isMotif, motifFromDrag } from '../geometry/motifs'
+import { pointInPolygon } from '../geometry/polygon'
 import { ObjectNetLayer } from './ObjectNetLayer'
 import { shapeFromDrag, symmetryGuides, symmetryTransforms } from '../geometry/shapes'
 import { takeFiles } from './dropIn'
@@ -204,7 +207,27 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
     return () => clearTimeout(t)
   }, [toast])
 
+  const drawnShape = (a: Pt, b: Pt, fromCenter: boolean, constrain: boolean, id: () => string) =>
+    isMotif(shape.kind) ? motifFromDrag(shape.kind, a, b, shape.motif, constrain, id) : shapeFromDrag(shape.kind, a, b, { sides: shape.sides, innerRatio: shape.innerRatio, fromCenter, constrain }, id)
+
   // ---- snapping -------------------------------------------------------------
+  /** Centres and middles on the panel, or on the object's face under a point. */
+  const marksKept = useRef<{ lines: unknown; size: string; shape: unknown; made: Map<number, FaceMarks> } | null>(null)
+  const marksAt = (p: Pt, without?: Set<string>): FaceMarks => {
+    const o = project.shape?.object, face = o ? faceAt(o, p) : 0
+    const size = `${W}x${H}`
+    if (marksKept.current?.lines !== project.lines || marksKept.current.size !== size || marksKept.current.shape !== project.shape) marksKept.current = { lines: project.lines, size, shape: project.shape, made: new Map() }
+    const kept = without?.size ? undefined : marksKept.current.made.get(face)
+    if (kept) return kept
+    const net = o && face >= 0 ? o.faces[face].net : panel.poly
+    const here = project.lines.filter((l) => !without?.has(l.id) && (!o || pointInPolygon(l.p0, net) || pointInPolygon(l.p1, net)))
+    const m = faceMarks(net, [1, 0, 0, 1, 0, 0], here)
+    // ends and corners are found already, and a curved edge has no middles worth having
+    m.marks = m.marks.filter((k) => k.label !== 'end' && k.label !== 'corner' && (o || k.label !== 'middle of the edge'))
+    if (!o) for (const l of panel.lines) if (!isCurve(l) && dist(l.p0, l.p1) > 0.3) m.marks.push({ p: { x: (l.p0.x + l.p1.x) / 2, y: (l.p0.y + l.p1.y) / 2 }, label: 'middle of the edge' })
+    if (!without?.size) marksKept.current.made.set(face, m)
+    return m
+  }
   const doSnap = (p: Pt, exclude?: Pt[], shiftFrom?: Pt, excludeLines?: Set<string>): SnapResult => {
     const s = snapPoint(p, {
       lines: panel.folds.length ? [...panel.folds, ...project.lines] : project.lines,
@@ -216,6 +239,11 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
       exclude,
       excludeLines,
     })
+    if (s.kind !== 'end') {
+      // centres and middles, and in line with centres
+      const m = snapOnFace(p, marksAt(p, excludeLines), SNAP_PX * px)
+      if (m.kind === 'end' || (m.guides.length && !shiftFrom && s.kind !== 'line' && s.kind !== 'border')) return { p: m.p, kind: m.kind === 'end' ? 'end' : 'line', label: m.label, guides: m.guides }
+    }
     if (shiftFrom && (s.kind === 'none' || s.kind === 'grid')) return { p: constrainAngle(shiftFrom, p), kind: 'none' }
     return s
   }
@@ -507,7 +535,7 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
     }
     if (d?.type === 'shape') {
       const end = shapeEnd ?? d.start
-      const lines = shapeFromDrag(shape.kind, d.start, end, { sides: shape.sides, innerRatio: shape.innerRatio, fromCenter: d.alt, constrain: d.shift }, newLineId)
+      const lines = drawnShape(d.start, end, d.alt, d.shift, newLineId)
       if (lines.length && dist(d.start, end) > 2 * px) addLines(lines)
       setShapeEnd(null)
       setSnap(null)
@@ -583,7 +611,7 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
 
   if (drawing && tool === 'shape' && drag.current?.type === 'shape' && shapeEnd) {
     const d = drag.current
-    const ls = shapeFromDrag(shape.kind, d.start, shapeEnd, { sides: shape.sides, innerRatio: shape.innerRatio, fromCenter: d.alt, constrain: d.shift }, () => '')
+    const ls = drawnShape(d.start, shapeEnd, d.alt, d.shift, () => '')
     preview = (
       <>
         {ls.map((l, i) => (
@@ -739,6 +767,12 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
                     ))}
                 {draft && <circle cx={draft.p0.x} cy={draft.p0.y} r={3 * px} className="draft-pt" />}
                 {draft?.p1 && <circle cx={draft.p1.x} cy={draft.p1.y} r={3 * px} className="draft-pt" />}
+                {snap?.guides?.map(([a, b], i) => <line key={`g${i}`} x1={a.x} y1={a.y} x2={b.x} y2={b.y} className="snap-guide" />)}
+                {snap?.label && (
+                  <text x={snap.p.x + 12 * px} y={snap.p.y + 24 * px} fontSize={11 * px} className="snap-label">
+                    {snap.label}
+                  </text>
+                )}
                 {snap && snap.kind !== 'none' && (
                   <circle cx={snap.p.x} cy={snap.p.y} r={(snap.kind === 'end' ? 7 : 5) * px} className={`snap snap-${snap.kind}`} />
                 )}
@@ -760,7 +794,7 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
       {drawing && (tool === 'line' || tool === 'curve' || tool === 'pen' || tool === 'shape' || tool === 'image') && (
         <div className="canvas-hint">
           {tool === 'shape'
-            ? shape.kind === 'polygon' || shape.kind === 'star'
+            ? shape.kind === 'polygon' || shape.kind === 'star' || isMotif(shape.kind)
               ? 'Drag out from the centre · Shift = 15° steps'
               : 'Drag corner to corner · Shift = square or circle · Alt = from the centre'
             : tool === 'image'

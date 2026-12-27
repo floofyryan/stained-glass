@@ -2,6 +2,7 @@ import { panelOf } from '../geometry/outline'
 import { create } from 'zustand'
 import { newProject, starterLibrary, uid } from '../model/defaults'
 import type { GlassSheet, LeadLine, Project } from '../model/types'
+import { DEFAULT_MOTIF, type MotifKind, type MotifOptions } from '../geometry/motifs'
 import { type ShapeKind, type Symmetry } from '../geometry/shapes'
 import { repeatCopies } from '../geometry/object3d'
 import { describe, diffProjects, isEmpty, type Step, type StepEdit, type StepMeta } from './timeline'
@@ -53,7 +54,7 @@ type State = {
   saveState: 'idle' | 'saving' | 'saved' | 'error'
   projectsOpen: boolean
   symmetry: Symmetry
-  shape: { kind: ShapeKind; sides: number; innerRatio: number }
+  shape: { kind: ShapeKind | MotifKind; sides: number; innerRatio: number; motif: MotifOptions }
   /** picture selected for moving / resizing */
   selectedTrace: string | null
   pendingSvg: PendingSvg | null
@@ -94,7 +95,7 @@ type Actions = {
   loadProject: (p: Project) => void
   setLibrary: (fn: (l: GlassSheet[]) => GlassSheet[]) => void
   set: (partial: Partial<State>) => void
-  addLines: (lines: LeadLine[]) => void
+  addLines: (lines: LeadLine[], meta?: StepMeta) => void
   deleteLines: (ids: string[]) => void
   focusOn: (x: number, y: number) => void
 }
@@ -148,7 +149,7 @@ export const useStore = create<State & Actions>((set, get) => ({
   saveState: 'idle',
   projectsOpen: false,
   symmetry: { mode: 'off', count: 8, mirror: false },
-  shape: { kind: 'rect', sides: 6, innerRatio: 0.5 },
+  shape: { kind: 'rect', sides: 6, innerRatio: 0.5, motif: DEFAULT_MOTIF },
   selectedTrace: null,
   pendingSvg: null,
   show3d: true,
@@ -251,12 +252,12 @@ export const useStore = create<State & Actions>((set, get) => ({
   loadProject: (p) => set({ project: p, start: p, steps: [], cursor: 0, undone: false, pendingBase: null, pendingMeta: null, editingStep: null, selection: [], selectedPiece: null, activeGlass: null, selectedTrace: null }),
   setLibrary: (fn) => set({ library: fn(get().library) }),
   set: (partial) => set(partial),
-  addLines: (lines) => {
+  addLines: (lines, meta) => {
     const { symmetry } = get()
     get().update((p) => {
       const copies = repeatCopies(lines, symmetry, panelOf(p.width, p.height, p.shape), p.lines, newLineId)
       return { ...p, lines: [...p.lines, ...lines, ...copies] }
-    })
+    }, meta ?? true)
   },
   deleteLines: (ids) => {
     if (!ids.length) return

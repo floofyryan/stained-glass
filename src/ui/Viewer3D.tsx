@@ -432,6 +432,11 @@ export function Viewer3D(props: Props) {
     if (!onGizmo && !orbitBtn && (!panBtn || e.button === 2) && ctxRef.current && cbs.current.tool?.down?.(p, ctxRef.current)) byTool = true
     v.drag = { x: e.clientX, y: e.clientY, yaw: v.yaw, pitch: v.pitch, panX: v.panX, panY: v.panY, pan: (panBtn && !(e.button === 1 && !e.shiftKey)) || (!byTool && e.button === 0 && e.shiftKey), moved: false, byTool, gizmo: onGizmo }
   }
+  // what's under the pointer changes the cursor, without drawing the page again
+  const showCursor = () => {
+    const c = cbs.current.tool?.cursor?.()
+    if (c && canvas.current) canvas.current.style.cursor = c
+  }
   const move = (e: React.PointerEvent) => {
     const v = view.current
     if (pointers.current.has(e.pointerId)) pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
@@ -446,7 +451,9 @@ export function Viewer3D(props: Props) {
     const ctx = ctxRef.current
     const p = info(e)
     if (!v.drag) {
-      if (ctx && cbs.current.tool?.move?.(p, ctx, false)) return
+      const took = ctx && cbs.current.tool?.move?.(p, ctx, false)
+      showCursor()
+      if (took) return
       const f = faceUnder(p.q)
       if (f !== hoverRef.current) {
         hoverRef.current = f
@@ -458,6 +465,7 @@ export function Viewer3D(props: Props) {
     if (Math.abs(dx) + Math.abs(dy) > 3) v.drag.moved = true
     if (v.drag.byTool) {
       if (ctx) cbs.current.tool?.move?.(p, ctx, true)
+      showCursor()
       return
     }
     if (v.drag.pan) {
@@ -588,6 +596,10 @@ export function Viewer3D(props: Props) {
     }
   }
   const cursor = tool?.cursor?.() ?? 'grab'
+  // a tool may have changed it since
+  useEffect(() => {
+    if (canvas.current) canvas.current.style.cursor = tool?.cursor?.() ?? 'grab'
+  }, [tool])
   return (
     <div className={`viewer3d ${props.className ?? ''}`} style={{ width: W, height: H }}>
       <canvas ref={glCanvas} className="viewer3d-gl" style={{ width: W, height: H }} aria-hidden />

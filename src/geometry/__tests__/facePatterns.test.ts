@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { LeadLine, ObjectParams } from '../../model/types'
 import { buildObject, defaultParams, faceAt } from '../object3d'
 import { applyPattern, bentLine, DEFAULT_PATTERN, FACE_PATTERNS, facePattern, faceShape, patternFaces, uprightAxes } from '../facePatterns'
+import { DEFAULT_MOTIF, MOTIFS } from '../motifs'
 import { panelOf } from '../outline'
 import { area } from '../polygon'
 import { detectPieces } from '../regions'
@@ -57,12 +58,12 @@ describe('patterns on faces', () => {
 })
 
 describe('shapes and curves on faces', () => {
-  for (const kind of ['circle', 'rect', 'polygon', 'star'] as const)
+  for (const kind of ['circle', 'rect', 'polygon', 'star', ...MOTIFS.map((m) => m.id)] as const)
     it(`joins a ${kind} to the edges so no piece has a hole`, () => {
       const b = buildObject(defaultParams('box')), o = b.shape.object!, net = o.faces[0].net
       const c = { x: net.reduce((a, p) => a + p.x / net.length, 0), y: net.reduce((a, p) => a + p.y / net.length, 0) }
       const to = { x: c.x + 0.7, y: c.y + 0.5 }
-      const own = { kind, sides: 6, join: true }
+      const own = { kind, sides: 6, join: true, motif: DEFAULT_MOTIF }
       const r = detect(b, faceShape(o, 0, c, to, own, false, [], id))
       expect(r.dangling).toHaveLength(0)
       expect(r.pieces.some((p) => p.holes.length)).toBe(false)

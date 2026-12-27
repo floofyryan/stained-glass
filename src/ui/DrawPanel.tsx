@@ -6,6 +6,8 @@ import type { LeadLine } from '../model/types'
 import { fmtIn } from '../model/units'
 import { usePieces } from '../store/analysis'
 import { newLineId, useStore } from '../store/store'
+import { isMotif } from '../geometry/motifs'
+import { MotifControls, ShapePicker } from './MotifControls'
 import { InchInput } from './InchInput'
 import { clipLinesToPanel, refitLines, type BorderDesign, type ShapeKind, type SymmetryMode } from '../geometry/shapes'
 import { copyFaceDesign, matchingFaceMaps, OBJECT_LABELS, repeatCopies } from '../geometry/object3d'
@@ -218,7 +220,7 @@ export function DrawPanel() {
         <label className="check">
           <input type="checkbox" checked={showNumbers} onChange={(e) => set({ showNumbers: e.target.checked })} /> Show piece numbers
         </label>
-        <p className="hint">Line ends always snap to other ends, to lines and to the panel edge.</p>
+        <p className="hint">Things always snap to line ends, centres and middles, to lines and the edge, and in line with centres.</p>
       </Section>
       <NextStep mode="draw" />
     </div>
@@ -236,19 +238,11 @@ function mirrorSelection(sel: LeadLine[]) {
   set({ selection: [...sel.map((l) => l.id), ...added] })
 }
 
-const SHAPES: { id: ShapeKind; label: string; icon: string }[] = [
-  { id: 'rect', label: 'Rectangle', icon: 'M4 6h16v12H4z' },
-  {
-    id: 'ellipse',
-    label: 'Ellipse',
-    icon: 'M12 5c4.4 0 8 3.1 8 7s-3.6 7-8 7-8-3.1-8-7 3.6-7 8-7z',
-  },
-  { id: 'polygon', label: 'Polygon', icon: 'M12 3l8 6-3 10H7L4 9z' },
-  {
-    id: 'star',
-    label: 'Star',
-    icon: 'M12 3l2.6 6 6.4.6-4.9 4.2 1.5 6.2L12 16.8 6.4 20l1.5-6.2L3 9.6 9.4 9z',
-  },
+const SHAPES: { id: ShapeKind; label: string }[] = [
+  { id: 'rect', label: 'Rectangle' },
+  { id: 'ellipse', label: 'Ellipse' },
+  { id: 'polygon', label: 'Polygon' },
+  { id: 'star', label: 'Star' },
 ]
 
 function ShapeOptions() {
@@ -258,15 +252,8 @@ function ShapeOptions() {
   return (
     <section>
       <h3>Shape</h3>
-      <div className="seg icons">
-        {SHAPES.map((k) => (
-          <button key={k.id} className={shape.kind === k.id ? 'active' : ''} title={k.label} onClick={() => setShape({ kind: k.id })}>
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round">
-              <path d={k.icon} />
-            </svg>
-          </button>
-        ))}
-      </div>
+      <ShapePicker plain={SHAPES} value={shape.kind} onChange={(kind) => setShape({ kind })} />
+      {isMotif(shape.kind) && <MotifControls value={shape.motif} flower={shape.kind === 'flower'} onChange={(c) => setShape({ motif: { ...shape.motif, ...c } })} />}
       {(shape.kind === 'polygon' || shape.kind === 'star') && (
         <div className="row">
           <label>{shape.kind === 'star' ? 'Points' : 'Sides'}</label>
@@ -289,7 +276,7 @@ function ShapeOptions() {
           <input type="range" min={0.2} max={0.85} step={0.05} value={1.05 - shape.innerRatio} onChange={(e) => setShape({ innerRatio: 1.05 - +e.target.value })} />
         </div>
       )}
-      <p className="hint">Shapes join up with the lines they cross. Symmetry copies them too.</p>
+      <p className="hint">Shapes join up with the lines they cross. Pick a curve with the select tool to bend it. Symmetry copies them too.</p>
     </section>
   )
 }

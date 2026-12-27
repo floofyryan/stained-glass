@@ -1,15 +1,39 @@
 import { useMemo, useRef } from 'react'
-import { applyPattern, FACE_PATTERNS, faceShape, patternFaces, type FacePattern, type FacePatternKind, type FaceShapeKind, type PatternScope } from '../../geometry/facePatterns'
-import { panelOf } from '../../geometry/outline'
+import { lineToSvgPath } from '../../geometry/bezier'
+import { splitByFace } from '../../geometry/camera3d'
+import { applyPattern, DEFAULT_PATTERN, FACE_PATTERNS, facePattern, faceShape, patternFaces, TILED, uprightAxes, type FacePattern, type FacePatternKind, type PatternScope } from '../../geometry/facePatterns'
+import { faceMarks, type FaceMarks } from '../../geometry/faceSnap'
+import { DEFAULT_MOTIF, isMotif } from '../../geometry/motifs'
+import type { LeadLine, Object3D, ObjectFace } from '../../model/types'
 import { usePieces } from '../../store/analysis'
 import { assignPiece } from '../../store/assign'
 import { newLineId, useStore } from '../../store/store'
 import { InchInput } from '../InchInput'
-import { changePattern, patternScope, putPattern, useDesign } from './designStore'
+import { MotifControls, ShapePicker } from '../MotifControls'
+import { changeLast, patternScope, pickedLines, putPattern, putShape, removePicked, useDesign } from './designStore'
 import { makeDesignTool, type DesignToolKind } from './designTools'
 import type { ViewTool } from './types'
 
 export type DesignMode = 'orbit' | DesignToolKind
+
+/** What there is to snap to on a face, kept until the lead changes. */
+function marksFor() {
+  let kept: { o: Object3D; lines: LeadLine[]; on: Map<number, LeadLine[]>; made: Map<number, FaceMarks> } | null = null
+  return (face: number, without?: Set<string>): FaceMarks => {
+    const { shape, lines } = useStore.getState().project
+    const o = shape!.object!
+    if (kept?.o !== o || kept.lines !== lines) {
+      const on = new Map<number, LeadLine[]>()
+      for (const l of lines) for (const f of new Set(splitByFace(o, l).map((x) => x.face))) on.set(f, [...(on.get(f) ?? []), l])
+      kept = { o, lines, on, made: new Map() }
+    }
+    const f = o.faces[face], here = kept.on.get(face) ?? []
+    if (without) return faceMarks(f.net, uprightAxes(f), here.filter((l) => !without.has(l.id)))
+    let m = kept.made.get(face)
+    if (!m) kept.made.set(face, (m = faceMarks(f.net, uprightAxes(f), here)))
+    return m
+  }
+}
 
 /** The drawing, pattern, erase or paint tool for a 3D view, wired to the project. */
 export function useDesignTool(mode: DesignMode, onExit: () => void, lag = false): ViewTool | null {
@@ -23,11 +47,8 @@ export function useDesignTool(mode: DesignMode, onExit: () => void, lag = false)
     return makeDesignTool(mode, {
       object: () => st().project.shape?.object ?? null,
       lines: () => st().project.lines,
-      guides: () => {
-        const p = st().project
-        const panel = panelOf(p.width, p.height, p.shape)
-        return { border: panel.lines, folds: panel.folds }
-      },
+      marks: marksFor(),
+      snap: () => ({ on: useDesign.getState().snap, grid: useDesign.getState().grid }),
       pieces: () => live.current.pieces.map((p) => ({ id: p.id, outer: p.outer, color: null })),
       paintColor: () => st().library.find((g) => g.id === st().activeGlass)?.color ?? null,
       onLines: (lines) => st().addLines(lines),
@@ -37,6 +58,17 @@ export function useDesignTool(mode: DesignMode, onExit: () => void, lag = false)
         const o = project.shape?.object
         return o ? faceShape(o, face, a, b, useDesign.getState().shape, even, project.lines, newLineId) : []
       },
+      onShape: putShape,
+      cornered: () => useDesign.getState().shape.kind === 'rect',
+      picked: () => useDesign.getState().picked,
+      onPick: (picked) => useDesign.setState({ picked }),
+      together: () => ({ alike: useDesign.getState().alike, faces: st().symmetry.mode === 'faces' }),
+      onAdjust: (lines, step, label) => {
+        if (step === 'start') return st().checkpoint({ label, kind: 'move' })
+        st().update((p) => ({ ...p, lines }), false)
+        if (step === 'end') st().commitPending()
+      },
+      onRemove: () => removePicked(true),
       pattern: (face) => {
         const o = st().project.shape?.object
         if (!o) return []
@@ -67,7 +99,8 @@ const TOOLS: { id: DesignMode; label: string; key: string; title: string; hint: 
   { id: 'pattern', label: 'Pattern', key: 'T', title: 'Put a ready-made pattern on a face', hint: 'Choose a pattern, then click a face' },
   { id: 'draw', label: 'Line', key: 'D', title: 'Draw straight lead lines on the faces: drag, or click start and end. Shift for 15° steps.', hint: 'Drag on a face, or click start and end · Shift for 15° steps · Esc to stop' },
   { id: 'curve', label: 'Curve', key: 'C', title: 'Draw a curved lead line: start, end, then how far it bends', hint: 'Drag from start to end, then move to bend it and click · Esc to stop' },
-  { id: 'shape', label: 'Shape', key: 'S', title: 'Draw a circle, rectangle, polygon or star in lead', hint: 'Drag out from the middle (a rectangle from corner to corner) · Shift keeps it even or straight' },
+  { id: 'shape', label: 'Shape', key: 'S', title: 'Draw a flower, leaf, heart, circle, star and more in lead', hint: 'Drag out from the middle (a rectangle from corner to corner) · Shift: even or straight · Alt: don’t snap' },
+  { id: 'adjust', label: 'Adjust', key: 'A', title: 'Bend, move and size lead that’s already drawn', hint: 'Drag a line to bend it, a square to move its end, a round handle to shape the curve · Alt: don’t snap' },
   { id: 'erase', label: 'Erase', key: 'X', title: 'Click a lead line to remove it', hint: 'Click a lead line to remove it' },
   { id: 'paint', label: 'Paint glass', key: 'P', title: 'Click a piece to give it the chosen glass', hint: 'Pick a glass, then click pieces on the object' },
 ]
@@ -102,18 +135,16 @@ export function DesignToolbar({ mode, setMode }: { mode: DesignMode; setMode: (m
   )
 }
 
-const ICONS: Record<FacePatternKind, string> = {
-  grid: 'M10 2v26M20 2v26M2 10h26M2 20h26',
-  diamonds: 'M2 15L15 2L28 15L15 28ZM2 2L28 28M28 2L2 28',
-  bricks: 'M2 10h26M2 20h26M15 2v8M8 10v10M22 10v10M15 20v8',
-  stripes: 'M8 2v26M15 2v26M22 2v26',
-  waves: 'M2 10q6.5 -7 13 0t13 0M2 20q6.5 -7 13 0t13 0',
-  sunburst: 'M15 10a5 5 0 1 0 .01 0M15 10V2M15 20v8M10 15H2M20 15h8M11.5 11.5L2 2M18.5 11.5L28 2M11.5 18.5L2 28M18.5 18.5L28 28',
-  medallion: 'M15 7a8 8 0 1 0 .01 0M9.3 9.3L2 2M20.7 9.3L28 2M9.3 20.7L2 28M20.7 20.7L28 28',
-  border: 'M8 8h14v14H8ZM2 2l6 6M28 2l-6 6M2 28l6 -6M28 28l-6 -6',
-  plain: '',
+const SWATCH: ObjectFace = { name: '', net: [[0, 0], [6, 0], [6, 6], [0, 6]].map(([x, y]) => ({ x, y })), xyz: [[0, 6, 0], [6, 6, 0], [6, 0, 0], [0, 0, 0]] }
+const LOOK: Partial<Record<FacePatternKind, Partial<FacePattern>>> = { bricks: { size: 3 }, scales: { size: 3 }, petals: { size: 2 }, ogee: { size: 2.4 }, vine: { size: 3 }, flowers: { size: 1.4, motif: { ...DEFAULT_MOTIF, petals: 4 } }, flower: { middle: 0.6 }, sunburst: { rays: 8 }, border: { borderWidth: 1.2 } }
+const icons = new Map<FacePatternKind, string>()
+/** A small drawing of a pattern: the pattern itself, on a 6 inch square. */
+function icon(k: FacePatternKind) {
+  let d = icons.get(k)
+  if (d === undefined) icons.set(k, (d = facePattern(SWATCH, { ...DEFAULT_PATTERN, size: 2, kind: k, ...LOOK[k] }, () => '').map(lineToSvgPath).join('')))
+  return d
 }
-const SHAPES: { id: FaceShapeKind; label: string }[] = [
+const SHAPES: { id: 'circle' | 'rect' | 'polygon' | 'star'; label: string }[] = [
   { id: 'circle', label: 'Circle' },
   { id: 'rect', label: 'Rectangle' },
   { id: 'polygon', label: 'Polygon' },
@@ -122,13 +153,16 @@ const SHAPES: { id: FaceShapeKind; label: string }[] = [
 
 /** What the chosen drawing tool makes, and which faces it goes on. */
 export function DesignOptions({ mode, floating }: { mode: DesignMode; floating?: boolean }) {
-  const { shape, pattern: p, keep } = useDesign()
+  const { shape, pattern: p, keep, snap, grid, alike, picked } = useDesign()
+  useStore((s) => (mode === 'adjust' ? s.project.lines : null))
   const sym = useStore((s) => s.symmetry)
   if (mode === 'orbit' || mode === 'erase' || mode === 'paint') return null
   const patterns = mode === 'pattern'
-  const setP = (c: Partial<FacePattern>) => changePattern(() => useDesign.setState({ pattern: { ...p, ...c } }))
-  const setShape = (c: Partial<typeof shape>) => useDesign.setState({ shape: { ...shape, ...c } })
-  const tiled = ['grid', 'diamonds', 'bricks', 'stripes', 'waves'].includes(p.kind)
+  const setP = (c: Partial<FacePattern>) => changeLast('pattern', () => useDesign.setState({ pattern: { ...p, ...c } }))
+  const setShape = (c: Partial<typeof shape>) => changeLast('shape', () => useDesign.setState({ shape: { ...shape, ...c } }))
+  const tiled = TILED.includes(p.kind)
+  const adjusting = mode === 'adjust', got = adjusting && picked ? pickedLines() : null
+  const flowery = ['flower', 'flowers', 'vine', 'petals'].includes(p.kind)
   const other = sym.mode !== 'off' && sym.mode !== 'faces'
   const scope = patterns ? patternScope() : other ? 'other' : sym.mode === 'faces' ? 'match' : 'one'
   const setScope = (v: string) => {
@@ -137,7 +171,8 @@ export function DesignOptions({ mode, floating }: { mode: DesignMode; floating?:
       if (patterns) useDesign.setState({ wide: null })
       if (v !== 'other') useStore.getState().set({ symmetry: { ...sym, mode: v === 'match' ? 'faces' : 'off' } })
     }
-    if (patterns) changePattern(change)
+    if (patterns) changeLast('pattern', change)
+    else if (mode === 'shape') changeLast('shape', change)
     else change()
   }
   const scopes: [PatternScope | 'other', string][] = [
@@ -153,14 +188,15 @@ export function DesignOptions({ mode, floating }: { mode: DesignMode; floating?:
           <div className="pattern-grid" role="radiogroup" aria-label="Pattern">
             {FACE_PATTERNS.map((k) => (
               <button key={k.id} role="radio" aria-checked={p.kind === k.id} className={p.kind === k.id ? 'active' : ''} title={k.id === 'plain' ? 'Take the lead off the face' : k.label} onClick={() => setP({ kind: k.id })}>
-                <svg viewBox="0 0 30 30" width="30" height="30" aria-hidden>
-                  <rect x="2" y="2" width="26" height="26" />
-                  <path d={ICONS[k.id]} />
+                <svg viewBox="-0.2 -0.2 6.4 6.4" width="30" height="30" aria-hidden style={{ strokeWidth: 0.26 }}>
+                  <rect width="6" height="6" />
+                  <path d={icon(k.id)} />
                 </svg>
                 {k.label}
               </button>
             ))}
           </div>
+          {flowery && <MotifControls value={p.motif} flower={p.kind === 'flower' || p.kind === 'flowers'} few={p.kind === 'flowers'} onChange={(c) => setP({ motif: { ...p.motif, ...c } })} />}
           {tiled && (
             <div className="row">
               <label>Piece size</label>
@@ -194,9 +230,9 @@ export function DesignOptions({ mode, floating }: { mode: DesignMode; floating?:
               </div>
             </>
           )}
-          {(p.kind === 'sunburst' || p.kind === 'medallion') && (
+          {(p.kind === 'sunburst' || p.kind === 'medallion' || p.kind === 'flower') && (
             <div className="row">
-              <label>Centre size</label>
+              <label>{p.kind === 'flower' ? 'Flower size' : 'Centre size'}</label>
               <input type="range" min={0.15} max={0.9} step={0.05} value={p.middle} aria-label="Centre size" onChange={(e) => setP({ middle: +e.target.value })} />
               <span className="num">{Math.round(p.middle * 100)}%</span>
             </div>
@@ -216,13 +252,8 @@ export function DesignOptions({ mode, floating }: { mode: DesignMode; floating?:
       )}
       {mode === 'shape' && (
         <>
-          <div className="seg" role="radiogroup" aria-label="Shape">
-            {SHAPES.map((k) => (
-              <button key={k.id} role="radio" aria-checked={shape.kind === k.id} className={shape.kind === k.id ? 'active' : ''} onClick={() => setShape({ kind: k.id })}>
-                {k.label}
-              </button>
-            ))}
-          </div>
+          <ShapePicker plain={SHAPES} value={shape.kind} onChange={(kind) => setShape({ kind })} />
+          {isMotif(shape.kind) && <MotifControls value={shape.motif} flower={shape.kind === 'flower'} onChange={(c) => setShape({ motif: { ...shape.motif, ...c } })} />}
           {(shape.kind === 'polygon' || shape.kind === 'star') && (
             <div className="row">
               <label>{shape.kind === 'star' ? 'Points' : 'Sides'}</label>
@@ -235,8 +266,36 @@ export function DesignOptions({ mode, floating }: { mode: DesignMode; floating?:
           </label>
         </>
       )}
+      {adjusting && (
+        <>
+          <p className="hint">{got ? (got.shape.length > 1 ? 'Drag the blue spot to move the shape, the yellow one to size and turn it. Drag a line to bend it.' : 'Drag the line to bend it, or a square to move that end.') : 'Click a line or a shape to change it.'}</p>
+          <label className="check" title="Every petal of a flower, or both sides of a leaf">
+            <input type="checkbox" checked={alike} onChange={(e) => useDesign.setState({ alike: e.target.checked })} /> Change all petals or sides alike
+          </label>
+          {got && (
+            <div className="row">
+              {got.whole.length > 1 && <button onClick={() => removePicked(true)}>Remove shape</button>}
+              <button onClick={() => removePicked(false)}>Remove line</button>
+            </div>
+          )}
+        </>
+      )}
+      {!patterns && (
+        <div className="row">
+          <label className="check" title="To corners, middles, centres, other lines, and in line with them. Hold Alt to go without for a moment.">
+            <input type="checkbox" checked={snap} onChange={(e) => useDesign.setState({ snap: e.target.checked })} /> Snap
+          </label>
+          <select value={grid} disabled={!snap} aria-label="Grid" onChange={(e) => useDesign.setState({ grid: +e.target.value })}>
+            <option value={0}>No grid</option>
+            <option value={0.125}>1/8" grid</option>
+            <option value={0.25}>1/4" grid</option>
+            <option value={0.5}>1/2" grid</option>
+            <option value={1}>1" grid</option>
+          </select>
+        </div>
+      )}
       <div className="row">
-        <label>Put it on</label>
+        <label>{adjusting ? 'Change' : 'Put it on'}</label>
         <select value={scope} aria-label="Put it on" onChange={(e) => setScope(e.target.value)}>
           {scopes.map(([v, l]) => (
             <option key={v} value={v}>
@@ -247,15 +306,15 @@ export function DesignOptions({ mode, floating }: { mode: DesignMode; floating?:
       </div>
       {patterns && p.kind !== 'plain' && (
         <label className="check">
-          <input type="checkbox" checked={keep} onChange={(e) => changePattern(() => useDesign.setState({ keep: e.target.checked }))} /> Keep the lines already there
+          <input type="checkbox" checked={keep} onChange={(e) => changeLast('pattern', () => useDesign.setState({ keep: e.target.checked }))} /> Keep the lines already there
         </label>
       )}
-      {floating && <p className="hint">{designHint(mode)}.{patterns ? ' It follows these settings until you do something else.' : ''}</p>}
+      {floating && !adjusting && <p className="hint">{designHint(mode)}.{patterns || mode === 'shape' ? ' It follows these settings until you do something else.' : ''}</p>}
     </div>
   )
 }
 
-/** Tool keys for a 3D view: Q, T, D, C, S, X, P. Returns true if the key was one. */
+/** Tool keys for a 3D view: Q, T, D, C, S, A, X, P. Returns true if the key was one. */
 export function designKey(e: React.KeyboardEvent, setMode: (m: DesignMode) => void): boolean {
   if (e.ctrlKey || e.metaKey || e.altKey) return false
   const t = e.target as HTMLElement

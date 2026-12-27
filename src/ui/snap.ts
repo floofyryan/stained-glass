@@ -3,7 +3,7 @@ import { dist } from '../geometry/vec'
 import type { LeadLine, Pt } from '../model/types'
 
 export type SnapKind = 'end' | 'line' | 'border' | 'grid' | 'none'
-export type SnapResult = { p: Pt; kind: SnapKind; lineId?: string }
+export type SnapResult = { p: Pt; kind: SnapKind; lineId?: string; label?: string; guides?: [Pt, Pt][] }
 
 export type SnapOptions = {
   lines: LeadLine[]

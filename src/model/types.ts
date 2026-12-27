@@ -8,7 +8,15 @@ export type LeadLine = {
   /** When both control points are present the line is a cubic Bézier curve. */
   c1?: Pt
   c2?: Pt
+  /** the drawn shape it belongs to, so the shape can be changed as one */
+  part?: ShapePart
 }
+/**
+ * Line `k` of a shape's repeat number `turn`: a flower's petals are `n` turns of
+ * the same lines; a leaf's two sides are the same lines mirrored. `join`: not
+ * part of the outline, but the lead running from it to the edge.
+ */
+export type ShapePart = { of: string; k: number; turn: number; n: number; mirror?: boolean; join?: boolean }
 
 export type TraceImage = {
   id: string

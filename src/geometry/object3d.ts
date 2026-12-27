@@ -925,8 +925,10 @@ export function facePanel(f: ObjectFace, id: IdFn): Panel {
   return { width: 0, height: 0, shape: { kind: 'rect' }, rect: false, lines, poly: f.net, polys: [f.net], folds: [] }
 }
 
-const mapLine = (l: LeadLine, m: Affine, id: string): LeadLine => ({
+export const mapLine = (l: LeadLine, m: Affine, id: string, face = 0): LeadLine => ({
   id,
+  // a copy on another face is a shape of its own
+  ...(l.part ? { part: { ...l.part, of: `${l.part.of}~${face}` } } : {}),
   p0: applyAffine(m, l.p0),
   p1: applyAffine(m, l.p1),
   ...(l.c1 ? { c1: applyAffine(m, l.c1), c2: applyAffine(m, l.c2!) } : {}),
@@ -941,7 +943,7 @@ export function faceCopies(lines: LeadLine[], o: Object3D, existing: LeadLine[],
     const q = mid.length === 2 ? P((l.p0.x + l.p1.x) / 2, (l.p0.y + l.p1.y) / 2) : at
     const from = faceAt(o, q)
     if (from < 0) continue
-    for (const { face, m } of matchingFaceMaps(o, from)) out.push(...clipLinesToPanel([mapLine(l, m, id())], facePanel(o.faces[face], id), 'inside', id))
+    for (const { face, m } of matchingFaceMaps(o, from)) out.push(...clipLinesToPanel([mapLine(l, m, id(), face)], facePanel(o.faces[face], id), 'inside', id))
   }
   return dedupeLines(out, [...existing, ...lines])
 }
@@ -969,7 +971,7 @@ export function copyFaceDesign<A extends { seed: Pt; id: string }>(lines: LeadLi
   const keep = lines.filter((l) => !targetSet.has(lineFace(l)))
   const src = lines.filter((l) => lineFace(l) === from)
   const added: LeadLine[] = []
-  for (const { face, m } of targets) added.push(...clipLinesToPanel(src.map((l) => mapLine(l, m, id())), facePanel(o.faces[face], id), 'inside', id))
+  for (const { face, m } of targets) added.push(...clipLinesToPanel(src.map((l) => mapLine(l, m, id(), face)), facePanel(o.faces[face], id), 'inside', id))
   const keptSeeds = assignments.filter((a) => !targets.some((t) => inFace(t.face, a.seed)))
   const newSeeds = assignments.filter((a) => inFace(from, a.seed)).flatMap((a) => targets.map(({ m }) => ({ ...a, id: `as_${id()}`, seed: applyAffine(m, a.seed) })))
   return { lines: [...keep, ...dedupeLines(added, keep)], assignments: [...keptSeeds, ...newSeeds] }
