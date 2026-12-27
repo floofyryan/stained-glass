@@ -604,12 +604,15 @@ function unfold(s: Solid): Pt[][] {
  * across a marked seam; a second tree spreads out breadth first.
  */
 function meshSolid(m: Mesh): Solid {
-  const seen = new Map<string, number>()
+  const taken = new Set<string>()
+  const parts = [...new Set(m.faces.map((f) => f.body))]
   const faces = m.faces.map((f) => {
-    let name = faceLabel(f)
-    const k = seen.get(name) ?? 0
-    seen.set(name, k + 1)
-    if (k) name = `${name} (${f.id})`
+    // names are printed: a second part's "Side 1" says which part it's on
+    const label = faceLabel(f), part = parts.indexOf(f.body)
+    const base = part > 0 && taken.has(label) ? `Part ${part + 1} ${label}` : label
+    let name = base
+    for (let k = 2; taken.has(name); k++) name = `${base} (${k})`
+    taken.add(name)
     return { name, id: f.id, xyz: f.loop.map((i) => m.verts[i]) }
   })
   const seams = new Set(m.seams ?? [])
