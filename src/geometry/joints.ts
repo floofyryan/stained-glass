@@ -7,6 +7,7 @@ import type { LeadLine, PieceAssignment, Pt } from '../model/types'
 import { cubicAt, flattenLine, isCurve, nearestOnLine, splitLine } from './bezier'
 import { pointInShape } from './polygon'
 import type { Piece } from './regions'
+import { applyAffine, transformLine, type Affine } from './shapes'
 import { add, cross, dist, dot, norm, scale, segmentIntersection, sub } from './vec'
 
 /** in: closer than this is joined (the piece finder joins within 0.01) */
@@ -53,6 +54,57 @@ export function networkOf(lines: LeadLine[], edge: LeadLine[]): Network {
 export const restingOn = (net: Network, ids: Iterable<string>) => {
   const s = new Set(ids)
   return new Set(net.joints.flatMap((j) => (j.host && j.host !== 'edge' && s.has(j.host.id) ? j.ends.map((e) => e.id) : [])))
+}
+
+const mean = (ps: Pt[]): Pt => scale(ps.reduce(add), 1 / ps.length)
+const push = <K, V>(m: Map<K, V[]>, k: K, v: V) => void (m.get(k)?.push(v) ?? m.set(k, [v]))
+/** Where a map sends a direction. */
+const turn = (m: Affine, v: Pt): Pt => sub(applyAffine(m, v), applyAffine(m, { x: 0, y: 0 }))
+
+/** Symmetric positions of whatever is at a point, itself first (see symmetryMaps). */
+export type Maps = (at: Pt) => Affine[]
+/** Line `id` is where symmetry puts line `from`; flip: it runs the other way. Copy says which of the symmetric positions. */
+export type Twin = { from: string; id: string; flip: boolean; copy: number; m: Affine }
+
+/** The lines that match these by symmetry. A line that is its own mirror image is its own twin. */
+export function twinsOf(net: Network, ids: string[], maps: Maps): Twin[] {
+  const near = 0.03
+  const onEdge = (p: Pt) => nearestOf(net.edge, p).d < JOIN
+  const twins: Twin[] = []
+  for (const from of ids) {
+    const l = net.byId.get(from)
+    if (!l) continue
+    maps(pointOn(l, 0.5)).forEach((m, copy) => {
+      if (!copy) return
+      const c = transformLine(l, m, from)
+      const dir = norm(sub(c.p1, c.p0))
+      // a copy may have been cut off, or run on, to end at the panel's edge
+      const end = (want: Pt, got: Pt, straight: boolean) => dist(want, got) < near || (straight && Math.abs(cross(dir, sub(got, c.p0))) < near && onEdge(got))
+      for (const flip of [false, true]) {
+        const hit = net.lines.find((o) => {
+          if (isCurve(o) !== isCurve(l)) return false
+          const [a, b] = flip ? [o.p1, o.p0] : [o.p0, o.p1]
+          const straight = !isCurve(o)
+          if (!end(c.p0, a, straight) || !end(c.p1, b, straight)) return false
+          return straight ? dot(sub(b, a), dir) > 0 && (dist(c.p0, a) < near || dist(c.p1, b) < near || dist(pointOn(o, 0.5), pointOn(c, 0.5)) < dist(c.p0, c.p1) / 2) : dist(pointOn(o, 0.5), pointOn(c, 0.5)) < near
+        })
+        if (hit) {
+          twins.push({ from, id: hit.id, flip, copy, m })
+          break
+        }
+      }
+    })
+  }
+  return twins
+}
+
+/** How far each line goes when some are dragged. Lines chosen together with their own twins just move as asked. */
+function movesOf(ids: string[], by: Pt, twins: Twin[]): Map<string, Pt> {
+  const own = new Set(ids)
+  const mirrored = !twins.some((t) => t.id !== t.from && own.has(t.id))
+  const all = new Map<string, Pt[]>(ids.map((id) => [id, [by]]))
+  if (mirrored) for (const t of twins) push(all, t.id, turn(t.m, by))
+  return new Map([...all].map(([id, v]) => [id, mean(v)]))
 }
 
 /** Where a straight run through `from` along `dir` meets a path, nearest to `want`. */
@@ -117,16 +169,18 @@ function ride(net: Network, j: Joint, host: LeadLine, now: (id: string) => LeadL
   return p ?? along
 }
 
-/** Drag whole lines. Lines joined to them stretch, and their own ends slide along whatever they rest on. */
-export function dragLines(net: Network, ids: string[], by: Pt): LeadLine[] {
-  const set = new Set(ids)
-  const all = net.lines.every((l) => set.has(l.id))
-  const held = new Set(ids.flatMap((id) => [net.at.get(endKey(id, 'p0'))!, net.at.get(endKey(id, 'p1'))!]))
+/** Drag whole lines. Lines joined to them stretch, their own ends slide along whatever they rest on, and twins move to match. */
+export function dragLines(net: Network, ids: string[], by: Pt, twins: Twin[] = []): LeadLine[] {
+  const moves = movesOf(ids, by, twins)
+  const set = new Set(moves.keys())
+  const all = net.lines.every((l) => ids.includes(l.id))
+  const held = new Set([...set].flatMap((id) => [net.at.get(endKey(id, 'p0'))!, net.at.get(endKey(id, 'p1'))!]))
   return settle(
     net,
     (k, now) => {
       const j = net.joints[k]
-      const want = add(j.p, by)
+      const go = mean(j.ends.flatMap((e) => moves.get(e.id) ?? []))
+      const want = add(j.p, go)
       if (all || !j.host || (j.host !== 'edge' && set.has(j.host.id))) return want
       const paths = j.host === 'edge' ? net.edge : [now(j.host.id)]
       const mine = j.ends.filter((e) => set.has(e.id)).map((e) => net.byId.get(e.id)!)
@@ -143,14 +197,57 @@ export function dragLines(net: Network, ids: string[], by: Pt): LeadLine[] {
 }
 
 /** Drag one joint: every end there goes along, and so do lines resting on the ones it changes. */
-export const dragJoint = (net: Network, k: number, to: Pt): LeadLine[] => settle(net, () => to, new Set([k]))
+export function dragJoint(net: Network, k: number, to: Pt, maps: Maps = () => []): LeadLine[] {
+  const go = new Map<number, Pt[]>([[k, [to]]])
+  maps(net.joints[k].p).forEach((m, copy) => {
+    const p = applyAffine(m, net.joints[k].p)
+    const twin = copy ? net.joints.findIndex((j) => dist(j.p, p) < 0.03) : -1
+    if (twin >= 0) push(go, twin, applyAffine(m, to))
+  })
+  return settle(net, (i) => mean(go.get(i)!), new Set(go.keys()))
+}
 
-/** Move one line's end by itself, out of its joint. */
-export function pullEnd(lines: LeadLine[], id: string, end: 'p0' | 'p1', to: Pt): LeadLine[] {
+/** Drag lines away from whatever they touch. */
+export function dragAlone(lines: LeadLine[], ids: string[], by: Pt, twins: Twin[] = []): LeadLine[] {
+  const moves = movesOf(ids, by, twins)
   return lines.map((l) => {
-    if (l.id !== id) return l
-    const c = end === 'p0' ? 'c1' : 'c2'
-    return { ...l, [end]: to, ...(isCurve(l) ? { [c]: add(l[c]!, sub(to, l[end])) } : {}) }
+    const d = moves.get(l.id)
+    return d ? { ...l, p0: add(l.p0, d), p1: add(l.p1, d), ...(isCurve(l) ? { c1: add(l.c1!, d), c2: add(l.c2!, d) } : {}) } : l
+  })
+}
+
+/** After curve handles were dragged on some lines, bend their twins to match. */
+export function bendTwins(lines: LeadLine[], twins: Twin[]): LeadLine[] {
+  const byId = new Map(lines.map((l) => [l.id, l]))
+  const bent = new Map<string, LeadLine>()
+  for (const t of twins) {
+    const l = byId.get(t.from)!
+    const own = byId.get(t.id)!
+    if (t.id === t.from || !isCurve(l) || !isCurve(own)) continue
+    const [a, b] = [applyAffine(t.m, l.c1!), applyAffine(t.m, l.c2!)]
+    bent.set(t.id, { ...own, c1: t.flip ? b : a, c2: t.flip ? a : b })
+  }
+  return lines.map((l) => bent.get(l.id) ?? l)
+}
+
+/** Move one line's end by itself, out of its joint, and its twins' ends out of theirs. */
+export function pullEnd(lines: LeadLine[], id: string, end: 'p0' | 'p1', to: Pt, twins: Twin[] = []): LeadLine[] {
+  const go = new Map<string, Pt[]>([[endKey(id, end), [to]]])
+  const other = end === 'p0' ? 'p1' : 'p0'
+  for (const t of twins) if (t.from === id) push(go, endKey(t.id, t.flip ? other : end), applyAffine(t.m, to))
+  return lines.map((l) => {
+    const out = { ...l }
+    let moved = false
+    for (const e of ['p0', 'p1'] as const) {
+      const ps = go.get(endKey(l.id, e))
+      if (!ps) continue
+      const p = mean(ps)
+      const c = e === 'p0' ? 'c1' : 'c2'
+      out[e] = p
+      if (isCurve(l)) out[c] = add(l[c]!, sub(p, l[e]))
+      moved = true
+    }
+    return moved ? out : l
   })
 }
 
@@ -185,9 +282,11 @@ export function endsToFree(net: Network, ids: string[]): End[] {
   })
 }
 
-/** Shorten those ends a little, so the joint is plainly open and each end can be picked up by itself. */
-export function disconnect(net: Network, ids: string[]): LeadLine[] {
-  const free = new Set(endsToFree(net, ids).map((e) => endKey(e.id, e.end)))
+/** Shorten those ends a little, so the joint is plainly open and each end can be picked up by itself. The same is done to twins. */
+export function disconnect(net: Network, ids: string[], twins: Twin[] = []): LeadLine[] {
+  const groups = new Map<number, string[]>([[0, ids]])
+  for (const t of twins) push(groups, t.copy, t.id)
+  const free = new Set([...groups.values()].flatMap((g) => endsToFree(net, [...new Set(g)])).map((e) => endKey(e.id, e.end)))
   return net.lines.map((l) => {
     const pts = flattenLine(l)
     let len = 0

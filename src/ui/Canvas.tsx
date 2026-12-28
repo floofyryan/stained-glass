@@ -2,13 +2,14 @@ import { outlinePath, panelOf } from '../geometry/outline'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { isCurve, lineToSvgPath, nearestOnLine, quadControlThrough, quadToCubic } from '../geometry/bezier'
 import { detectPieces, pieceAt, type Piece } from '../geometry/regions'
-import { dragJoint, dragLines, endTowards, keepGlass, networkOf, pullEnd, restingOn, type Network } from '../geometry/joints'
+import { bendTwins, dragAlone, dragJoint, dragLines, endTowards, keepGlass, networkOf, pullEnd, restingOn, twinsOf, type Network, type Twin } from '../geometry/joints'
+import { symmetryMaps } from '../geometry/slivers'
 import { faceAt } from '../geometry/object3d'
 import { StructureHint, StructureLayer } from './StructureLayer'
 import { ObjectNetLayer } from './ObjectNetLayer'
-import { shapeFromDrag, symmetryGuides, symmetryTransforms } from '../geometry/shapes'
+import { applyAffine, shapeFromDrag, symmetryGuides, symmetryTransforms } from '../geometry/shapes'
 import { takeFiles } from './dropIn'
-import { add, dist, sub } from '../geometry/vec'
+import { dist, sub } from '../geometry/vec'
 import type { LeadLine, Pt } from '../model/types'
 import { fmtIn } from '../model/units'
 import { usePieces } from '../store/analysis'
@@ -23,9 +24,9 @@ type Draft = { kind: 'line' | 'curve'; p0: Pt; p1?: Pt } | null
 type Drag =
   | { type: 'pan'; start: Pt; pan: Pt }
   | { type: 'endpoint'; net: Network; joint: number; pieces: Piece[]; /** the line to pull out with Alt */ one: { id: string; end: 'p0' | 'p1' } | null; moved: boolean }
-  | { type: 'control'; id: string; which: 'c1' | 'c2'; anchor: Pt; partners: { id: string; which: 'c1' | 'c2'; len: number }[] }
+  | { type: 'control'; id: string; which: 'c1' | 'c2'; anchor: Pt; twins: Twin[]; partners: { id: string; which: 'c1' | 'c2'; len: number }[] }
   | { type: 'pen'; snapKind: SnapResult['kind']; closing: boolean }
-  | { type: 'line'; ids: string[]; start: Pt; net: Network; pieces: Piece[]; moved: boolean }
+  | { type: 'line'; ids: string[]; start: Pt; net: Network; twins: Twin[]; pieces: Piece[]; moved: boolean }
   | { type: 'image'; id: string; start: Pt; orig: Pt; moved: boolean }
   | { type: 'image-resize'; id: string; anchor: Pt; aspect: number }
   | { type: 'shape'; start: Pt; alt: boolean; shift: boolean }
@@ -221,6 +222,15 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
     return s
   }
 
+  /** where symmetry repeats whatever is at a point */
+  const maps = (at: Pt) => symmetryMaps(at, symmetry, panel)
+  /** a joint on a mirror line stays on it, and one brought close to its own mirror image meets it */
+  const onAxis = (p: Pt, origin: Pt) => {
+    const own = maps(origin).slice(1).filter((m) => dist(applyAffine(m, origin), origin) < 0.03 || dist(applyAffine(m, p), p) < SNAP_PX * px * 1.5)
+    const ps = [p, ...own.map((m) => applyAffine(m, p))]
+    return { x: ps.reduce((t, q) => t + q.x, 0) / ps.length, y: ps.reduce((t, q) => t + q.y, 0) / ps.length }
+  }
+
   const hitLine = (p: Pt): LeadLine | null => {
     let best: LeadLine | null = null
     let bestD = HIT_PX * px
@@ -275,6 +285,7 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
       return
     }
     if (tool === 'select') {
+      const net = () => networkOf(project.lines, [...panel.lines, ...panel.folds])
       // control handles of selected curves
       for (const id of selection) {
         const l = project.lines.find((x) => x.id === id)
@@ -298,7 +309,7 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
                   if (cos < -0.995) partners.push({ id: o.id, which: w, len: lo })
                 }
               }
-              drag.current = { type: 'control', id, which, anchor, partners }
+              drag.current = { type: 'control', id, which, anchor, partners, twins: twinsOf(net(), [id, ...partners.map((q) => q.id)], maps) }
               return
             }
       }
@@ -313,7 +324,6 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
             endHit = q
           }
         }
-      const net = () => networkOf(project.lines, [...panel.lines, ...panel.folds])
       if (endHit) {
         const n = net()
         const joint = n.joints.findIndex((j) => j.ends.some((r) => n.byId.get(r.id)![r.end] === endHit))
@@ -332,7 +342,8 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
         checkpoint()
         // dragging a selected line moves the whole selection
         const ids = next.includes(l.id) ? next : [l.id]
-        drag.current = { type: 'line', ids, start: p, net: net(), pieces, moved: false }
+        const n = net()
+        drag.current = { type: 'line', ids, start: p, net: n, twins: twinsOf(n, ids, maps), pieces, moved: false }
       } else set({ selection: [] })
       return
     }
@@ -420,13 +431,14 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
         const one = (d.one ??= endTowards(d.net, d.joint, sub(p, origin)))
         const s = doSnap(p, [origin], undefined, new Set([one.id]))
         setSnap(s)
-        update((pr) => ({ ...pr, lines: pullEnd(d.net.lines, one.id, one.end, s.p) }), false)
+        update((pr) => ({ ...pr, lines: pullEnd(d.net.lines, one.id, one.end, s.p, twinsOf(d.net, [one.id], maps)) }), false)
         return
       }
-      const ids = d.net.joints[d.joint].ends.map((r) => r.id)
-      const s = doSnap(p, [origin], undefined, new Set([...ids, ...restingOn(d.net, ids)]))
+      const spots = maps(origin).map((m) => applyAffine(m, origin))
+      const ids = d.net.joints.flatMap((j, k) => (k === d.joint || spots.some((q) => dist(q, j.p) < 0.03) ? j.ends.map((r) => r.id) : []))
+      const s = doSnap(onAxis(p, origin), [origin], undefined, new Set([...ids, ...restingOn(d.net, ids)]))
       setSnap(s)
-      update((pr) => ({ ...pr, lines: dragJoint(d.net, d.joint, s.p) }), false)
+      update((pr) => ({ ...pr, lines: dragJoint(d.net, d.joint, s.p, maps) }), false)
       return
     }
     if (d?.type === 'pen') {
@@ -445,12 +457,12 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
       update(
         (pr) => ({
           ...pr,
-          lines: pr.lines.map((l) => {
+          lines: bendTwins(pr.lines.map((l) => {
             if (l.id === d.id) return { ...l, [d.which]: p }
             const partner = !e.altKey && lv > 1e-9 ? d.partners.find((q) => q.id === l.id) : undefined
             if (!partner) return l
             return { ...l, [partner.which]: { x: d.anchor.x - (v.x / lv) * partner.len, y: d.anchor.y - (v.y / lv) * partner.len } }
-          }),
+          }), d.twins),
         }),
         false,
       )
@@ -461,9 +473,7 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
       if (!d.moved && Math.hypot(delta.x, delta.y) < 3 * px) return
       d.moved = true
       // Alt: only these lines, leaving everything they touch where it is
-      const mv = (q: Pt) => add(q, delta)
-      const alone = (l: LeadLine): LeadLine => (d.ids.includes(l.id) ? { ...l, p0: mv(l.p0), p1: mv(l.p1), ...(isCurve(l) ? { c1: mv(l.c1!), c2: mv(l.c2!) } : {}) } : l)
-      update((pr) => ({ ...pr, lines: e.altKey ? d.net.lines.map(alone) : dragLines(d.net, d.ids, delta) }), false)
+      update((pr) => ({ ...pr, lines: e.altKey ? dragAlone(d.net.lines, d.ids, delta, d.twins) : dragLines(d.net, d.ids, delta, d.twins) }), false)
       return
     }
     if (drawing && tool === 'pen') {
@@ -730,7 +740,7 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
           {toast}
         </div>
       )}
-      {drawing && tool === 'select' && selection.length > 0 && <div className="canvas-hint">Drag to move · Alt-drag to pull it free · U to disconnect</div>}
+      {drawing && tool === 'select' && selection.length > 0 && <div className="canvas-hint">Drag to move{symOn ? ', matching lines too' : ''} · Alt-drag to pull it free · U to disconnect</div>}
       {drawing && (tool === 'line' || tool === 'curve' || tool === 'pen' || tool === 'shape' || tool === 'image') && (
         <div className="canvas-hint">
           {tool === 'shape'

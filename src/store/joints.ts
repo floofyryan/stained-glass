@@ -1,5 +1,6 @@
-import { disconnect, endsToFree, networkOf, sharedJoint, type Network } from '../geometry/joints'
+import { disconnect, endsToFree, networkOf, sharedJoint, twinsOf, type Network } from '../geometry/joints'
 import { panelOf } from '../geometry/outline'
+import { symmetryMaps } from '../geometry/slivers'
 import type { Project } from '../model/types'
 import { useStore } from './store'
 
@@ -19,8 +20,10 @@ export function disconnectOffer(p: Project, ids: string[]): { joint: boolean; en
 
 /** Pull the selected lines apart where they meet, or away from what they touch. */
 export function disconnectSelection() {
-  const { project, selection, update } = useStore.getState()
+  const { project, selection, symmetry, update } = useStore.getState()
   if (!disconnectOffer(project, selection)) return
   const net = networkIn(project)
-  update((p) => ({ ...p, lines: disconnect(net, selection) }), { label: 'Disconnected lines', kind: 'move' })
+  const panel = panelOf(project.width, project.height, project.shape)
+  const twins = twinsOf(net, selection, (at) => symmetryMaps(at, symmetry, panel))
+  update((p) => ({ ...p, lines: disconnect(net, selection, twins) }), { label: 'Disconnected lines', kind: 'move' })
 }

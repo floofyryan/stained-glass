@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { SAMPLES } from '../../model/samples'
 import type { LeadLine } from '../../model/types'
-import { disconnect, dragJoint, dragLines, endTowards, keepGlass, networkOf, pullEnd } from '../joints'
+import { bendTwins, disconnect, dragAlone, dragJoint, dragLines, endTowards, keepGlass, networkOf, pullEnd, twinsOf } from '../joints'
+import { symmetryTransforms, type Symmetry } from '../shapes'
 import { panelOf } from '../outline'
 import { assignmentsByPiece, detectPieces } from '../regions'
 
@@ -117,5 +118,70 @@ describe('disconnecting', () => {
     const out = pullEnd(star, 'c', 'p0', { x: 6, y: 3 })
     near(get(out, 'c').p0, 6, 3)
     expect(get(out, 'a')).toEqual(star[0])
+  })
+})
+
+describe('with symmetry on', () => {
+  const maps = (s: Partial<Symmetry>) => () => symmetryTransforms({ mode: 'mirror-x', count: 6, mirror: false, ...s }, { x: 5, y: 5 })
+  const lr = maps({})
+  // two uprights, mirror images, with a crossbar between them; the second is drawn the other way up
+  const pair = [L('a', 3, 0, 3, 10), L('b', 7, 10, 7, 0), L('x', 3, 4, 7, 4), L('s', 0, 6, 3, 6), L('t', 7, 6, 10, 6)]
+
+  it('the matching line moves the opposite way, and all stays closed', () => {
+    const net = networkOf(pair, edge)
+    const out = dragLines(net, ['a'], { x: -1, y: 0 }, twinsOf(net, ['a'], lr))
+    near(get(out, 'a').p0, 2, 0)
+    near(get(out, 'b').p1, 8, 0)
+    near(get(out, 'x').p0, 2, 4)
+    near(get(out, 'x').p1, 8, 4)
+    expect(open(out)).toBe(0)
+  })
+
+  it('a line that is its own mirror image only moves along the mirror', () => {
+    const net = networkOf(pair, edge)
+    const out = dragLines(net, ['x'], { x: 1, y: 1 }, twinsOf(net, ['x'], lr))
+    near(get(out, 'x').p0, 3, 5)
+    near(get(out, 'x').p1, 7, 5)
+  })
+
+  it('both halves chosen together move as asked', () => {
+    const net = networkOf(pair, edge)
+    const out = dragLines(net, ['a', 'b'], { x: 1, y: 0 }, twinsOf(net, ['a', 'b'], lr))
+    near(get(out, 'a').p0, 4, 0)
+    near(get(out, 'b').p1, 8, 0)
+  })
+
+  it('corners match, and one on the mirror line stays on it', () => {
+    const v = [L('a', 0, 2, 5, 5), L('b', 10, 2, 5, 5), L('c', 5, 5, 5, 10)]
+    const net = networkOf(v, edge)
+    near(get(dragJoint(net, net.at.get('a p1')!, { x: 6, y: 7 }, lr), 'b').p1, 5, 7)
+    const out = dragJoint(net, net.at.get('a p0')!, { x: 0, y: 1 }, lr)
+    near(get(out, 'a').p0, 0, 1)
+    near(get(out, 'b').p0, 10, 1)
+  })
+
+  it('pulling free, disconnecting and bending match too', () => {
+    const net = networkOf(pair, edge)
+    const tw = twinsOf(net, ['s'], lr)
+    near(get(pullEnd(pair, 's', 'p1', { x: 2, y: 7 }, tw), 't').p0, 8, 7)
+    near(get(dragAlone(pair, ['s'], { x: 0.5, y: 1 }, tw), 't').p0, 6.5, 7)
+    near(get(disconnect(net, ['s'], tw), 't').p0, 7.25, 6)
+    const c = (l: LeadLine, x1: number, x2: number, y = 3): LeadLine => ({ ...l, c1: { x: x1, y }, c2: { x: x2, y } })
+    const curves = [c(L('p', 0, 4, 4, 4), 1, 3), c(L('q', 6, 4, 10, 4), 7, 9)]
+    const twins = twinsOf(networkOf(curves, edge), ['p'], lr)
+    const bent = bendTwins([{ ...curves[0], c1: { x: 1, y: 1 } }, curves[1]], twins)
+    near(get(bent, 'q').c2!, 9, 1)
+    near(get(bent, 'q').c1!, 7, 3)
+  })
+
+  it('works round a centre, even where the panel cut the copies off', () => {
+    const R = maps({ mode: 'radial', count: 4 })
+    const spokes = [L('n', 5, 3, 5, 0), L('e', 7, 5, 10, 5), L('s', 5, 7, 5, 10), L('w', 3, 5, 0, 5), L('1', 5, 3, 7, 5), L('2', 7, 5, 5, 7), L('3', 5, 7, 3, 5), L('4', 3, 5, 5, 3)]
+    const net = networkOf(spokes, edge)
+    const out = dragJoint(net, net.at.get('n p0')!, { x: 5, y: 2 }, R)
+    near(get(out, 'e').p0, 8, 5)
+    near(get(out, 's').p0, 5, 8)
+    near(get(out, 'w').p0, 2, 5)
+    expect(open(out)).toBe(0)
   })
 })
