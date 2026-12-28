@@ -167,7 +167,7 @@ reinforcing bars.
   stretch to fit. Steps can be deleted. Undo and redo step along the timeline,
   which is saved with the project.
 - **Glass**: keep a library of your sheets (photo, colour, type, size, quantity,
-  grain). Paint glass onto pieces and preview the panel lit from behind.
+  grain, price). Paint glass onto pieces and preview the panel lit from behind.
 - **Check**: flags deep inside curves, thin necks, tiny pieces, sharp and inside
   corners, islands, hinge lines and points, and pieces too big for any sheet you own,
   with suggested split lines.
@@ -175,7 +175,14 @@ reinforcing bars.
   the finished panel keeps its size.
 - **Sheets**: lays the pieces out on your actual sheets, following the grain, with
   cutting room. Shows what glass you're short of. "Record cut" updates your library
-  and saves usable scraps.
+  and saves usable scraps. The layout is worked out in the background, one glass
+  colour at a time, and a change only redoes the colours it affects.
+  - **Shopping list**: sheets needed, owned and to buy for each colour, with a
+    spare allowance and your own prices (optional). Print it, copy it or save it
+    as CSV.
+  - **Bigger sheets**: when pieces are too big for the glass you have, list a
+    common bigger size (up to 24 × 24) beside it. Glass you've recorded isn't
+    changed.
 - **Print**: full-size numbered pattern and cut-apart templates tiled over letter
   paper, with alignment crosshairs and a 1 in test square on every page. Exports
   PDF and SVG.

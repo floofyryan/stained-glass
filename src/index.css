@@ -1089,6 +1089,121 @@ button.wide {
 .short-list li.bad {
   color: var(--bad);
 }
+.glass-group.pending {
+  opacity: 0.7;
+  border-style: dashed;
+}
+.glass-group.pending > header {
+  margin-bottom: 0;
+}
+.layout-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  margin-bottom: 8px;
+}
+.layout-progress progress {
+  width: 100%;
+  accent-color: var(--accent);
+}
+.list-btn {
+  width: 100%;
+  margin-top: 10px;
+}
+
+/* ---- shopping list and sheet sizes ---- */
+.dialog-lead {
+  margin-top: 0;
+}
+.plain-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  margin: 10px 0;
+}
+.plain-table th {
+  text-align: left;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.plain-table th,
+.plain-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+}
+.plain-table .r {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.plain-table tfoot td {
+  font-weight: 700;
+  border-bottom: none;
+}
+.glass-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.cell-note {
+  display: block;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--ink-2);
+}
+.count-input {
+  width: 64px;
+}
+.price-input {
+  width: 84px;
+  text-align: right;
+}
+.field .price-input {
+  text-align: left;
+}
+.print-only {
+  display: none;
+}
+@media print {
+  /* only the open dialog's list, as plain black on white */
+  body.printing-list .app > :not(.workspace),
+  body.printing-list .workspace > :not(:has(.shopping)),
+  body.printing-list .side-panel > :not(.modal-backdrop),
+  body.printing-list .modal-head,
+  body.printing-list .no-print {
+    display: none !important;
+  }
+  body.printing-list,
+  body.printing-list #root,
+  body.printing-list .app,
+  body.printing-list .workspace,
+  body.printing-list .side-panel,
+  body.printing-list .modal-backdrop,
+  body.printing-list .modal,
+  body.printing-list .modal-body {
+    display: block;
+    position: static;
+    width: auto;
+    height: auto;
+    max-height: none;
+    overflow: visible;
+    background: #fff;
+    border: none;
+    box-shadow: none;
+    padding: 0;
+  }
+  body.printing-list .print-only {
+    display: block;
+  }
+  body.printing-list tr {
+    break-inside: avoid;
+  }
+  body.printing-list .swatch {
+    print-color-adjust: exact;
+  }
+}
 
 /* ---- print ---- */
 .print-main {
