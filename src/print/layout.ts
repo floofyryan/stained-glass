@@ -5,23 +5,23 @@
  * render.ts turns pages into SVG or PDF.
  */
 import { flattenLine } from '../geometry/bezier'
-import { bbox, type Poly } from '../geometry/polygon'
+import { bbox, distToPolyBoundary, minAreaRect, pointInShape, rotatedSize, type Poly } from '../geometry/polygon'
 import { labelPoint, type Piece } from '../geometry/regions'
 import type { CuttingPiece } from '../geometry/seams'
 import type { GlassSheet, LeadLine, PieceAssignment } from '../model/types'
 import { grainAngleOf } from '../model/glass'
-import { nest, type NestPiece, type SheetInstance } from '../geometry/nesting'
+import { finish, packSteps, turn, type PackPlacement, type PackRoom } from './pack'
 import type { Pt } from '../model/types'
 
 // ---------------------------------------------------------------------------
 // primitives (all lengths in inches)
 
 export type PolyPrim = { kind: 'poly'; pts: Pt[]; closed: boolean; stroke?: string; width?: number; fill?: string; dash?: number[] }
-export type TextPrim = { kind: 'text'; x: number; y: number; size: number; text: string; anchor?: 'start' | 'middle' | 'end'; bold?: boolean; color?: string }
+export type TextPrim = { kind: 'text'; x: number; y: number; size: number; text: string; anchor?: 'start' | 'middle' | 'end'; bold?: boolean; color?: string; /** degrees clockwise about (x, y) */ angle?: number }
 export type CirclePrim = { kind: 'circle'; x: number; y: number; r: number; stroke?: string; width?: number; fill?: string }
 export type Prim = PolyPrim | TextPrim | CirclePrim
 
-export type Drawing = { width: number; height: number; prims: Prim[] }
+export type Drawing = { width: number; height: number; prims: Prim[]; /** something to say in the footer */ note?: string }
 
 // ---------------------------------------------------------------------------
 // paper
@@ -32,7 +32,15 @@ export const PAPERS: Paper[] = [
   { id: 'legal', label: 'Legal 8½ × 14', width: 8.5, height: 14 },
   { id: 'tabloid', label: 'Tabloid 11 × 17', width: 11, height: 17 },
   { id: 'a4', label: 'A4 8.27 × 11.69', width: 8.27, height: 11.69 },
+  { id: 'a3', label: 'A3 11.69 × 16.54', width: 11.69, height: 16.54 },
 ]
+
+/** Common widths of the paper rolls at a print shop. */
+export const ROLL_WIDTHS = [24, 36, 42]
+/** A PDF page can't be longer than this on a side (14400 pt). */
+export const MAX_PDF_SIDE = 200
+/** Template pages cut from a roll stop here, so they can still be handled. */
+const ROLL_LENGTH = 96
 
 export type PageSpec = {
   width: number
@@ -43,12 +51,30 @@ export type PageSpec = {
   overlap: number
   /** strip at the bottom of each page for the label and the 1 in test square */
   footer: number
+  /** template pages: a slim footer with the test square tucked in a corner, leaving more room for templates */
+  compact?: boolean
+  /** template pages: the paper comes off a roll, so each page ends where its templates do */
+  roll?: boolean
 }
 
 export const defaultPageSpec = (paper: Paper = PAPERS[0]): PageSpec => ({ width: paper.width, height: paper.height, margin: 0.5, overlap: 0.5, footer: 1.2 })
 
+/** Room for as many templates as possible on a sheet of paper. */
+export const templatePageSpec = (paper: Paper = PAPERS[0]): PageSpec => ({ ...defaultPageSpec(paper), compact: true })
+/** Templates on a roll: as wide as the paper, as long as they need. */
+export const rollTemplateSpec = (rollWidth: number): PageSpec => ({ ...defaultPageSpec(), width: rollWidth, height: ROLL_LENGTH, roll: true })
+
+const COMPACT_FOOTER = 0.3
+
 /** the window of content each page shows, in page coordinates */
-export const contentBox = (s: PageSpec) => ({ x: s.margin, y: s.margin, w: s.width - 2 * s.margin, h: s.height - 2 * s.margin - s.footer })
+export const contentBox = (s: PageSpec) => ({ x: s.margin, y: s.margin, w: s.width - 2 * s.margin, h: s.height - 2 * s.margin - (s.compact ? COMPACT_FOOTER : s.footer) })
+
+/** The content box as somewhere to pack templates, keeping clear of the corner the test square is in. */
+const packingRoom = (s: PageSpec): PackRoom => {
+  const { w, h } = contentBox(s)
+  const top = h + COMPACT_FOOTER - 1.1
+  return { w, h, blocked: s.compact ? [{ x: 0, y: top, w: 1.1, h: h - top }] : [] }
+}
 
 export type Tile = { row: number; col: number; rows: number; cols: number; /** content coordinates of the window's top-left */ ox: number; oy: number; w: number; h: number; label: string }
 
@@ -294,78 +320,191 @@ function pieceLabels(outer: Poly, holes: Poly[], number: number, g: GlassSheet |
   return out
 }
 
-export type TemplatePlacement = { pieceId: string; dx: number; dy: number; rotated: boolean }
+/** Rough width of Helvetica text, a little on the wide side. */
+export function textWidth(text: string, size: number): number {
+  let w = 0
+  for (const c of text) w += /[ijltfrI.,:;'|!()[\] ]/.test(c) ? 0.34 : /[mwMW@%]/.test(c) ? 0.92 : /[A-Z×]/.test(c) ? 0.72 : 0.57
+  return w * size
+}
+
+/** Does an upright-in-its-own-frame box, turned by `angle` about `c`, sit inside the shape? */
+function boxInside(c: Pt, angle: number, x0: number, y0: number, x1: number, y1: number, outer: Poly, holes: Poly[]): boolean {
+  const at = (x: number, y: number) => {
+    const p = turn({ x, y }, angle)
+    return { x: c.x + p.x, y: c.y + p.y }
+  }
+  const corners = [at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1)]
+  if (corners.some((p) => !pointInShape(p, outer, holes))) return false
+  const box: Box = { x0, y0, x1, y1 }
+  for (const poly of [outer, ...holes]) {
+    const local = poly.map((p) => turn({ x: p.x - c.x, y: p.y - c.y }, -angle))
+    for (let i = 0; i < local.length; i++) if (clipSegment(local[i], local[(i + 1) % local.length], box)) return false
+  }
+  return true
+}
+
+/** A name in one line, or in two at the space nearest its middle. */
+function nameLines(name: string): string[][] {
+  let at = -1
+  for (let i = 0; i < name.length; i++) if (name[i] === ' ' && (at < 0 || Math.abs(i - name.length / 2) < Math.abs(at - name.length / 2))) at = i
+  return at < 0 ? [[name]] : [[name], [name.slice(0, at), name.slice(at + 1)]]
+}
+
+/**
+ * Number, glass name and grain arrow, kept inside a template's cutting line.
+ * The label shrinks, moves or lies along the piece until it fits; what still
+ * doesn't fit is dropped, name first. Tells the caller what was left off.
+ */
+function templateLabels(outer: Poly, holes: Poly[], number: number, name: string | undefined, grain: number | undefined): { prims: Prim[]; named: boolean; grained: boolean } {
+  const pole = labelPoint(outer, holes)
+  const bb = bbox(outer)
+  // where the label may go: the roomiest point first, then other roomy ones
+  const spots: { p: Pt; d: number }[] = []
+  for (let i = 1; i < 8; i++)
+    for (let j = 1; j < 8; j++) {
+      const p = { x: bb.minX + ((bb.maxX - bb.minX) * i) / 8, y: bb.minY + ((bb.maxY - bb.minY) * j) / 8 }
+      if (pointInShape(p, outer, holes)) spots.push({ p, d: Math.min(...[outer, ...holes].map((q) => distToPolyBoundary(p, q))) })
+    }
+  const centres = [pole, ...spots.sort((a, b) => b.d - a.d).slice(0, 8).map((s) => s.p)]
+  const r = minAreaRect(outer)
+  // read along the piece, never upside down
+  let slant = ((r.width >= r.height ? -r.angle : Math.PI / 2 - r.angle) * 180) / Math.PI
+  slant = ((((slant + 90) % 180) + 180) % 180) - 90
+  const looks = [[0, 1], [0, 0.85], [0, 0.7], [0, 0.6], [slant, 1], [slant, 0.85], [slant, 0.7], [slant, 0.6], [0, 0.5], [slant, 0.5], [0, 0.43], [slant, 0.43]]
+  const levels = [
+    { name, grain },
+    { name: undefined, grain },
+    { name, grain: undefined },
+    { name: undefined, grain: undefined },
+  ].filter((l, i, all) => all.findIndex((m) => m.name === l.name && m.grain === l.grain) === i)
+
+  const text = String(number)
+  for (const level of levels)
+    for (const [angle, scale] of looks) {
+      const numSize = 0.28 * scale
+      const nameSize = Math.max(0.08, 0.135 * scale)
+      const len = Math.max(0.24, 0.7 * scale)
+      const rel = (((level.grain ?? 0) - angle) * Math.PI) / 180
+      // room for the arrow with its heads, which are 0.264 of its length across
+      const aw = (Math.abs(Math.cos(rel)) + Math.abs(Math.sin(rel)) * 0.27) * len + 0.04
+      const ah = (Math.abs(Math.sin(rel)) + Math.abs(Math.cos(rel)) * 0.27) * len + 0.04
+      type Word = { text: string; size: number; bold: boolean; x: number; y: number; w: number; h: number }
+      const word = (t: string, size: number, bold: boolean): Word => ({ text: t, size, bold, x: 0, y: 0, w: textWidth(t, size) + 0.06, h: size * (bold ? 0.9 : 1.2) })
+      for (const shape of ['stack', 'row'] as const)
+        for (const lines of level.name ? nameLines(level.name) : [[]]) {
+          if (shape === 'row' && lines.length !== 1) continue
+          // the words, laid out about (0, 0): under one another, or side by side on a narrow piece
+          const words = [word(text, numSize, true), ...lines.map((l) => word(l, nameSize, false))]
+          const blockW = shape === 'row' ? words.reduce((t, w) => t + w.w, 0) : Math.max(...words.map((w) => w.w))
+          const blockH = shape === 'row' ? Math.max(...words.map((w) => w.h)) : words.reduce((t, w) => t + w.h, 0)
+          let at = shape === 'row' ? -blockW / 2 : -blockH / 2
+          for (const w of words) {
+            if (shape === 'row') w.x = at + w.w / 2
+            else w.y = at + w.h / 2
+            at += shape === 'row' ? w.w : w.h
+          }
+          // the arrow goes above the words, or beside them
+          for (const beside of level.grain === undefined ? [false] : [false, true]) {
+            const dx = level.grain !== undefined && beside ? aw / 2 : 0
+            const dy = level.grain !== undefined && !beside ? ah / 2 : 0
+            const arrowAt = beside ? { x: -blockW / 2, y: 0 } : { x: 0, y: -blockH / 2 }
+            const boxes = words.map((w) => [w.x + dx - w.w / 2, w.y + dy - w.h / 2, w.x + dx + w.w / 2, w.y + dy + w.h / 2])
+            if (level.grain !== undefined) boxes.push([arrowAt.x - aw / 2, arrowAt.y - ah / 2, arrowAt.x + aw / 2, arrowAt.y + ah / 2])
+            const c = centres.find((q) => boxes.every(([x0, y0, x1, y1]) => boxInside(q, angle, x0, y0, x1, y1, outer, holes)))
+            if (!c) continue
+            const put = (x: number, y: number) => {
+              const p = turn({ x, y }, angle)
+              return { x: c.x + p.x, y: c.y + p.y }
+            }
+            const prims: Prim[] = words.map((w) => ({
+              kind: 'text',
+              ...put(w.x + dx, w.y + dy + w.size * 0.36),
+              size: w.size,
+              text: w.text,
+              anchor: 'middle',
+              ...(w.bold ? { bold: true } : { color: '#333333' }),
+              ...(angle ? { angle } : {}),
+            }))
+            if (level.grain !== undefined) prims.push(...arrow(put(arrowAt.x, arrowAt.y), level.grain, len, 0.012))
+            return { prims, named: level.name === name, grained: level.grain === grain }
+          }
+        }
+    }
+  // a sliver: the number alone, as big as before
+  return { prims: [{ kind: 'text', x: pole.x, y: pole.y + 0.042, size: 0.12, text, anchor: 'middle', bold: true }], named: !name, grained: grain === undefined }
+}
+
+/** Where every template goes. Depends only on the pieces and the paper, so it can be kept while labels change. */
+export type PackedTemplates = { placements: PackPlacement[]; pages: number; tooBig: string[] }
+
+/** what a page's smallest templates had no room for */
+type LeftOff = { names: string[]; arrows: number[] }
+
+/** clear paper between templates, to cut along */
+const TEMPLATE_GAP = 0.21
+
+/** Work out where every template goes, in small steps so the app stays responsive. */
+export function packTemplates(cutting: CuttingPiece[], spec: PageSpec): Generator<void, PackedTemplates> {
+  const items = cutting.filter((c) => c && !c.collapsed).map((c) => ({ id: c.pieceId, outline: c.outline }))
+  // a long roll needs neither fine cells nor a second try: it is cut to length anyway
+  return packSteps(items, packingRoom(spec), { gap: TEMPLATE_GAP, ...(spec.roll ? { cell: 1 / 8, tries: 1 } : {}) })
+}
 
 /**
  * Cut-apart templates: each cutting piece (already shrunk for the seam)
  * packed onto pages so every piece is whole on one page where it can be.
- * Pieces keep their orientation (or turn 90°) so grain arrows stay true.
+ * Pieces may be turned; their grain arrows turn with them.
  */
-export function templateDrawings(src: PrintSource, o: DrawOptions, spec: PageSpec): { pages: Drawing[]; oversize: Drawing[] } {
+export function templateDrawings(src: PrintSource, o: DrawOptions, spec: PageSpec, packed: PackedTemplates = finish(packTemplates(src.cutting, spec))): { pages: Drawing[]; oversize: Drawing[] } {
   const lib = new Map(src.library.map((g) => [g.id, g]))
   const box = contentBox(spec)
-  const gap = 0.25
-  type Item = { piece: Piece; cut: CuttingPiece; w: number; h: number; rot: boolean }
-  const items: Item[] = []
-  src.pieces.forEach((p, i) => {
-    const c = src.cutting[i]
-    if (!c || c.collapsed) return
-    const bb = bbox(c.outline)
-    let w = bb.maxX - bb.minX
-    let h = bb.maxY - bb.minY
-    let rot = false
-    if ((w > box.w || h > box.h) && h <= box.w && w <= box.h) {
-      ;[w, h] = [h, w]
-      rot = true
+  const numbers = new Map(src.pieces.map((p) => [p.id, p.number]))
+  const cuts = new Map(src.cutting.map((c) => [c.pieceId, c]))
+  const draw = (cut: CuttingPiece, angle: number, dx: number, dy: number, left: LeftOff): { prims: Prim[]; bottom: number } => {
+    const tf = (p: Pt): Pt => {
+      const q = turn(p, angle)
+      return { x: q.x + dx, y: q.y + dy }
     }
-    items.push({ piece: p, cut: c, w, h, rot })
-  })
-  const pages: Drawing[] = []
-  const oversize: Drawing[] = []
-  const draw = (it: Item, dx: number, dy: number): Prim[] => {
-    const bb = bbox(it.cut.outline)
-    const tf = (p: Pt): Pt => (it.rot ? { x: dx + (bb.maxY - p.y), y: dy + (p.x - bb.minX) } : { x: dx + p.x - bb.minX, y: dy + p.y - bb.minY })
-    const outer = it.cut.outline.map(tf)
-    const holes = it.cut.holes.map((h) => h.map(tf))
-    const a = src.assigned.get(it.piece.id)
+    const outer = cut.outline.map(tf)
+    const holes = cut.holes.map((h) => h.map(tf))
+    const number = numbers.get(cut.pieceId) ?? cut.number
+    const a = src.assigned.get(cut.pieceId)
     const g = lib.get(a?.glassId ?? '')
     const prims: Prim[] = []
     if (o.tint && g) prims.push({ kind: 'poly', pts: outer, closed: true, fill: lighten(g.color, 0.55) })
     prims.push({ kind: 'poly', pts: outer, closed: true, stroke: INK, width: 0.014 })
     for (const h of holes) prims.push({ kind: 'poly', pts: h, closed: true, stroke: INK, width: 0.014 })
-    const aRot = a && g ? { ...a, grainAngle: grainAngleOf(a, g) + (it.rot ? 90 : 0) } : a
-    prims.push(...pieceLabels(outer, holes, it.piece.number, g, aRot, { ...o, glassNames: true }))
-    return prims
+    const labels = templateLabels(outer, holes, number, g?.name, o.grain && g && g.grain !== 'none' ? grainAngleOf(a, g) + angle : undefined)
+    if (!labels.named) left.names.push(`${number} ${g!.name}`)
+    if (!labels.grained) left.arrows.push(number)
+    prims.push(...labels.prims)
+    return { prims, bottom: bbox(outer).maxY }
   }
-  const fitting = items.filter((it) => it.w <= box.w + 1e-9 && it.h <= box.h + 1e-9)
-  for (const it of items) if (!fitting.includes(it)) oversize.push({ width: it.w, height: it.h, prims: draw(it, 0, 0) })
-  if (fitting.length) {
-    // pack by real shape with the sheet nester: each page is a "sheet", no rotation, a gap to cut along
-    const byId = new Map(fitting.map((it) => [it.piece.id, it]))
-    const nestPieces: NestPiece[] = fitting.map((it) => {
-      const bb = bbox(it.cut.outline)
-      const outline = it.cut.outline.map((p) => (it.rot ? { x: bb.maxY - p.y, y: p.x - bb.minX } : { x: p.x - bb.minX, y: p.y - bb.minY }))
-      return { pieceId: it.piece.id, number: it.piece.number, outline }
-    })
-    const sheets: SheetInstance[] = fitting.map((_, i) => ({ key: `page${i}`, glassId: 'page', family: 'page', index: i, width: box.w, height: box.h, grain: 'none', isScrap: false }))
-    const res = nest(nestPieces, sheets, { cuttingRoom: gap, edgeTrim: 0, minScrap: 99, allowRotation: false })
-    for (const lay of res.sheets) {
-      const prims: Prim[] = []
-      for (const pl of lay.placements) {
-        const it = byId.get(pl.pieceId)!
-        const np = nestPieces.find((n) => n.pieceId === pl.pieceId)!
-        // placement is a pure translation (no rotation allowed)
-        const dx = pl.polygon[0].x - np.outline[0].x
-        const dy = pl.polygon[0].y - np.outline[0].y
-        prims.push(...draw(it, dx, dy))
-      }
-      pages.push({ width: box.w, height: box.h, prims })
-    }
-    for (const np of [...res.unplaced, ...res.oversize]) {
-      const it = byId.get(np.pieceId)!
-      oversize.push({ width: it.w, height: it.h, prims: draw(it, 0, 0) })
-    }
+  const noteOf = ({ names, arrows }: LeftOff) => {
+    const said = [names.length && `Too small for the glass name: ${names.join(', ')}.`, arrows.length && `Too small for the grain arrow: ${arrows.join(', ')}.`].filter(Boolean)
+    return said.length ? { note: said.join(' ') } : {}
   }
+
+  const pages: Drawing[] = []
+  for (let i = 0; i < packed.pages; i++) {
+    const left: LeftOff = { names: [], arrows: [] }
+    const drawn = packed.placements.filter((p) => p.page === i).map((p) => draw(cuts.get(p.id)!, p.angle, p.dx, p.dy, left))
+    pages.push({ width: box.w, height: spec.roll ? Math.max(...drawn.map((d) => d.bottom)) : box.h, prims: drawn.flatMap((d) => d.prims), ...noteOf(left) })
+  }
+  const oversize = packed.tooBig.map((id): Drawing => {
+    // turned whichever way needs the fewest pages taped together
+    const cut = cuts.get(id)!
+    const full = contentBox({ ...spec, compact: false })
+    const need = (len: number, win: number) => Math.max(1, Math.ceil((len - spec.overlap - 1e-9) / (win - spec.overlap)))
+    let best = { angle: 0, n: Infinity, w: 0, h: 0 }
+    for (let angle = 0; angle < 180; angle += 5) {
+      const { w, h } = rotatedSize(cut.outline, (angle * Math.PI) / 180)
+      const n = need(w, full.w) * need(h, full.h)
+      if (n < best.n) best = { angle, n, w, h }
+    }
+    const bb = bbox(cut.outline.map((p) => turn(p, best.angle)))
+    return { width: best.w, height: best.h, prims: draw(cut, best.angle, -bb.minX, -bb.minY, { names: [], arrows: [] }).prims }
+  })
   return { pages, oversize }
 }
 
@@ -425,6 +564,18 @@ function footer(spec: PageSpec, title: string, sub: string): Prim[] {
   ]
 }
 
+/** One slim footer for template pages: the test square in the corner, the words beside it. */
+function compactFooter(spec: PageSpec, title: string, sub: string): Prim[] {
+  const x = spec.margin + 1.12
+  const y = spec.height - spec.margin
+  return [
+    ...testSquare(spec.margin, y - 1),
+    { kind: 'text', x, y: y - 0.16, size: 0.12, text: title, bold: true },
+    { kind: 'text', x: x + 2.1, y: y - 0.16, size: 0.1, text: 'Print at 100%: the square should measure exactly 1 in.', color: '#555555' },
+    { kind: 'text', x, y: y - 0.02, size: Math.min(0.1, 0.1 * ((spec.width - spec.margin - x) / textWidth(sub, 0.1))), text: sub, color: '#333333' },
+  ]
+}
+
 function crosshair(p: Pt): Prim[] {
   const r = 0.14
   return [
@@ -435,7 +586,7 @@ function crosshair(p: Pt): Prim[] {
 }
 
 /** Tile a full-size drawing over pages with overlap bands, crosshairs and labels. */
-export function tiledPages(d: Drawing, spec: PageSpec, name: string): Page[] {
+export function tiledPages(d: Drawing, spec: PageSpec, name: string, strips = false): Page[] {
   const tiles = tilePages(d.width, d.height, spec)
   const marks = alignmentMarks(tiles, spec, d.width, d.height)
   const b = contentBox(spec)
@@ -451,27 +602,77 @@ export function tiledPages(d: Drawing, spec: PageSpec, name: string): Page[] {
     prims.push(...windowPrims(d, t.ox, t.oy, spec))
     prims.push(...windowPrims(markDrawing, t.ox, t.oy, spec))
     const many = tiles.length > 1
+    // strips in a single row or column are simply numbered
+    const strip = strips && Math.min(t.rows, t.cols) === 1 ? t.row + t.col + 1 : 0
+    const where = strip ? `Strip ${strip} of ${tiles.length}` : `Row ${t.label.replace(/\d+$/, '')} of ${rowName(t.rows - 1)}, column ${t.col + 1} of ${t.cols}`
+    const label = strip ? `strip ${strip}` : t.label
     prims.push(
       ...footer(
         spec,
-        many ? `${name} · page ${t.label}` : name,
-        many ? `Row ${t.label.replace(/\d+$/, '')} of ${rowName(t.rows - 1)}, column ${t.col + 1} of ${t.cols}. Overlap ${spec.overlap} in: line up the crosshairs, then tape.` : 'Full size on one page.',
+        many ? `${name} · ${strip ? label : `page ${label}`}` : name,
+        many ? `${where}. Overlap ${spec.overlap} in: line up the crosshairs, then tape.` : 'Full size on one page.',
       ),
     )
-    return { width: spec.width, height: spec.height, prims, title: many ? `${name} ${t.label}` : name }
+    return { width: spec.width, height: spec.height, prims, title: many ? `${name} ${label}` : name }
   })
 }
 
+/** clear paper round a pattern printed large, so the edge line isn't clipped */
+const BLEED = 0.25
+/** narrower than this and the footer's words would run off the page */
+const MIN_LARGE = 8.5
+
+/** The size of the page a drawing needs to print whole. */
+export function oneSheetSize(d: Drawing): { width: number; height: number } {
+  const s = defaultPageSpec()
+  return { width: Math.max(MIN_LARGE, d.width + 2 * (BLEED + s.margin)), height: d.height + 2 * (BLEED + s.margin) + s.footer }
+}
+
+/** Whether the whole drawing can be one PDF page. */
+export function fitsOneSheet(d: Drawing): boolean {
+  const { width, height } = oneSheetSize(d)
+  return width <= MAX_PDF_SIDE && height <= MAX_PDF_SIDE
+}
+
+/** The whole drawing on one big page, at full size, for a print shop. */
+export function oneSheetPage(d: Drawing, name: string): Page {
+  if (!fitsOneSheet(d)) throw new Error(`Too big for one page: a PDF page can be at most ${MAX_PDF_SIDE} in on a side. Print it as strips instead.`)
+  return tiledPages(d, { ...defaultPageSpec(), ...oneSheetSize(d) }, name)[0]
+}
+
+/**
+ * The drawing as strips from a paper roll, full size, overlapping like the
+ * taped pages. Strips run whichever way needs fewer, then less paper. One
+ * longer than a PDF page allows is cut into lengths.
+ */
+export function stripPages(d: Drawing, rollWidth: number, name: string, overlap = 0.5): Page[] {
+  const base = { ...defaultPageSpec(), overlap }
+  const roll = Math.min(rollWidth, MAX_PDF_SIDE)
+  const size = oneSheetSize(d)
+  const across: PageSpec = { ...base, width: Math.min(size.width, MAX_PDF_SIDE), height: roll }
+  const down: PageSpec = { ...base, width: roll, height: Math.min(size.height, MAX_PDF_SIDE) }
+  const cost = (s: PageSpec) => ({ n: tilePages(d.width, d.height, s).length, length: s === across ? s.width : s.height })
+  const a = cost(across)
+  const b = cost(down)
+  const spec = a.n < b.n || (a.n === b.n && a.length <= b.length) ? across : down
+  return tiledPages(d, spec, name, true)
+}
+
 /** Template pages (already packed to the content box). Oversized pieces are tiled on their own. */
-export function templatePages(src: PrintSource, o: DrawOptions, spec: PageSpec): Page[] {
-  const { pages, oversize } = templateDrawings(src, o, spec)
-  const out: Page[] = pages.map((d, i) => ({
-    width: spec.width,
-    height: spec.height,
-    prims: [...windowPrims(d, 0, 0, spec), ...footer(spec, `Cutting templates ${i + 1} of ${pages.length}`, 'Cut on the line: seam allowance is already taken off.')],
-    title: `Templates ${i + 1}`,
-  }))
-  oversize.forEach((d, i) => out.push(...tiledPages(d, spec, `Large template ${i + 1}`)))
+export function templatePages(src: PrintSource, o: DrawOptions, spec: PageSpec, packed?: PackedTemplates): Page[] {
+  const { pages, oversize } = templateDrawings(src, o, spec, packed)
+  const out: Page[] = pages.map((d, i) => {
+    const s = spec.roll ? { ...spec, height: d.height + 2 * spec.margin + spec.footer } : spec
+    const title = `Cutting templates ${i + 1} of ${pages.length}`
+    const sub = d.note ?? 'Cut on the line: seam allowance is already taken off.'
+    return {
+      width: s.width,
+      height: s.height,
+      prims: [...windowPrims(d, 0, 0, s), ...(s.compact ? compactFooter(s, title, sub) : footer(s, title, sub))],
+      title: `Templates ${i + 1}`,
+    }
+  })
+  oversize.forEach((d, i) => out.push(...tiledPages(d, { ...spec, compact: false }, `Large template ${i + 1}`)))
   return out
 }
 

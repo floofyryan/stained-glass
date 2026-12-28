@@ -183,10 +183,15 @@ reinforcing bars.
   - **Bigger sheets**: when pieces are too big for the glass you have, list a
     common bigger size (up to 24 × 24) beside it. Glass you've recorded isn't
     changed.
-- **Print**: full-size numbered pattern and cut-apart templates tiled over letter
-  paper, with alignment crosshairs and a 1 in test square on every page. Exports
-  PDF and SVG.
-- **Projects** (top left): open, duplicate, delete, start from one of three
+- **Print**: full-size numbered pattern and cut-apart templates, with alignment
+  crosshairs and a 1 in test square on every page. Exports PDF and SVG.
+  - **Home printer**: tiled over letter, legal, tabloid, A4 or A3.
+  - **Print shop**: the pattern on one big sheet, or as overlapping strips for a
+    24, 36 or 42 in roll (or any width). A PDF page can be at most 200 in long.
+  - **Templates** are turned to pack closely, their grain arrows with them, and
+    stay whole wherever they fit. They can go on different paper from the
+    pattern, including a roll.
+- **Projects** (top left): open, duplicate, delete, start from one of the
   samples, and export or import project files and full backups.
 
 See [PLAN.md](PLAN.md) for the data model and algorithms.
