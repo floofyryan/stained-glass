@@ -4,8 +4,8 @@ import { loadPhoto, TYPE_LABEL } from '../model/glass'
 import { GLASS_TYPES, type GlassSheet } from '../model/types'
 import { formatFraction } from '../model/units'
 import { useStore } from '../store/store'
-import { InchInput } from './InchInput'
 import { Modal } from './Modal'
+import { PriceInput, SizePicker } from './SizePicker'
 
 export function Swatch({ glass, size = 36 }: { glass: GlassSheet; size?: number }) {
   return (
@@ -29,8 +29,8 @@ const blank = (): GlassSheet => ({
   name: '',
   color: '#7fb8e6',
   type: 'cathedral',
-  width: 4,
-  height: 6,
+  width: 12,
+  height: 12,
   quantity: 1,
   grain: 'none',
 })
@@ -99,19 +99,18 @@ function GlassForm({ initial, onSave, onCancel }: { initial: GlassSheet; onSave:
           </label>
         </div>
         <div className="field-row">
-          <label className="field">
-            Width
-            <InchInput value={g.width} min={0.25} max={60} onChange={(v) => set({ width: v })} />
-          </label>
-          <label className="field">
-            Height
-            <InchInput value={g.height} min={0.25} max={60} onChange={(v) => set({ height: v })} />
-          </label>
+          <SizePicker value={g} onChange={({ width, height }) => set({ width, height })} />
           <label className="field">
             Quantity
             <input type="number" min={0} max={999} value={g.quantity} onChange={(e) => set({ quantity: Math.max(0, Math.floor(+e.target.value)) })} style={{ width: 70 }} />
           </label>
         </div>
+        {!g.isScrap && (
+          <label className="field">
+            Price per sheet (optional, for the shopping list)
+            <PriceInput value={g.price} onChange={(price) => set({ price })} />
+          </label>
+        )}
         <label className="field">
           Grain direction
           <select value={g.grain} onChange={(e) => set({ grain: e.target.value as GlassSheet['grain'] })}>
@@ -203,7 +202,7 @@ export function LibraryDialog({ onClose }: { onClose: () => void }) {
               <button className="link" onClick={() => setEditing(g)}>
                 Edit
               </button>
-              <button className="link" onClick={() => setEditing({ ...g, id: uid('g_'), name: g.name + ' copy' })}>
+              <button className="link" onClick={() => setEditing({ ...g, id: uid('g_'), name: g.name + ' copy', parentId: g.isScrap ? g.parentId : undefined })}>
                 Duplicate
               </button>
               {deleting === g.id ? (

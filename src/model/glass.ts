@@ -1,4 +1,6 @@
+import { uid } from './defaults'
 import type { GlassSheet, GlassType, PieceAssignment } from './types'
+import { formatFraction } from './units'
 
 export const TYPE_LABEL: Record<GlassType, string> = {
   cathedral: 'Cathedral (transparent)',
@@ -52,6 +54,55 @@ export function defaultGrainAngle(g: GlassSheet | undefined): number {
 
 export function grainAngleOf(a: PieceAssignment | undefined, g: GlassSheet | undefined): number {
   return a?.grainAngle ?? defaultGrainAngle(g)
+}
+
+/** Sheet sizes glass is commonly sold in, smallest first. */
+export const SHEET_SIZES: { width: number; height: number }[] = [
+  [4, 6],
+  [6, 6],
+  [6, 12],
+  [8, 10],
+  [8, 12],
+  [12, 12],
+  [12, 16],
+  [16, 16],
+  [12, 24],
+  [24, 24],
+].map(([width, height]) => ({ width, height }))
+
+/**
+ * The library with every entry as big as the largest sheet listed for the same
+ * glass, so a piece counts as too big only when no size of its glass can hold it.
+ */
+export function withLargestSizes(library: GlassSheet[]): GlassSheet[] {
+  const largest = new Map<string, GlassSheet>()
+  for (const g of library) {
+    const key = g.parentId ?? g.id
+    const best = largest.get(key)
+    if (!g.isScrap && (!best || g.width * g.height > best.width * best.height)) largest.set(key, g)
+  }
+  return library.map((g) => {
+    const big = largest.get(g.parentId ?? g.id)
+    return big && big !== g && big.width * big.height > g.width * g.height ? { ...g, width: big.width, height: big.height } : g
+  })
+}
+
+/**
+ * Add a bigger sheet of glass you already have. The entries you recorded stay
+ * as they are; the new size is listed beside them as the same glass.
+ */
+export function addSheetSize(library: GlassSheet[], family: string, size: { width: number; height: number }, quantity: number): GlassSheet[] {
+  const same = library.filter((g) => (g.parentId ?? g.id) === family)
+  const have = same.find((g) => !g.isScrap && g.width === size.width && g.height === size.height)
+  if (have) return quantity ? library.map((g) => (g === have ? { ...g, quantity: g.quantity + quantity } : g)) : library
+  const base = same.find((g) => g.id === family) ?? same[0]
+  if (!base) return library
+  const { price: _price, notes: _notes, isScrap: _isScrap, ...glass } = base
+  // "Amber 12 × 12" becomes "Amber 24 × 24", not "Amber 12 × 12 24 × 24"
+  const name = base.name.replace(/ scrap$/, '').replace(/ [\d./ ]+ × [\d./ ]+$/, '')
+  const added: GlassSheet = { ...glass, ...size, id: uid('g_'), name: `${name} ${formatFraction(size.width)} × ${formatFraction(size.height)}`, quantity, parentId: family }
+  const at = library.lastIndexOf(same[same.length - 1])
+  return [...library.slice(0, at + 1), added, ...library.slice(at + 1)]
 }
 
 /** Read an image file, downscale it and return a JPEG data URL plus its average colour. */

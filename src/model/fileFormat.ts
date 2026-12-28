@@ -16,6 +16,8 @@ export function exportProject(project: Project, library: GlassSheet[]): ProjectF
   const used = new Set(project.assignments.map((a) => a.glassId).filter(Boolean) as string[])
   // include scraps' parents so the family stays together
   for (const g of library) if (used.has(g.id) && g.parentId) used.add(g.parentId)
+  // and the other sheet sizes of the same glass
+  for (const g of library) if (!g.isScrap && g.parentId && used.has(g.parentId)) used.add(g.id)
   return { app: FILE_APP, version: FILE_VERSION, kind: 'project', exportedAt: new Date().toISOString(), project, glass: library.filter((g) => used.has(g.id)) }
 }
 
@@ -91,6 +93,7 @@ export function readProject(v: unknown): Project {
       edgeTrim: num(layout.edgeTrim, dl.edgeTrim, 0, 2),
       minScrap: num(layout.minScrap, dl.minScrap, 0.1, 24),
       allowRotation: typeof layout.allowRotation === 'boolean' ? layout.allowRotation : dl.allowRotation,
+      ...(typeof layout.spare === 'number' && { spare: num(layout.spare, 10, 0, 100) }),
     },
     checks: {
       minArea: num(checks.minArea, dc.minArea, 0, 100),
@@ -205,6 +208,7 @@ export function readGlass(v: unknown): GlassSheet | null {
   if (v.isScrap === true) g.isScrap = true
   if (typeof v.parentId === 'string') g.parentId = v.parentId
   if (typeof v.notes === 'string') g.notes = v.notes.slice(0, 2000)
+  if (typeof v.price === 'number' && Number.isFinite(v.price) && v.price >= 0) g.price = v.price
   return g
 }
 

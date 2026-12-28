@@ -70,7 +70,15 @@ class BitGrid {
   }
 }
 
-type Mask = { angle: number; grid: BitGrid; local: Poly; w: number; h: number }
+type Mask = {
+  angle: number
+  grid: BitGrid
+  local: Poly
+  w: number
+  h: number
+  /** for each cell, how many set cells end at it, counting leftwards along its row */
+  runs: Uint16Array
+}
 
 /** Cells (in a grid of size `cell`) touched by polygon `p` (already offset to positive coordinates). */
 function rasterize(p: Poly, cols: number, rows: number, cell: number): BitGrid {
@@ -148,9 +156,13 @@ function dilate(src: BitGrid, r: number, cell: number): BitGrid {
       if (gx * gx + gy * gy < r * r - 1e-12) offsets.push([di, dj])
     }
   const out = new BitGrid(src.cols, src.rows)
+  out.data.set(src.data)
+  const inside = (i: number, j: number) => i >= 0 && j >= 0 && i < src.cols && j < src.rows && src.get(i, j)
   for (let j = 0; j < src.rows; j++)
     for (let i = 0; i < src.cols; i++) {
       if (!src.get(i, j)) continue
+      // only cells on the rim can reach anything new
+      if (inside(i - 1, j) && inside(i + 1, j) && inside(i, j - 1) && inside(i, j + 1) && inside(i - 1, j - 1) && inside(i + 1, j - 1) && inside(i - 1, j + 1) && inside(i + 1, j + 1)) continue
       for (const [di, dj] of offsets) {
         const a = i + di
         const b = j + dj
@@ -191,39 +203,62 @@ function makeMask(outline: Poly, angleDeg: number, r: number, cell: number): Mas
   const th = maxJ - minJ + 1
   const trimmed = new BitGrid(tw, th)
   for (let j = 0; j < th; j++) for (let i = 0; i < tw; i++) if (grid.get(i + minI, j + minJ)) trimmed.set(i, j)
-  return { angle: angleDeg, grid: trimmed, local: local.map((p) => ({ x: p.x - minI * cell, y: p.y - minJ * cell })), w: tw, h: th }
+  const runs = new Uint16Array(tw * th)
+  for (let j = 0; j < th; j++) for (let i = 0, n = 0; i < tw; i++) runs[j * tw + i] = n = trimmed.get(i, j) ? n + 1 : 0
+  return { angle: angleDeg, grid: trimmed, local: local.map((p) => ({ x: p.x - minI * cell, y: p.y - minJ * cell })), w: tw, h: th, runs }
 }
 
-function collides(sheet: BitGrid, m: Mask, gx: number, gy: number): boolean {
+/** Does the mask hit anything in its row k? Returns how far right it must move to clear that hit (0 = clear). */
+function rowHit(sheet: BitGrid, m: Mask, gx: number, gy: number, k: number): number {
   const bo = gx & 31
   const wo = gx >> 5
   const sw = sheet.words
   const mw = m.grid.words
-  for (let k = 0; k < m.h; k++) {
-    const srow = (gy + k) * sw
-    const mrow = k * mw
-    for (let i = 0; i < mw; i++) {
-      const word = m.grid.data[mrow + i]
-      if (!word) continue
-      const lo = (word << bo) >>> 0
-      if (sheet.data[srow + wo + i] & lo) return true
-      if (bo && wo + i + 1 < sw) {
-        const hi = word >>> (32 - bo)
-        if (sheet.data[srow + wo + i + 1] & hi) return true
-      }
+  const srow = (gy + k) * sw
+  const mrow = k * mw
+  for (let i = mw - 1; i >= 0; i--) {
+    const word = m.grid.data[mrow + i]
+    if (!word) continue
+    // the mask word straddles two sheet words; line both up with the mask's own bits
+    let hit = (sheet.data[srow + wo + i] >>> bo) & word
+    if (bo && wo + i + 1 < sw) hit |= (sheet.data[srow + wo + i + 1] << (32 - bo)) & word
+    if (hit) {
+      // the used sheet cell stays covered until the mask's whole run has slid past it
+      const cell = i * 32 + 31 - Math.clz32(hit)
+      return m.runs[k * m.w + cell]
     }
   }
-  return false
+  return 0
 }
 
 function stamp(sheet: BitGrid, m: Mask, gx: number, gy: number) {
   for (let j = 0; j < m.h; j++) for (let i = 0; i < m.w; i++) if (m.grid.get(i, j)) sheet.set(gx + i, gy + j)
 }
 
+/** The lowest, then left-most, free position. Skips along past each obstacle rather than trying every cell. */
 function firstFit(sheet: BitGrid, m: Mask): { gx: number; gy: number } | null {
   if (m.w > sheet.cols || m.h > sheet.rows) return null
-  for (let gy = 0; gy + m.h <= sheet.rows; gy++)
-    for (let gx = 0; gx + m.w <= sheet.cols; gx++) if (!collides(sheet, m, gx, gy)) return { gx, gy }
+  const lastX = sheet.cols - m.w
+  let last = 0
+  for (let gy = 0; gy + m.h <= sheet.rows; gy++) {
+    let gx = 0
+    scan: while (gx <= lastX) {
+      // the row that was in the way last time is the likeliest to be again
+      const again = rowHit(sheet, m, gx, gy, last)
+      if (again) {
+        gx += again
+        continue
+      }
+      for (let k = 0; k < m.h; k++) {
+        const d = rowHit(sheet, m, gx, gy, k)
+        if (!d) continue
+        last = k
+        gx += d
+        continue scan
+      }
+      return { gx, gy }
+    }
+  }
   return null
 }
 
@@ -247,7 +282,7 @@ export function sheetInstances(library: GlassSheet[]): SheetInstance[] {
   const out: SheetInstance[] = []
   for (const g of library)
     for (let i = 0; i < g.quantity; i++)
-      out.push({ key: `${g.id}#${i}`, glassId: g.id, family: g.parentId ?? g.id, index: i, width: g.width, height: g.height, grain: g.grain, isScrap: !!g.isScrap })
+      out.push({ key: `${g.id}#${i}`, glassId: g.id, family: familyOf(g), index: i, width: g.width, height: g.height, grain: g.grain, isScrap: !!g.isScrap })
   return out
 }
 
@@ -272,23 +307,57 @@ const STRATEGIES: Strategy[] = [
   (p) => { const r = minAreaRect(p.outline); return r.width * r.height },
 ]
 
+/** Is `a` a better layout than `b`? Fewest pieces left over, then fewest sheets, then the most left in one piece on the last sheet. */
+function better(a: NestResult, b: NestResult): boolean {
+  const key = (r: NestResult) => [r.unplaced.length + r.oversize.length, r.sheets.length, r.sheets[r.sheets.length - 1]?.usedArea ?? 0]
+  const ka = key(a)
+  const kb = key(b)
+  for (let i = 0; i < ka.length; i++) if (ka[i] !== kb[i]) return ka[i] < kb[i]
+  return false
+}
+
 /**
  * Nest pieces onto sheets. Several piece orderings are tried and the best
  * outcome kept: fewest pieces left over, then fewest sheets, then the most
  * compact last sheet.
  */
-export function nest(pieces: NestPiece[], sheets: SheetInstance[], o: NestOptions): NestResult {
-  const masks = new Map<string, Mask>()
-  let best: { res: NestResult; key: number[] } | null = null
+export function nest(pieces: NestPiece[], sheets: SheetInstance[], o: NestOptions, masks = new Map<string, Mask>()): NestResult {
+  let best: NestResult | null = null
   for (const strat of STRATEGIES) {
     const res = nestOnce(pieces, sheets, o, strat, masks)
-    const last = res.sheets[res.sheets.length - 1]
-    const key = [res.unplaced.length + res.oversize.length, res.sheets.length, last ? last.usedArea : 0]
-    // prefer less used area on the last sheet = more left in one piece
-    if (!best || key[0] < best.key[0] || (key[0] === best.key[0] && (key[1] < best.key[1] || (key[1] === best.key[1] && key[2] < best.key[2])))) best = { res, key }
+    if (!best || better(res, best)) best = res
     if (res.unplaced.length + res.oversize.length === 0 && res.sheets.length <= 1) break
   }
-  return best!.res
+  return best!
+}
+
+const usableCells = (s: { width: number; height: number }, o: NestOptions, cell: number) => ({
+  cols: Math.max(0, Math.floor((s.width - 2 * o.edgeTrim) / cell + 1e-9)),
+  rows: Math.max(0, Math.floor((s.height - 2 * o.edgeTrim) / cell + 1e-9)),
+})
+
+function maskFor(p: NestPiece, angle: number, o: NestOptions, cache: Map<string, Mask>): Mask {
+  const k = p.pieceId + '@' + angle
+  let m = cache.get(k)
+  if (!m) cache.set(k, (m = makeMask(p.outline, angle, o.cuttingRoom / 2, o.cell ?? 1 / 16)))
+  return m
+}
+
+/** Would the piece fit on an empty sheet of this size? */
+export function fitsEmpty(piece: NestPiece, sheet: { width: number; height: number; grain: GlassSheet['grain'] }, o: NestOptions, masks = new Map<string, Mask>()): boolean {
+  const { cols, rows } = usableCells(sheet, o, o.cell ?? 1 / 16)
+  const cell = o.cell ?? 1 / 16
+  const grow = 1 + 2 * Math.ceil(o.cuttingRoom / 2 / cell)
+  return orientations(piece, sheet, o.allowRotation).some((a) => {
+    // the plain size settles most cases; the exact cells only matter when it's close
+    const bb = bbox(piece.outline.map((p) => rotate(p, (a * Math.PI) / 180)))
+    const w = (bb.maxX - bb.minX) / cell
+    const h = (bb.maxY - bb.minY) / cell
+    if (w > cols + 1e-6 || h > rows + 1e-6) return false
+    if (Math.ceil(w) + grow <= cols && Math.ceil(h) + grow <= rows) return true
+    const m = maskFor(piece, a, o, masks)
+    return m.w <= cols && m.h <= rows
+  })
 }
 
 /**
@@ -298,26 +367,25 @@ export function nest(pieces: NestPiece[], sheets: SheetInstance[], o: NestOption
  */
 function nestOnce(pieces: NestPiece[], sheets: SheetInstance[], o: NestOptions, strat: Strategy, maskCache: Map<string, Mask>): NestResult {
   const cell = o.cell ?? 1 / 16
-  const r = o.cuttingRoom / 2
   const order = [...sheets].sort((a, b) => Number(b.isScrap) - Number(a.isScrap) || a.width * a.height - b.width * b.height)
   const grids = new Map<string, BitGrid>()
   const layouts = new Map<string, SheetLayout>()
   const gridOf = (s: SheetInstance) => {
     let g = grids.get(s.key)
     if (!g) {
-      g = new BitGrid(Math.max(0, Math.floor((s.width - 2 * o.edgeTrim) / cell + 1e-9)), Math.max(0, Math.floor((s.height - 2 * o.edgeTrim) / cell + 1e-9)))
+      const { cols, rows } = usableCells(s, o, cell)
+      g = new BitGrid(cols, rows)
       grids.set(s.key, g)
     }
     return g
   }
-  const maskOf = (p: NestPiece, angle: number) => {
-    const k = p.pieceId + '@' + angle
-    let m = maskCache.get(k)
-    if (!m) {
-      m = makeMask(p.outline, angle, r, cell)
-      maskCache.set(k, m)
-    }
-    return m
+  // all the sheets here are one glass, but a scrap could have been given its own grain
+  const angles = new Map<string, number[]>()
+  const anglesOf = (p: NestPiece, s: SheetInstance) => {
+    const k = p.pieceId + '@' + s.grain
+    let a = angles.get(k)
+    if (!a) angles.set(k, (a = orientations(p, s, o.allowRotation)))
+    return a
   }
   const areaOf = (p: Poly) => {
     let a = 0
@@ -333,8 +401,8 @@ function nestOnce(pieces: NestPiece[], sheets: SheetInstance[], o: NestOptions, 
     let best: { sheet: SheetInstance; mask: Mask; gx: number; gy: number; score: number } | null = null
     const tryOn = (s: SheetInstance) => {
       const g = gridOf(s)
-      for (const angle of orientations(piece, s, o.allowRotation)) {
-        const m = maskOf(piece, angle)
+      for (const angle of anglesOf(piece, s)) {
+        const m = maskFor(piece, angle, o, maskCache)
         const f = firstFit(g, m)
         if (!f) continue
         const score = (f.gy + m.h) * 100000 + f.gx + m.w
@@ -351,10 +419,7 @@ function nestOnce(pieces: NestPiece[], sheets: SheetInstance[], o: NestOptions, 
       }
     if (!best) {
       // would it fit on an empty full sheet of this glass?
-      const fitsSomewhere = order.some((s) => {
-        const g = new BitGrid(Math.floor((s.width - 2 * o.edgeTrim) / cell + 1e-9), Math.floor((s.height - 2 * o.edgeTrim) / cell + 1e-9))
-        return orientations(piece, s, o.allowRotation).some((a) => firstFit(g, maskOf(piece, a)))
-      })
+      const fitsSomewhere = order.some((s) => fitsEmpty(piece, s, o, maskCache))
       if (fitsSomewhere || !order.length) unplaced.push(piece)
       else oversize.push(piece)
       continue
@@ -437,60 +502,81 @@ function largestEmptyRect(g: BitGrid): { i: number; j: number; w: number; h: num
 
 export type GlassPlan = {
   family: string
+  /** the layout on the sheets you have. `unplaced` need more sheets; `oversize` don't fit any size of this glass. */
   result: NestResult
-  /** extra sheets of the standard size needed to place everything (Infinity if impossible) */
+  /** extra sheets of the standard size needed to place everything (Infinity if that can't be done) */
   extraSheets: number
   /** the layout including the extra (virtual) sheets, when any are needed */
   withExtra?: NestResult
-  standard: { width: number; height: number; grain: GlassSheet['grain'] } | null
+  /** the sheet you'd buy more of: the largest size listed for this glass */
+  standard: { width: number; height: number; grain: GlassSheet['grain']; glassId?: string } | null
+}
+
+export const familyOf = (g: Pick<GlassSheet, 'id' | 'parentId'>) => g.parentId ?? g.id
+
+/** Lay out one glass on the entries of its family. */
+export function planGlass(family: string, pieces: NestPiece[], entries: GlassSheet[], o: NestOptions): GlassPlan {
+  const sheets = sheetInstances(entries)
+  const masks = new Map<string, Mask>()
+  let result = nest(pieces, sheets, o, masks)
+  // sizes you could buy more of, largest first
+  const full = entries.filter((g) => !g.isScrap).sort((a, b) => b.width * b.height - a.width * a.height)
+  const sizes = (full.length ? full : entries.slice(0, 1)).map((g) => ({ width: g.width, height: g.height, grain: g.grain, glassId: g.id }))
+  let standard: NonNullable<GlassPlan['standard']> = sizes[0] ?? { width: 4, height: 6, grain: 'none' as const }
+  let extraSheets = 0
+  let withExtra: NestResult | undefined
+  // pieces too big for the sheets you have may still fit a bigger size you've listed but don't have yet
+  const canBuy = (p: NestPiece) => (sizes.length ? sizes : [standard]).some((s) => fitsEmpty(p, s, o, masks))
+  const left = [...result.unplaced, ...result.oversize]
+  if (result.unplaced.length || result.oversize.some(canBuy)) {
+    extraSheets = Infinity
+    for (const size of sizes.length ? sizes : [standard]) {
+      const trial = nestWithExtra(family, pieces, sheets, size, o, masks)
+      if (!trial || (withExtra && trial.result.oversize.length >= withExtra.oversize.length)) continue
+      standard = size
+      extraSheets = trial.extra
+      withExtra = trial.result
+      if (!trial.result.oversize.length) break
+    }
+    if (withExtra) {
+      const never = new Set(withExtra.oversize.map((p) => p.pieceId))
+      result = { ...result, unplaced: left.filter((p) => !never.has(p.pieceId)), oversize: left.filter((p) => never.has(p.pieceId)) }
+      if (!extraSheets) withExtra = undefined
+    }
+  }
+  return { family, result, extraSheets, withExtra, standard }
+}
+
+/** The layout that buys the fewest new sheets of `size`, or null when new sheets of that size don't help. */
+function nestWithExtra(family: string, pieces: NestPiece[], sheets: SheetInstance[], size: { width: number; height: number; grain: GlassSheet['grain'] }, o: NestOptions, masks: Map<string, Mask>): { result: NestResult; extra: number } | null {
+  // one new sheet per piece is always plenty; a new sheet is only opened when nothing fits on the others
+  const virt: SheetInstance[] = pieces.map((_, i) => ({
+    key: `virtual-${family}#${i}`,
+    glassId: family,
+    family,
+    index: i,
+    width: size.width,
+    height: size.height,
+    grain: size.grain,
+    isScrap: false,
+    virtual: true,
+  }))
+  let best: { result: NestResult; extra: number } | null = null
+  for (const strat of STRATEGIES) {
+    const result = nestOnce(pieces, [...sheets, ...virt], o, strat, masks)
+    if (result.unplaced.length) continue
+    const extra = result.sheets.filter((s) => s.sheet.virtual).length
+    if (!best || extra < best.extra || (extra === best.extra && better(result, best.result))) best = { result, extra }
+  }
+  return best
 }
 
 /**
  * Lay out every glass family; if pieces are left over, work out how many more
  * standard sheets of that glass would be needed.
  */
-export function planLayout(
-  groups: Map<string, NestPiece[]>,
-  library: GlassSheet[],
-  o: NestOptions,
-): GlassPlan[] {
-  const all = sheetInstances(library)
-  const plans: GlassPlan[] = []
-  for (const [family, pieces] of groups) {
-    const sheets = all.filter((s) => s.family === family)
-    const result = nest(pieces, sheets, o)
-    const famEntries = library.filter((g) => (g.parentId ?? g.id) === family)
-    const full = famEntries.filter((g) => !g.isScrap).sort((a, b) => b.width * b.height - a.width * a.height)[0] ?? famEntries[0]
-    const standard = full ? { width: full.width, height: full.height, grain: full.grain } : { width: 4, height: 6, grain: 'none' as const }
-    let extraSheets = 0
-    let withExtra: NestResult | undefined
-    if (result.unplaced.length) {
-      extraSheets = Infinity
-      const usable = Math.max(1e-9, (standard.width - 2 * o.edgeTrim) * (standard.height - 2 * o.edgeTrim))
-      const need = result.unplaced.reduce((t, p) => t + polyArea(p.outline), 0)
-      for (let extra = Math.max(1, Math.ceil(need / usable)); extra <= 30; extra++) {
-        const virt: SheetInstance[] = Array.from({ length: extra }, (_, i) => ({
-          key: `virtual-${family}#${i}`,
-          glassId: family,
-          family,
-          index: i,
-          width: standard.width,
-          height: standard.height,
-          grain: standard.grain,
-          isScrap: false,
-          virtual: true,
-        }))
-        const trial = nest(pieces, [...sheets, ...virt], o)
-        if (trial.unplaced.length === 0) {
-          extraSheets = extra
-          withExtra = trial
-          break
-        }
-      }
-    }
-    plans.push({ family, result, extraSheets, withExtra, standard })
-  }
-  return plans
+export function planLayout(groups: Map<string, NestPiece[]>, library: GlassSheet[], o: NestOptions): GlassPlan[] {
+  return [...groups].map(([family, pieces]) => planGlass(family, pieces, library.filter((g) => familyOf(g) === family), o))
 }
 
 export type { Pt }

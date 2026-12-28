@@ -48,6 +48,8 @@ export type LayoutSettings = {
   edgeTrim: number
   minScrap: number
   allowRotation: boolean
+  /** shopping list: extra glass to have for breakage, percent (10 when absent) */
+  spare?: number
 }
 
 export type CheckSettings = {
@@ -164,7 +166,9 @@ export type GlassSheet = {
   grain: Grain
   photo?: string
   isScrap?: boolean
-  /** for scraps: the library entry this was cut from (same glass) */
+  /** for scraps and other sheet sizes: the library entry this is the same glass as */
   parentId?: string
   notes?: string
+  /** what one sheet of this size costs, as entered by the user (no currency) */
+  price?: number
 }
