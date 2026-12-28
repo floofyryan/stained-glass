@@ -126,7 +126,7 @@ export function CheckMode() {
               </p>
               <div className="kind-chips">
                 {[...byKind.entries()].map(([k, n]) => (
-                  <span key={k} className={`chip ${issues.some((i) => i.kind === k && i.severity === 'error') ? 'error' : k.startsWith('hinge') ? 'structure' : 'warning'}`}>
+                  <span key={k} className={`chip ${issues.some((i) => i.kind === k && i.severity === 'error') ? 'error' : k.startsWith('hinge') || k === 'crowded' ? 'structure' : 'warning'}`}>
                     {ISSUE_LABEL[k]} · {n}
                   </span>
                 ))}

@@ -7,7 +7,7 @@ import { sameLimits, suggestedLimits, usualLimits, type SizeLimits } from '../ge
 import { panelOf } from '../geometry/outline'
 import { shapeToSvgPath } from '../geometry/polygon'
 import { inspect, type FixContext, type Inspection } from '../geometry/recheck'
-import { needsRelief, reliefFix, relieveAll } from '../geometry/relief'
+import { canStar, needsRelief, reliefFix, relieveAll, starFixes } from '../geometry/relief'
 import { fixAllSlivers, isSliver, sliverFixes, type Fix, type FixAll } from '../geometry/slivers'
 import type { LeadLine, PieceAssignment } from '../model/types'
 import { fmtIn } from '../model/units'
@@ -75,7 +75,7 @@ export function IssueFixes({ issue, onPreview }: { issue: Issue; onPreview: (p: 
     // after a paint, so the card opens at once
     const t = setTimeout(() => {
       const ins = look()
-      const fixes = isSliver(issue) ? sliverFixes(ctx, ins, issue.pieceId) : [reliefFix(ctx, ins, issue)].filter((f): f is Fix => !!f)
+      const fixes = isSliver(issue) ? sliverFixes(ctx, ins, issue.pieceId) : canStar(issue) ? starFixes(ctx, ins, issue) : [reliefFix(ctx, ins, issue)].filter((f): f is Fix => !!f)
       setFound({ look, fixes })
       setPick(0)
       onPreview(fixes[0] ?? null)
@@ -87,7 +87,7 @@ export function IssueFixes({ issue, onPreview }: { issue: Issue; onPreview: (p: 
   }, [ctx, look, issue, onPreview])
   if (found?.look !== look) return <p className="fix-none">Looking for a fix…</p>
   if (!found.fixes.length)
-    return <p className="fix-none">{isSliver(issue) ? 'No simple fix leaves every piece cuttable. Reshape the lines around it in Draw.' : 'No line from this corner leaves two good pieces. Soften the corner in Draw.'}</p>
+    return <p className="fix-none">{isSliver(issue) ? 'No simple fix leaves every piece cuttable. Reshape the lines around it in Draw.' : canStar(issue) ? 'It can’t be split neatly into points: they would come out too small or too thin. Try the single corners below, or make the shape bigger.' : 'No line from this corner leaves two good pieces. Soften the corner in Draw.'}</p>
   const show = (i: number) => {
     setPick(i)
     onPreview(found.fixes[i])
@@ -105,7 +105,7 @@ export function IssueFixes({ issue, onPreview }: { issue: Issue; onPreview: (p: 
             className="small-btn"
             onClick={() => {
               onPreview(null)
-              make(f.after, f.kind === 'relief' ? 'Added a relief line' : f.kind === 'merge' ? 'Merged a small piece' : 'Widened a small piece')
+              make(f.after, f.kind === 'star' ? 'Split into points' : f.kind === 'relief' ? 'Added a relief line' : f.kind === 'merge' ? 'Merged a small piece' : 'Widened a small piece')
             }}
           >
             Apply

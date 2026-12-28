@@ -1,4 +1,5 @@
 /** Where the design stands, step by step, for the tab badges and the Next step footer. */
+import { redesigns } from '../geometry/checks'
 import { usePieces, useIssues } from '../store/analysis'
 import type { Mode } from '../store/store'
 
@@ -15,7 +16,7 @@ export function useQuickStatus() {
 /** Check problems now (use inside the Check tab or the footer, where they are wanted). */
 export function useCheckSummary() {
   const issues = useIssues()
-  return { errors: issues.filter((i) => i.severity === 'error').length, warnings: issues.filter((i) => i.severity !== 'error').length }
+  return { errors: issues.filter((i) => i.severity === 'error').length, warnings: issues.filter((i) => i.severity !== 'error').length, redesign: redesigns(issues).length }
 }
 
 export const STEP_ORDER: Mode[] = ['model', 'draw', 'glass', 'check', 'seams', 'layout', 'print']

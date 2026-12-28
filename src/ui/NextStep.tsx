@@ -68,10 +68,10 @@ export function NextStep({ mode }: { mode: Mode }) {
 function CheckNext({ next }: { next: Mode }) {
   const c = useCheckSummary()
   const { set } = useStore.getState()
-  const tone = c.errors ? 'todo' : 'ok'
+  const tone = c.errors || c.redesign ? 'todo' : 'ok'
   return (
     <div className={`next-step ${tone}`}>
-      <p>{c.errors ? `${c.errors} problem${c.errors > 1 ? 's' : ''} to look at before cutting${c.warnings ? `, and ${c.warnings} to consider` : ''}.` : c.warnings ? `Nothing serious; ${c.warnings} thing${c.warnings > 1 ? 's' : ''} to consider.` : 'Every piece can be cut.'}</p>
+      <p>{c.errors ? `${c.errors} problem${c.errors > 1 ? 's' : ''} to look at before cutting${c.warnings ? `, and ${c.warnings} to consider` : ''}.` : c.redesign ? `${c.redesign} piece${c.redesign > 1 ? 's' : ''} to redesign before cutting (see the list above).` : c.warnings ? `Nothing serious; ${c.warnings} thing${c.warnings > 1 ? 's' : ''} to consider.` : 'Every piece can be cut.'}</p>
       <div className="next-step-row">
         <button className="link" onClick={() => set({ mode: 'glass', selectedPiece: null })}>
           ← Glass

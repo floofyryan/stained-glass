@@ -15,9 +15,11 @@ import { fixEvery, isSliver, jointsOf, type Fix } from './slivers'
 import { add, closestOnSegment, dist, dot, norm, rotate, scale, sub } from './vec'
 
 const DEG = Math.PI / 180
+/** a star, plus sign or anything else with several inside corners */
+export const canStar = (i: Issue) => i.kind === 'corners'
 export const needsRelief = (i: Issue) => i.kind === 'inside-corner'
 /** Problems that slivers.ts and this file can fix. */
-export const hasFixes = (i: Issue) => isSliver(i) || needsRelief(i)
+export const hasFixes = (i: Issue) => isSliver(i) || needsRelief(i) || canStar(i)
 
 const angleBetween = (a: Pt, b: Pt) => Math.acos(Math.max(-1, Math.min(1, dot(norm(a), norm(b))))) / DEG
 
@@ -153,3 +155,70 @@ export function reliefFix(ctx: FixContext, ins: Inspection, issue: Issue): Fix |
 
 export const relieveAll = (ctx: FixContext, design: Design | Inspection) => fixEvery(ctx, design, needsRelief, (ins, i) => reliefFix(ctx, ins, i))
 
+
+/**
+ * Ways to build a star (or plus sign, or gear) from pieces without inside corners:
+ * points that meet in the middle, points round a middle piece, or every other arm cut
+ * off. (On a true five-pointed star the second makes hinge points, so it's turned
+ * down when tried.) Either way a line
+ * also runs out from every tip, or the background would have the corners instead.
+ */
+export function starFixes(ctx: FixContext, ins: Inspection, issue: Issue): Fix[] {
+  const piece = ins.det.pieces.find((p) => p.id === issue.pieceId)
+  if (!piece || piece.holes.length) return []
+  const outer = ensureOrientation(piece.outer, true)
+  const corners = (ins.issues.get(piece.id) ?? [])
+    .filter(needsRelief)
+    .map((i) => i.at)
+    .sort((a, b) => outer.findIndex((p) => dist(p, a) < 1e-6) - outer.findIndex((p) => dist(p, b) < 1e-6))
+  const n = corners.length
+  if (n < 3) return []
+  const mid = scale(corners.reduce(add), 1 / n)
+  if (!pointInShape(mid, outer, [])) return []
+  const clearRun = (a: Pt, b: Pt) => {
+    const l = dist(a, b)
+    const d = norm(sub(b, a))
+    const hit = rayCast(add(a, scale(d, 1e-4)), d, [outer], 1e-4)
+    return pointInShape(add(a, scale(d, l / 2)), outer, []) && (!hit || hit.t > l - 0.01)
+  }
+  const line = (p0: Pt, p1: Pt): LeadLine => ({ id: ctx.id(), p0, p1 })
+  const joints = jointsOf(ins.det)
+
+  // out from each outward corner to the next lead or the edge
+  const tips: LeadLine[] = []
+  for (const v of cornersOf(outer)) {
+    if (corners.some((c) => dist(c, v) < 0.05) || joints.some((j) => dist(j, v) < 0.02)) continue
+    const s = sidesAt(outer, v)
+    if (!s) continue
+    const out = norm(scale(add(s.back, s.fwd), -1))
+    const from = add(v, scale(out, 0.01))
+    const beside = ins.det.pieces.find((p) => p !== piece && pointInShape(from, p.outer, p.holes))
+    const hit = beside && rayCast(from, out, [beside.outer, ...beside.holes], 1e-4)
+    if (hit) tips.push(line(v, hit.point))
+  }
+
+  const ways: { label: string; note: string; inside: LeadLine[] }[] = []
+  if (corners.every((c) => clearRun(c, mid))) ways.push({ label: 'Split into a star', note: `${n} points that meet in the middle`, inside: corners.map((c) => line(c, mid)) })
+  if (corners.every((c, i) => clearRun(c, corners[(i + 1) % n]))) ways.push({ label: 'Points round a middle', note: `${n} points round a ${n}-sided piece`, inside: corners.map((c, i) => line(c, corners[(i + 1) % n])) })
+
+  // an even number of arms: lines across every other one leave a bar through the middle, with no straight crossings
+  if (n % 2 === 0)
+    for (const from of [0, 1]) {
+      const pairs = corners.flatMap((c, i) => (i % 2 === from ? [[c, corners[(i + 1) % n]]] : []))
+      if (pairs.every(([a, b]) => clearRun(a, b))) ways.push({ label: 'Split off the arms', note: `${n / 2} arms on a middle piece`, inside: pairs.map(([a, b]) => line(a, b)) })
+    }
+
+  const fixes: Fix[] = []
+  for (const w of ways)
+    for (const outside of tips.length ? [tips, []] : [[]]) {
+      const drawn = [...w.inside, ...outside]
+      const copies = ctx.symmetry ? repeatCopies(drawn, ctx.symmetry, ins.panel, [...ins.design.lines, ...drawn], ctx.id) : []
+      const added = [...drawn, ...copies]
+      const c = tryLines(ctx, ins, [...ins.design.lines, ...added], (k) => k >= n - 1)
+      if (!c) continue
+      const note = `${w.note}${outside.length ? `, and ${outside.length === 1 ? 'a line' : 'lines'} out from the tips` : ''}. All keep their glass.`
+      fixes.push({ kind: 'star', label: w.label, note, safe: false, copies: 1, after: c.after, removed: [], added, pieces: c.now })
+      break
+    }
+  return fixes
+}

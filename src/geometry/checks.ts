@@ -6,7 +6,7 @@ import { jointBraced, lineBraced, onCut, splitAtCuts, type Structure } from './s
 import { add, closestOnSegment, cross, dist, dot, norm, rotate, scale, sub } from './vec'
 import polylabel from 'polylabel'
 
-export type IssueKind = 'hinge-line' | 'hinge-point' | 'tiny' | 'narrow' | 'thin' | 'inside-curve' | 'inside-corner' | 'sharp' | 'too-big' | 'island' | 'curl' | 'waist' | 'strip' | 'complex'
+export type IssueKind = 'hinge-line' | 'hinge-point' | 'tiny' | 'narrow' | 'thin' | 'inside-curve' | 'inside-corner' | 'sharp' | 'too-big' | 'island' | 'curl' | 'waist' | 'strip' | 'complex' | 'corners' | 'round' | 'crowded'
 
 export type Issue = {
   id: string
@@ -33,8 +33,11 @@ export const ISSUE_LABEL: Record<IssueKind, string> = {
   island: 'Has a hole',
   curl: 'Curls back on itself',
   waist: 'Weak waist',
-  strip: 'Long curvy strip',
+  strip: 'Long thin strip',
   complex: 'Complicated outline',
+  corners: 'Several inside corners',
+  round: 'Small circle',
+  crowded: 'Crowded joint',
   'hinge-line': 'Hinge line',
   'hinge-point': 'Hinge point',
 }
@@ -357,6 +360,12 @@ const CURL = 200
 const TRAPPED = 270
 /** in: a waist wider than this is strong enough whatever is either side */
 const WAIST = 1.25
+/** degrees: points sharper than this are fragile, and solder starts to cover them */
+const NARROW_POINT = 26
+/** in: inside corners closer together than this leave no room for a grinder bit */
+const TIGHT = 0.4
+/** lead lines meeting in one spot before they pile up */
+const CROWD = 7
 
 /** Problems with the shape itself, which careful cutting won't get round, and how to redraw them. */
 export const REDESIGN: Partial<Record<IssueKind, string>> = {
@@ -366,6 +375,9 @@ export const REDESIGN: Partial<Record<IssueKind, string>> = {
   waist: 'Make the narrow part wider, or put a line across it.',
   strip: 'Make it wider or straighter, or break it into short lengths.',
   complex: 'Smooth out some of the bends, or split it into simpler pieces.',
+  corners: 'Build it from several pieces with a line at every inside corner, make it bigger, or round the corners off.',
+  round: 'Make it at least 1" across, or use a round glass gem there instead.',
+  crowded: 'Stop some of the lines short on their neighbours, or put a small round piece in the middle for them to end on.',
 }
 
 export type Redesign = { pieceId: string; number: number; /** can't be cut at all as drawn */ must: boolean; kinds: IssueKind[] }
@@ -374,7 +386,7 @@ export type Redesign = { pieceId: string; number: number; /** can't be cut at al
 export function redesigns(issues: Issue[]): Redesign[] {
   const m = new Map<string, Redesign>()
   for (const i of issues) {
-    if (!REDESIGN[i.kind]) continue
+    if (!REDESIGN[i.kind] || !i.number) continue
     const r = m.get(i.pieceId) ?? { pieceId: i.pieceId, number: i.number, must: false, kinds: [] }
     if (!r.kinds.includes(i.kind)) r.kinds.push(i.kind)
     if (i.severity === 'error') r.must = true
@@ -478,23 +490,33 @@ export function checkPieces(input: CheckInput): Issue[] {
       push('inside-curve', 'warning', `Inside curve ${fmt(b.depth)} deep with a ${fmt(b.mouth)} opening — too deep to break out cleanly.`, b.mid, splitFrom(b.mid, b.into, rings))
     }
     const w = Math.min(0.12, per / 20)
-    const reported: Pt[] = []
-    outer.forEach((v, i) => {
-      const c = cornerAt(ring, i, w)
-      if (reported.some((r) => dist(r, v) < 0.3)) return
-      if (!c.convex && c.angle < 150) {
+    // of outline points close together, the sharpest is the corner itself
+    const found: { v: Pt; i: number; c: { angle: number; convex: boolean } }[] = []
+    outer
+      .map((v, i) => ({ v, i, c: cornerAt(ring, i, w) }))
+      .filter(({ c }) => c.angle < (c.convex ? NARROW_POINT : 150))
+      .sort((a, b) => a.c.angle - b.c.angle || a.i - b.i)
+      .forEach((q) => {
+        if (!found.some((r) => dist(r.v, q.v) < 0.2)) found.push(q)
+      })
+    found.sort((a, b) => a.i - b.i)
+    const inner: Pt[] = []
+    found.forEach(({ v, i, c }) => {
+      if (!c.convex) {
         // bisector into the piece
         const back = norm(sub(pointAtArc(ring, ring.cum[i] - w), v))
         const fwd = norm(sub(pointAtArc(ring, ring.cum[i] + w), v))
         const into = scale(add(back, fwd), -1)
-        reported.push(v)
+        inner.push(v)
         awkward = true
         push('inside-corner', 'warning', `Sharp inside corner (${Math.round(360 - c.angle)}°) — glass can't be scored into a corner. Add a line from the corner.`, v, splitFrom(v, into, rings))
-      } else if (c.convex && c.angle < 20 && !tooSmall) {
-        reported.push(v)
-        push('sharp', 'warning', `Very sharp point (${Math.round(c.angle)}°) — the tip is likely to snap off.`, v)
+      } else if (!tooSmall) {
+        push('sharp', 'warning', c.angle < 20 ? `Very sharp point (${Math.round(c.angle)}°) — the tip is likely to snap off.` : `Narrow point (${Math.round(c.angle)}°) — the tip is fragile, and solder may cover it.`, v)
       }
     })
+    const tight = inner.some((p, i) => inner.some((q, j) => j > i && dist(p, q) < TIGHT))
+    if (inner.length >= 3 || tight)
+      push('corners', 'warning', `${inner.length} inside corners in one piece${tight ? ', some too close together to grind' : ''} — a crack can run from any of them.`, piece.label)
 
     if (!tooSmall) {
       // wide glass joined by a much narrower part snaps there, even where that part is wide enough by itself
@@ -506,11 +528,13 @@ export function checkPieces(input: CheckInput): Issue[] {
         }
       const box = minAreaRect(outer)
       const long = piece.area / inscribed
-      if (long > 9 * inscribed && piece.area < 0.55 * box.width * box.height) {
+      const bending = piece.area < 0.55 * box.width * box.height
+      if (long > (bending ? 9 : 16) * inscribed) {
         awkward = true
         const axis = box.width >= box.height ? rotate({ x: 1, y: 0 }, -box.angle) : rotate({ x: 0, y: 1 }, -box.angle)
-        push('strip', 'warning', `A bending strip about ${fmt(long)} long and only ${fmt(inscribed)} wide — likely to break along the way.`, piece.label, splitThrough(piece.label, { x: -axis.y, y: axis.x }, rings))
+        push('strip', 'warning', `A ${bending ? 'bending' : 'thin'} strip about ${fmt(long)} long and only ${fmt(inscribed)} wide — likely to break along the way.`, piece.label, splitThrough(piece.label, { x: -axis.y, y: axis.x }, rings))
       }
+      if (piece.area < 0.75 && (4 * Math.PI * piece.area) / per ** 2 > 0.95) push('round', 'warning', `Only ${fmt(2 * Math.sqrt(piece.area / Math.PI))} across and round — fiddly to break out, hold and grind.`, piece.label)
       if (!awkward && !holes.length && turning > 300) push('complex', 'warning', `The edge bends in and out a lot (${Math.round(turning / 10) * 10}° of inside curves) — each bend has to be broken out separately.`, piece.label)
     }
 
@@ -643,6 +667,28 @@ export function checkStructure(
     adj[u].push(v)
     adj[v].push(u)
   }
+  // --- crowded joints: lines reaching one spot, even where they don't quite meet in a point
+  const R = 0.12
+  const spots = graph.verts.flatMap((p, v) => {
+    if (adj[v].length < 3) return []
+    const n = graph.edges.filter(([a, b]) => dist(graph.verts[a], p) < R !== dist(graph.verts[b], p) < R).length
+    return n >= CROWD ? [{ p, n }] : []
+  })
+  spots.sort((a, b) => b.n - a.n)
+  spots
+    .filter((s, i) => !spots.slice(0, i).some((t) => dist(s.p, t.p) < 0.4))
+    .forEach(({ p, n }) =>
+      issues.push({
+        id: `crowded:${issues.length}`,
+        pieceId: PANEL,
+        number: 0,
+        kind: 'crowded',
+        severity: 'warning',
+        message: `${n} lead lines meet here. The foil and solder pile up into a blob, and every piece ends in a fine tip.`,
+        at: p,
+      }),
+    )
+
   const straightCos = Math.cos((160 * Math.PI) / 180)
   graph.verts.forEach((p, v) => {
     if (adj[v].length < 4 || onBorder(p) || (structure && jointBraced(p, structure.bars))) return

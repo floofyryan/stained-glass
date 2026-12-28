@@ -180,8 +180,12 @@ window that size needs building in sections with reinforcing bars.
   templates say which pieces those are. With symmetry on, matching pieces change
   together. Either tape can have a straight, wavy, scalloped, zigzag or deckled edge.
 - **Check**: highlights the pieces that are hard to cut, and flags deep inside curves, thin necks, tiny pieces, sharp and inside
-  corners, pieces with holes, curls, weak waists, long curvy strips, complicated outlines, hinge lines and points, and pieces too big for any sheet you own,
+  corners, pieces with holes, curls, weak waists, long thin strips, small circles, complicated outlines, crowded joints,
+  hinge lines and points, and pieces too big for any sheet you own,
   with suggested split lines.
+  - **Redesign**: pieces whose shape is the problem are listed with what to change; Draw and Glass name them too.
+  - **Stars** and plus signs: split into points in one step, with lines out from the tips so the background
+    has no inside corners either.
   - **Small pieces**: pick a tiny or narrow piece to see its fixes on the panel:
     merge it into a neighbour (same glass first), or move a line just enough.
     Each fix is tried on the whole design first and offered only if it leaves

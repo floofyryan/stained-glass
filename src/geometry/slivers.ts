@@ -18,7 +18,7 @@ import { applyAffine, IDENTITY, pointAt, sameLine, splitLineAt, symmetryTransfor
 import { add, cross, dist, lineIntersection, norm, scale, segmentIntersection, sub } from './vec'
 
 export type Fix = {
-  kind: 'merge' | 'nudge' | 'relief'
+  kind: 'merge' | 'nudge' | 'relief' | 'star'
   label: string
   /** what else to know before applying it */
   note?: string
