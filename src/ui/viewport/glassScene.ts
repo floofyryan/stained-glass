@@ -15,7 +15,9 @@ import { newell, vcross, vdot, vnorm, vsub } from '../../mesh/v3'
 export type ScenePiece = { outer: Pt[]; holes?: Pt[][]; color: string | null }
 /** One face: where it is (net and 3D corners), its pieces, and lead lines on it (net polylines). */
 export type SceneFace = { net: Pt[]; xyz: V3[]; pieces: ScenePiece[]; lines: Pt[][]; tint?: string | null }
-export type SceneData = { faces: SceneFace[]; lead: number; edge: number; clear?: string }
+export type SceneData = { faces: SceneFace[]; lead: number; edge: number; clear?: string; /** colour of the lead or solder */ metal?: string }
+
+export const LEAD = '#2a2725'
 
 const CLEAR = '#dfe8ea'
 const LIGHT = vnorm([-0.4, 0.7, 0.6])
@@ -44,11 +46,12 @@ export function createGlassScene(canvas: HTMLCanvasElement): GlassScene | null {
   camera.matrixWorldAutoUpdate = false
   const front = new MeshBasicMaterial({ vertexColors: true, transparent: true, side: FrontSide, depthWrite: false })
   const back = new MeshBasicMaterial({ vertexColors: true, transparent: true, side: BackSide, depthWrite: false })
-  const leadMat = new MeshBasicMaterial({ color: new Color('#2a2725'), side: DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4 })
+  const leadMat = new MeshBasicMaterial({ color: new Color(LEAD), side: DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4 })
   const tintMat = new MeshBasicMaterial({ vertexColors: true, transparent: true, side: DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8 })
   let geoms: BufferGeometry[] = []
 
   const setData = (d: SceneData) => {
+    leadMat.color.set(d.metal ?? LEAD)
     group.clear()
     geoms.forEach((g) => g.dispose())
     geoms = []

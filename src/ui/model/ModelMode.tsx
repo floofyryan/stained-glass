@@ -1,3 +1,4 @@
+import { DEFAULT_SOLDER } from '../../model/solder'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { edgeEnds, edges, faceAsObjectFace } from '../../mesh/mesh'
 import { noSel, selFrom } from '../../mesh/ops'
@@ -119,6 +120,7 @@ export function ModelMode() {
   const mods = object?.params.kind === 'mesh' ? object.params.modifiers : undefined
   const display = useMemo(() => (showMesh && mesh ? meshDisplay(mesh, 1 / 32, md.edit ? md.hidden : [], mods) : undefined), [showMesh, mesh, md.edit, md.hidden, mods])
   const frameFaces = useMemo(() => (saved ? saved.faces.map((f) => faceAsObjectFace(saved, f)) : undefined), [saved])
+  const metal = useStore((s) => (s.showSolder ? (s.project.solder ?? DEFAULT_SOLDER) : undefined))
   const vp = useMemo(() => {
     const lib = new Map(library.map((g) => [g.id, g]))
     return viewPieces(pieces, (id) => lib.get(assigned.get(id)?.glassId ?? '')?.color ?? null)
@@ -259,6 +261,7 @@ export function ModelMode() {
             object={showMesh ? undefined : object}
             pieces={vp}
             lines={lines}
+        metal={metal}
             display={display}
             frameFaces={frameFaces}
             width={box.w}

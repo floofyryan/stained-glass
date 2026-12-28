@@ -7,6 +7,7 @@ import { fmtArea } from '../model/units'
 import { usePieces } from '../store/analysis'
 import { assignMany, assignPiece } from '../store/assign'
 import { useStore } from '../store/store'
+import { SolderSection } from './SolderSection'
 import { BiggerSheetsDialog } from './BiggerSheetsDialog'
 import { LibraryDialog, sizeLabel, Swatch } from './LibraryDialog'
 import { NextStep } from './NextStep'
@@ -65,6 +66,7 @@ export function GlassPanel() {
         </label>
         {!lit && quick.unassigned === 0 && <p className="hint">Preview the panel with light shining through it.</p>}
       </section>
+      <SolderSection />
 
       <section>
         <h3>

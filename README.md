@@ -172,6 +172,8 @@ window that size needs building in sections with reinforcing bars.
   which is saved with the project.
 - **Glass**: keep a library of your sheets (photo, colour, type, size, quantity,
   grain, price). Paint glass onto pieces and preview the panel lit from behind.
+  *Show the solder* draws it finished, in silver, pewter, black, copper, brass,
+  gold or any colour, on flat panels and in the 3D view.
 - **Check**: flags deep inside curves, thin necks, tiny pieces, sharp and inside
   corners, islands, hinge lines and points, and pieces too big for any sheet you own,
   with suggested split lines.

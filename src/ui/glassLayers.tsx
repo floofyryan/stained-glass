@@ -3,6 +3,7 @@ import { lineToSvgPath } from '../geometry/bezier'
 import { shapeToSvgPath } from '../geometry/polygon'
 import type { Piece } from '../geometry/regions'
 import { grainAngleOf, litColor } from '../model/glass'
+import { beadColors, DEFAULT_SOLDER } from '../model/solder'
 import type { GlassSheet } from '../model/types'
 import { usePieces } from '../store/analysis'
 import { useStore } from '../store/store'
@@ -50,6 +51,27 @@ export function LeadLines({ lit }: { lit?: boolean }) {
   )
 }
 
+/** Every seam as a rounded bead of solder. Drawn a layer at a time, so beads run into each other where they meet. */
+export function SolderLines({ lit }: { lit?: boolean }) {
+  const project = useStore((s) => s.project)
+  const panel = panelOf(project.width, project.height, project.shape)
+  const w = leadWidth(project.seams.method)
+  const c = beadColors(project.solder ?? DEFAULT_SOLDER, lit)
+  const seams = [...panel.folds, ...project.lines].map(lineToSvgPath).join('')
+  const edge = outlinePath(panel.lines)
+  const up = -w * 0.13 // the light comes from the top left
+  return (
+    <g className="solder" style={{ pointerEvents: 'none' }}>
+      {([[c.edge, 1, 0], [c.body, 0.74, 0], [c.sheen, 0.24, up]] as const).map(([stroke, k, d]) => (
+        <g key={k} stroke={stroke} transform={d ? `translate(${d} ${d})` : undefined}>
+          <path d={edge} strokeWidth={w * 2 * k} />
+          <path d={seams} strokeWidth={w * k} />
+        </g>
+      ))}
+    </g>
+  )
+}
+
 function PhotoPatterns({ library }: { library: GlassSheet[] }) {
   return (
     <>
@@ -68,6 +90,7 @@ export function GlassFills({ highlight, dimUnassigned }: { highlight?: string | 
   const { pieces, assigned } = usePieces()
   const library = useStore((s) => s.library)
   const lit = useStore((s) => s.litPreview)
+  const solder = useStore((s) => s.showSolder)
   const project = useStore((s) => s.project)
   const showNumbers = useStore((s) => s.showNumbers)
   const lib = new Map(library.map((g) => [g.id, g]))
@@ -121,7 +144,7 @@ export function GlassFills({ highlight, dimUnassigned }: { highlight?: string | 
           })}
         </g>
         <rect x={0} y={0} width={W} height={H} fill="url(#backlight)" style={{ mixBlendMode: 'multiply' }} pointerEvents="none" />
-        <LeadLines lit />
+        {solder ? <SolderLines lit /> : <LeadLines lit />}
       </g>
     )
   }
@@ -144,8 +167,8 @@ export function GlassFills({ highlight, dimUnassigned }: { highlight?: string | 
           />
         )
       })}
-      <LeadLines />
-      {pieces.map((p) => {
+      {solder ? <SolderLines /> : <LeadLines />}
+      {!solder && pieces.map((p) => {
         const g = glassOf(p)
         if (!g || g.grain === 'none') return null
         const size = Math.min(28 * px, Math.sqrt(p.area) * 0.6)
@@ -154,7 +177,7 @@ export function GlassFills({ highlight, dimUnassigned }: { highlight?: string | 
       {highlight && pieces.find((p) => p.id === highlight) && (
         <path d={shapeToSvgPath(pieces.find((p) => p.id === highlight)!.outer)} className="piece-highlight" />
       )}
-      {showNumbers && <PieceNumbers pieces={pieces} highlight={highlight} />}
+      {showNumbers && !solder && <PieceNumbers pieces={pieces} highlight={highlight} />}
     </g>
   )
 }

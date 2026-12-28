@@ -588,6 +588,11 @@ h3 .right {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+.solder path {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
 .leads.lit path,
 .leads.lit rect {
   stroke: #1a1a1a;

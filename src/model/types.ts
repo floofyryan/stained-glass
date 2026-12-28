@@ -146,6 +146,8 @@ export type Project = {
   seams: SeamSettings
   layout: LayoutSettings
   checks: CheckSettings
+  /** colour of the finished solder or lead, #rrggbb (silver when absent); for looking at, not for printing */
+  solder?: string
   /** building a large flat panel: reinforcing bars, and the breaks between its sections */
   bars?: Bar[]
   breaks?: SectionBreak[]

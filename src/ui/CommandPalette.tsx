@@ -57,6 +57,7 @@ export function CommandPalette({ onClose, onLibrary }: { onClose: () => void; on
       { id: 'redo', label: 'Redo', group: 'App', key: 'Ctrl Shift Z', run: () => useStore.getState().redo() },
       { id: 'fit', label: 'Fit to screen', group: 'View', key: 'F', run: () => window.dispatchEvent(new Event('gs-fit')) },
     )
+    out.push({ id: 'solder', label: st.showSolder ? 'Hide the solder' : 'Show the solder', group: 'View', words: 'finished lead came patina colour silver black copper', run: () => set(useStore.getState().showSolder ? { showSolder: false } : { showSolder: true, ...(is3d ? {} : { mode: 'glass' as const }) }) })
     if (is3d) out.push({ id: '3d', label: st.show3d ? 'Hide the 3D view' : 'Show the 3D view', group: 'View', run: () => set({ show3d: !useStore.getState().show3d }) })
     if (st.mode === 'model') for (const o of OPERATORS) if (md.edit || !o.edit) out.push({ id: `op-${o.id}`, label: o.label, group: `Model · ${o.group}`, key: o.key, words: o.hint, run: o.run })
     for (const p of projects.slice(0, 12))
@@ -73,7 +74,7 @@ export function CommandPalette({ onClose, onLibrary }: { onClose: () => void; on
           },
         })
     return out
-  }, [st.project, st.mode, st.show3d, md.edit, projects, onLibrary])
+  }, [st.project, st.mode, st.show3d, st.showSolder, md.edit, projects, onLibrary])
 
   const list = useMemo(() => {
     const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean)

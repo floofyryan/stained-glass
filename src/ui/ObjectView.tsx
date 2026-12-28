@@ -1,3 +1,4 @@
+import { DEFAULT_SOLDER } from '../model/solder'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { objectJoints } from '../geometry/assembly'
 import { fmtIn } from '../model/units'
@@ -44,6 +45,7 @@ export function ObjectView() {
   const lines = useStore((s) => s.project.lines)
   // Model has its own 3D view; Sheets and Print are about flat glass and paper
   const inModel = useStore((s) => s.mode === 'model' || s.mode === 'layout' || s.mode === 'print')
+  const metal = useStore((s) => (s.showSolder ? (s.project.solder ?? DEFAULT_SOLDER) : undefined))
   const vp = useMemo(() => {
     const lib = new Map(library.map((g) => [g.id, g]))
     return viewPieces(pieces, (id) => lib.get(assigned.get(id)?.glassId ?? '')?.color ?? null)
@@ -110,6 +112,7 @@ export function ObjectView() {
         object={object}
         pieces={vp}
         lines={lines}
+        metal={metal}
         tool={tool}
         spin={mode === 'orbit'}
         size={docked ? paneSize : big ? 440 : 260}

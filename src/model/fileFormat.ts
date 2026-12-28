@@ -4,6 +4,7 @@
  * whole glass library. Imports are checked and filled in with defaults.
  */
 import { defaultChecks, defaultLayout, defaultSeams, defaultStructure, uid } from './defaults'
+import { isHex } from './solder'
 import { GLASS_TYPES, type Bar, type GlassSheet, type LeadLine, type Mesh, type MeshFace, type Modifier, type Object3D, type ObjectFace, type ObjectKind, type ObjectParams, type PanelShape, type PathSeg, type V3, type PieceAssignment, type Project, type Pt, type SectionBreak, type SectionName, type TraceImage } from './types'
 
 export const FILE_APP = 'glass-studio'
@@ -110,6 +111,7 @@ export function readProject(v: unknown): Project {
   if (traces.length) p.traces = traces
   const shape = readShape(v.shape, width, height)
   if (shape) p.shape = shape
+  if (isHex(v.solder)) p.solder = v.solder
   readStructure(v, p)
   return p
 }

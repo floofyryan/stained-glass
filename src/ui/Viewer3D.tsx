@@ -5,7 +5,7 @@ import { faceNormal, faceTo3D } from '../geometry/object3d'
 import { pointInPolygon } from '../geometry/polygon'
 import type { Piece } from '../geometry/regions'
 import type { LeadLine, Object3D, ObjectFace, Pt, V3 } from '../model/types'
-import { createGlassScene, type GlassScene, type SceneData, type SceneFace } from './viewport/glassScene'
+import { LEAD, createGlassScene, type GlassScene, type SceneData, type SceneFace } from './viewport/glassScene'
 import type { PointerInfo, ScreenFace, ViewCtx, ViewTool } from './viewport/types'
 
 export type ViewPiece = { id?: string; outer: Pt[]; holes?: Pt[][]; color: string | null }
@@ -46,6 +46,8 @@ type Props = {
   object?: Object3D
   pieces?: ViewPiece[]
   lines?: LeadLine[]
+  /** colour of the solder, when it is shown */
+  metal?: string
   /** … or faces to show directly (the Model step's edit mode) */
   display?: Display
   /** faces used to place the camera (so editing doesn't move the view) */
@@ -91,7 +93,7 @@ function shortWay(from: number, to: number) {
 }
 
 /** Lead lines and pieces sorted onto the faces they lie on. */
-function sceneFor(faces: ObjectFace[], netFaces: ObjectFace[], pieces: ViewPiece[], lines: LeadLine[], tints?: (string | null)[]): SceneData {
+function sceneFor(faces: ObjectFace[], netFaces: ObjectFace[], pieces: ViewPiece[], lines: LeadLine[], tints?: (string | null)[], metal?: string): SceneData {
   const o = { params: {} as Object3D['params'], faces: netFaces }
   const perFace: Pt[][][] = faces.map(() => [])
   for (const l of lines) for (const part of splitByFace(o, l)) perFace[part.face]?.push(part.pts)
@@ -106,7 +108,7 @@ function sceneFor(faces: ObjectFace[], netFaces: ObjectFace[], pieces: ViewPiece
   let size = 1
   const pts = faces.flatMap((f) => f.xyz)
   if (pts.length) size = Math.max(...[0, 1, 2].map((k) => Math.max(...pts.map((p) => p[k])) - Math.min(...pts.map((p) => p[k]))))
-  return { faces: sf, lead: Math.max(0.07, size * 0.006), edge: Math.max(0.11, size * 0.01) }
+  return { faces: sf, lead: Math.max(0.07, size * 0.006), edge: Math.max(0.11, size * 0.01), metal }
 }
 
 /**
@@ -134,14 +136,14 @@ export function Viewer3D(props: Props) {
   const shown = useMemo(() => {
     if (props.display) {
       const d = props.display
-      return { faces: d.faces, net: d.faces, scene: sceneFor(d.faces, d.faces, d.pieces ?? [], d.lines ?? [], d.tints) }
+      return { faces: d.faces, net: d.faces, scene: sceneFor(d.faces, d.faces, d.pieces ?? [], d.lines ?? [], d.tints, props.metal) }
     }
     if (!object) return { faces: [] as ObjectFace[], net: [] as ObjectFace[], scene: { faces: [], lead: 0.07, edge: 0.11 } as SceneData }
     const posed = foldedFaces(object, fold)
     const faces = object.faces.map((f, i) => ({ ...f, xyz: posed[i] }))
     const tints = object.faces.map((_, i) => (i === picked ? '#e08a14' : null))
-    return { faces, net: object.faces, scene: sceneFor(faces, object.faces, props.pieces ?? [], props.lines ?? [], tints) }
-  }, [props.display, object, fold, props.pieces, props.lines, picked])
+    return { faces, net: object.faces, scene: sceneFor(faces, object.faces, props.pieces ?? [], props.lines ?? [], tints, props.metal) }
+  }, [props.display, object, fold, props.pieces, props.lines, picked, props.metal])
   const frameSrc = props.frameFaces ?? object?.faces ?? shown.faces
   const data = useRef({ shown, frameSrc, seamLabels, highlight, picked, object })
   data.current = { shown, frameSrc, seamLabels, highlight, picked, object }
@@ -581,6 +583,7 @@ function paint2D(g: CanvasRenderingContext2D, cam: ReturnType<typeof camera>, sc
   const ll = Math.hypot(...light)
   const order = faces.map((sf) => ({ sf, depth: sf.f.xyz.reduce((a, p) => a + cam.depth(p).z, 0) / sf.f.xyz.length })).sort((a, b) => a.depth - b.depth)
   const lw = Math.max(1, 1.6 * dpr)
+  const metal = scene.metal ?? LEAD
   for (const { sf } of order) {
     const face = scene.faces[sf.i]
     if (!face) continue
@@ -602,11 +605,11 @@ function paint2D(g: CanvasRenderingContext2D, cam: ReturnType<typeof camera>, sc
       const m = sf.facing ? lit : lit * 0.7
       g.fillStyle = `rgba(${Math.round(r * m)},${Math.round(gg * m)},${Math.round(b * m)},${p.color ? (sf.facing ? 0.86 : 0.55) : 0.35})`
       g.fill()
-      g.strokeStyle = sf.facing ? 'rgba(40,38,36,0.95)' : 'rgba(40,38,36,0.45)'
+      g.strokeStyle = sf.facing ? metal + 'f2' : metal + '73'
       g.lineWidth = lw
       g.stroke()
     }
-    g.strokeStyle = sf.facing ? 'rgba(40,38,36,0.95)' : 'rgba(40,38,36,0.45)'
+    g.strokeStyle = sf.facing ? metal + 'f2' : metal + '73'
     g.lineWidth = lw
     for (const line of face.lines) {
       g.beginPath()
@@ -622,7 +625,7 @@ function paint2D(g: CanvasRenderingContext2D, cam: ReturnType<typeof camera>, sc
       g.fillStyle = face.tint + '55'
       g.fill()
     }
-    g.strokeStyle = sf.facing ? '#2a2725' : 'rgba(42,39,37,0.5)'
+    g.strokeStyle = sf.facing ? metal : metal + '80'
     g.lineWidth = lw * 1.8
     g.stroke()
   }

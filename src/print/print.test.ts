@@ -362,6 +362,7 @@ describe('tighter templates', { timeout: 30000 }, () => {
     }
   })
 
+  // measured on the window as redrawn (154 larger pieces); the old one, with 183 smaller ones, took at most 31
   it.each([['tabloid', 35], ['a3', 33]])('holds on %s', (id, most) => {
     const { packed, oversize } = checkTemplates(realSource(mountainLake), templatePageSpec(PAPERS.find((p) => p.id === id)))
     expect(oversize).toHaveLength(0)

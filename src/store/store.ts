@@ -60,6 +60,8 @@ type State = {
   gridSize: number
   showNumbers: boolean
   litPreview: boolean
+  /** show the finished solder (or lead) in its colour */
+  showSolder: boolean
   focus: { x: number; y: number; nonce: number } | null
   loaded: boolean
   saveState: 'idle' | 'saving' | 'saved' | 'error'
@@ -154,6 +156,7 @@ export const useStore = create<State & Actions>((set, get) => ({
   gridSize: 0.25,
   showNumbers: true,
   litPreview: false,
+  showSolder: false,
   focus: null,
   loaded: false,
   saveState: 'idle',

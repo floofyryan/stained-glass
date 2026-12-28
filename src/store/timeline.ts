@@ -154,6 +154,7 @@ export function describe(d: Diff): { label: string; kind: StepKind } {
   if (f.includes('structure')) return { label: 'Size limits', kind: 'settings' }
   if (f.includes('traces')) return { label: 'Pictures', kind: 'picture' }
   if (f.includes('seams')) return { label: 'Seam settings', kind: 'settings' }
+  if (f.includes('solder')) return { label: 'Solder colour', kind: 'settings' }
   if (f.includes('layout')) return { label: 'Sheet settings', kind: 'settings' }
   if (f.includes('checks')) return { label: 'Check limits', kind: 'settings' }
   if (f.includes('name')) return { label: 'Renamed', kind: 'settings' }
