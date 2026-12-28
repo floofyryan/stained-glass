@@ -2,6 +2,7 @@ import type { CheckSettings, GlassSheet, LeadLine, LayoutSettings, PieceAssignme
 import { area, closestOnPoly, convexHull, distToPolyBoundary, ensureOrientation, minAreaRect, perimeter, pointInShape, rayCast, rotatedSize, signedArea, type Poly } from './polygon'
 import type { Piece } from './regions'
 import type { CuttingPiece } from './seams'
+import { jointBraced, lineBraced, onCut, splitAtCuts, type Structure } from './structure'
 import { add, cross, dist, dot, norm, rotate, scale, sub } from './vec'
 import polylabel from 'polylabel'
 
@@ -17,6 +18,8 @@ export type Issue = {
   at: Pt
   /** suggested split line (both ends on the piece outline) */
   split?: [Pt, Pt]
+  /** the hinge line itself, end to end */
+  line?: [Pt, Pt]
 }
 
 export const ISSUE_LABEL: Record<IssueKind, string> = {
@@ -418,11 +421,15 @@ export function checkStructure(
   settings: CheckSettings,
   /** for shaped panels: is this point on the panel's edge? */
   onEdge?: (p: Pt) => boolean,
+  /** reinforcing bars, and breaks between sections: each section is a panel of its own */
+  structure?: Structure,
 ): Issue[] {
   const issues: Issue[] = []
   const minRun = settings.hingeLength ?? 12
   const tol = 0.02
-  const onBorder = onEdge ?? ((p: Pt) => p.x < tol || p.y < tol || p.x > width - tol || p.y > height - tol)
+  const cuts = structure?.cuts ?? []
+  const onPanelEdge = onEdge ?? ((p: Pt) => p.x < tol || p.y < tol || p.x > width - tol || p.y > height - tol)
+  const onBorder = (p: Pt) => onPanelEdge(p) || onCut(p, cuts, tol)
 
   // --- hinge lines: group straight lines lying on the same infinite line
   type Seg = { a: Pt; b: Pt; dir: Pt; n: Pt; c: number }
@@ -466,19 +473,18 @@ export function checkStructure(
     }
     runs.push(cur)
     for (const [t0, t1] of runs) {
-      const A = add(o, scale(d, t0))
-      const B = add(o, scale(d, t1))
-      if (t1 - t0 >= minRun && onBorder(A) && onBorder(B)) {
-        const mid = add(o, scale(d, (t0 + t1) / 2))
+      if (t1 - t0 < minRun) continue
+      for (const [A, B] of splitAtCuts(add(o, scale(d, t0)), add(o, scale(d, t1)), cuts, tol)) {
+        if (dist(A, B) < minRun || !onBorder(A) || !onBorder(B) || (structure && lineBraced(A, B, structure))) continue
         issues.push({
           id: `hinge-line:${issues.length}`,
           pieceId: PANEL,
           number: 0,
           kind: 'hinge-line',
           severity: 'warning',
-          message: `A straight lead line runs ${fmt(t1 - t0)} right across the panel. The panel can fold along it. Jog or curve part of the line, or add reinforcing bar or wire along it.`,
-          at: mid,
-          split: undefined,
+          message: `A straight lead line runs ${fmt(dist(A, B))} right across the ${cuts.length ? 'section' : 'panel'}. It can fold along it. Jog or curve part of the line, or in Seams add a reinforcing bar across or along it, or break the panel into sections there.`,
+          at: scale(add(A, B), 0.5),
+          line: [A, B],
         })
       }
     }
@@ -492,7 +498,7 @@ export function checkStructure(
   }
   const straightCos = Math.cos((160 * Math.PI) / 180)
   graph.verts.forEach((p, v) => {
-    if (adj[v].length < 4 || onBorder(p)) return
+    if (adj[v].length < 4 || onBorder(p) || (structure && jointBraced(p, structure.bars))) return
     const dirs = adj[v].map((w) => norm(sub(graph.verts[w], p)))
     const pairs: [number, number][] = []
     for (let i = 0; i < dirs.length; i++) for (let j = i + 1; j < dirs.length; j++) if (dot(dirs[i], dirs[j]) < straightCos) pairs.push([i, j])
@@ -504,7 +510,7 @@ export function checkStructure(
         number: 0,
         kind: 'hinge-point',
         severity: 'warning',
-        message: 'Two lead lines cross straight through each other here. A four-way crossing is a weak hinge point. Offset one line so they meet as two T-joints.',
+        message: 'Two lead lines cross straight through each other here. A four-way crossing is a weak hinge point. Offset one line so they meet as two T-joints, or run a reinforcing bar through it.',
         at: p,
       })
   })

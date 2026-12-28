@@ -62,7 +62,9 @@ export async function loadTimeline() {
     const cursor = Math.max(0, Math.min(steps.length, Math.round(Number(t.cursor) || 0)))
     const at = cursor ? steps[cursor - 1].after : start
     // a project changed elsewhere (an import over it, an older version) no longer matches its timeline
-    if (JSON.stringify(at.lines) !== JSON.stringify(project.lines) || JSON.stringify(at.assignments) !== JSON.stringify(project.assignments)) return
+    // (compared as they'd be read from a save, since replayed steps can list a line's points in another order)
+    const same = (p: Project) => JSON.stringify([p.lines, p.assignments, p.bars, p.breaks, p.sectionNames])
+    if (same(readProject(at)) !== same(readProject(project))) return
     if (useStore.getState().project.id === project.id) useStore.setState({ start, steps, cursor, project })
   } catch {
     /* an unreadable timeline is simply not restored */

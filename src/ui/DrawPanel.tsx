@@ -1,3 +1,4 @@
+import { moveStructure } from '../geometry/structure'
 import { insidePanel, loopFromLines, outlineLines, outlinePath, panelOf, shapeParams, SHAPE_LABELS } from '../geometry/outline'
 import type { PanelShape } from '../model/types'
 import { flattenLine, isCurve, quadToCubic, splitLine } from '../geometry/bezier'
@@ -87,6 +88,7 @@ export function DrawPanel() {
           c2: f(l.c2),
         })),
         assignments: p.assignments.map((a) => ({ ...a, seed: f(a.seed) })),
+        ...moveStructure(p, f),
       }
     })
   }

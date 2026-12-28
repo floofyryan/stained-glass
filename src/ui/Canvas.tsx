@@ -3,6 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { isCurve, lineToSvgPath, nearestOnLine, quadControlThrough, quadToCubic } from '../geometry/bezier'
 import { pieceAt } from '../geometry/regions'
 import { faceAt } from '../geometry/object3d'
+import { StructureHint, StructureLayer } from './StructureLayer'
 import { ObjectNetLayer } from './ObjectNetLayer'
 import { shapeFromDrag, symmetryGuides, symmetryTransforms } from '../geometry/shapes'
 import { takeFiles } from './dropIn'
@@ -732,6 +733,7 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
                 )}
               </>
             )}
+            <StructureLayer panning={spaceDown || tool === 'pan'} />
           </g>
         </ViewContext.Provider>
       </svg>
@@ -740,6 +742,7 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
         <span>{Math.round((zoom / 96) * 100)}%</span>
       </div>
       {dropping && <div className="drop-hint">Drop a picture to trace over, or an SVG drawing to turn into lead lines</div>}
+      {mode === 'seams' && <StructureHint />}
       {toast && (
         <div className="canvas-toast" onClick={() => setToast(null)}>
           {toast}

@@ -6,6 +6,7 @@
 import { buildObject, carryFaceDesign } from '../geometry/object3d'
 import { addShapedBorder, insidePanel, panelOf } from '../geometry/outline'
 import { addBorder, clipLinesToPanel, dedupeLines, refitLines, type BorderDesign } from '../geometry/shapes'
+import { moveStructure } from '../geometry/structure'
 import type { ObjectParams, PanelShape, Project } from '../model/types'
 import { uid } from '../model/defaults'
 import type { StepEdit } from './timeline'
@@ -30,14 +31,14 @@ export function applyBorder(p: Project, b: BorderSettings): Project | { error: s
     let assignments = p.assignments
     if (r.map) assignments = assignments.map((a) => ({ ...a, seed: r.map!(a.seed) }))
     else if (b.design === 'clip') assignments = assignments.filter((a) => r.inside(a.seed))
-    return { ...p, lines: r.lines, assignments }
+    return { ...p, lines: r.lines, assignments, ...(r.map ? moveStructure(p, r.map) : {}) }
   }
   const r = addBorder(p.width, p.height, p.lines, b.width, b.corners, b.design, newLineId)
   let assignments = p.assignments
   // glass stays with its pieces: shrink seeds with the design, or drop seeds now in the band
   if (r.map) assignments = assignments.map((a) => ({ ...a, seed: r.map!(a.seed) }))
   else if (b.design === 'clip') assignments = assignments.filter((a) => a.seed.x > r.inner.x0 && a.seed.x < r.inner.x1 && a.seed.y > r.inner.y0 && a.seed.y < r.inner.y1)
-  return { ...p, lines: r.lines, assignments }
+  return { ...p, lines: r.lines, assignments, ...(r.map ? moveStructure(p, r.map) : {}) }
 }
 
 /**

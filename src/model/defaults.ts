@@ -1,10 +1,12 @@
-import type { CheckSettings, GlassSheet, LayoutSettings, Project, SeamSettings } from './types'
+import type { CheckSettings, GlassSheet, LayoutSettings, Project, SeamSettings, StructureLimits } from './types'
 
 export const uid = (prefix = '') => prefix + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4)
 
 export const defaultSeams = (): SeamSettings => ({ method: 'foil', foilGap: 1 / 32, cameHeart: 1 / 16, borderInset: 1 / 16 })
 export const defaultLayout = (): LayoutSettings => ({ cuttingRoom: 1 / 8, edgeTrim: 1 / 16, minScrap: 1.5, allowRotation: true })
 export const defaultChecks = (): CheckSettings => ({ minArea: 0.5, minWidth: 3 / 8, maxCurveDepth: 0.6, hingeLength: 12 })
+/** Cautious starting points, not a standard: the user is told so and can change them. */
+export const defaultStructure = (): StructureLimits => ({ maxSide: 36, maxWeight: 25 })
 
 export function newProject(name = 'Untitled panel', width = 12, height = 16): Project {
   const now = Date.now()

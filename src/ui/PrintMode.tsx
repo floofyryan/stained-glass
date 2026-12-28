@@ -1,4 +1,6 @@
 import { Section } from './Section'
+import { useSectionPrint } from './SectionPrint'
+import { BUILD_SHEET, sectionPages } from '../print/sections'
 import { NextStep } from './NextStep'
 import { useMemo, useState } from 'react'
 import { assemblyPages, defaultPageSpec, PAPERS, patternDrawing, templatePages, tiledPages, type Drawing, type Page, type PrintSource } from '../print/layout'
@@ -47,13 +49,16 @@ export function PrintMode() {
 
   const paper = PAPERS.find((p) => p.id === paperId) ?? PAPERS[0]
   const spec = useMemo(() => ({ ...defaultPageSpec(paper), overlap }), [paper, overlap])
-  const src: PrintSource = useMemo(
+  const whole: PrintSource = useMemo(
     () => ({ width: project.width, height: project.height, outline: project.shape && project.shape.kind !== 'rect' ? panelOf(project.width, project.height, project.shape).lines : undefined, lines: [...panelOf(project.width, project.height, project.shape).folds, ...project.lines], pieces, cutting, assigned, library, leadWidth: leadWidth(project.seams.method), seamTags: project.shape?.object && seamLetters ? seamTags(project.shape.object, 0.3) : undefined }),
     [project.width, project.height, project.shape, project.lines, project.seams.method, pieces, cutting, assigned, library, seamLetters],
   )
+  const parts = useSectionPrint(whole)
+  const src = parts.src
   const o = useMemo(() => ({ tint, glassNames, grain }), [tint, glassNames, grain])
-  const pattern: Drawing = useMemo(() => patternDrawing(src, o), [src, o])
+  const pattern: Drawing = useMemo(() => parts.mark(patternDrawing(src, o)), [parts, src, o])
   const pages: Page[] = useMemo(() => {
+    if (parts.sections) return sectionPages(parts.sections, o, spec, project.name, project.seams.method, { pattern: withPattern, templates: withTemplates })
     const out: Page[] = []
     if (withPattern) out.push(...tiledPages(pattern, spec, `${project.name} – pattern`))
     if (withTemplates) out.push(...templatePages(src, o, spec))
@@ -65,8 +70,8 @@ export function PrintMode() {
       out.push(...assemblyPages({ name: project.name, panels: object.faces.length, joints: tot.joints, jointLength: tot.jointLength, angles: angleGroups(object), seams }, spec, (v) => fmtIn(v, 16)))
     }
     return out
-  }, [pattern, src, o, spec, withPattern, withTemplates, project.name, object, withAssembly])
-  const patternPages = withPattern ? tiledPages(pattern, spec, '').length : 0
+  }, [parts, project.seams.method, pattern, src, o, spec, withPattern, withTemplates, project.name, object, withAssembly])
+  const patternPages = pages.filter((p) => p.title.includes('– pattern')).length
 
   const print = () => {
     const root = document.createElement('div')
@@ -90,12 +95,12 @@ export function PrintMode() {
     setBusy(true)
     try {
       const doc = await makePdf(pages)
-      download(`${safeName(project.name)}.pdf`, doc.output('blob'))
+      download(`${safeName(project.name + parts.suffix)}.pdf`, doc.output('blob'))
     } finally {
       setBusy(false)
     }
   }
-  const svgPattern = () => download(`${safeName(project.name)}-pattern.svg`, new Blob([toSvg(pattern, { background: true })], { type: 'image/svg+xml' }))
+  const svgPattern = () => download(`${safeName(project.name + parts.suffix)}-pattern.svg`, new Blob([toSvg(pattern, { background: true })], { type: 'image/svg+xml' }))
   const svgTemplates = () => {
     const tp = templatePages(src, o, spec)
     const gap = 0.5
@@ -109,7 +114,7 @@ export function PrintMode() {
       })
       .join('')
     const w = Math.max(...tp.map((p) => p.width), 1)
-    download(`${safeName(project.name)}-templates.svg`, new Blob([`<svg xmlns="http://www.w3.org/2000/svg" width="${w}in" height="${h}in" viewBox="0 0 ${w} ${h}"><rect width="${w}" height="${h}" fill="#fff"/>${body}</svg>`], { type: 'image/svg+xml' }))
+    download(`${safeName(project.name + parts.suffix)}-templates.svg`, new Blob([`<svg xmlns="http://www.w3.org/2000/svg" width="${w}in" height="${h}in" viewBox="0 0 ${w} ${h}"><rect width="${w}" height="${h}" fill="#fff"/>${body}</svg>`], { type: 'image/svg+xml' }))
   }
 
   const warnings: string[] = []
@@ -140,7 +145,8 @@ export function PrintMode() {
               {pages.length} page{pages.length === 1 ? '' : 's'}
               {(() => {
                 const asm = pages.filter((p) => p.title.startsWith('Assembly')).length
-                const parts = [withPattern && `${patternPages} pattern`, withTemplates && `${pages.length - patternPages - asm} templates`, asm > 0 && `${asm} assembly`].filter(Boolean)
+                const build = pages.filter((p) => p.title.endsWith(BUILD_SHEET)).length
+                const parts = [withPattern && `${patternPages} pattern`, withTemplates && `${pages.length - patternPages - asm - build} templates`, asm > 0 && `${asm} assembly`, build > 0 && `${build} build ${build === 1 ? 'sheet' : 'sheets'}`].filter(Boolean)
                 return parts.length > 1 ? ` (${parts.join(', ')})` : ''
               })()}
             </span>
@@ -167,6 +173,7 @@ export function PrintMode() {
         </section>
         <section>
           <h3>Include</h3>
+          {parts.picker}
           <label className="row">
             <input type="checkbox" checked={withPattern} onChange={(e) => setWithPattern(e.target.checked)} />
             <span>Full-size pattern</span>

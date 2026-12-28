@@ -3,8 +3,8 @@
  * so it opens on another computer; a backup carries every project and the
  * whole glass library. Imports are checked and filled in with defaults.
  */
-import { defaultChecks, defaultLayout, defaultSeams, uid } from './defaults'
-import { GLASS_TYPES, type GlassSheet, type LeadLine, type Object3D, type ObjectFace, type ObjectKind, type ObjectParams, type PanelShape, type PathSeg, type V3, type PieceAssignment, type Project, type Pt, type TraceImage } from './types'
+import { defaultChecks, defaultLayout, defaultSeams, defaultStructure, uid } from './defaults'
+import { GLASS_TYPES, type Bar, type GlassSheet, type LeadLine, type Object3D, type ObjectFace, type ObjectKind, type ObjectParams, type PanelShape, type PathSeg, type V3, type PieceAssignment, type Project, type Pt, type SectionBreak, type SectionName, type TraceImage } from './types'
 
 export const FILE_APP = 'glass-studio'
 export const FILE_VERSION = 1
@@ -107,7 +107,34 @@ export function readProject(v: unknown): Project {
   if (traces.length) p.traces = traces
   const shape = readShape(v.shape, width, height)
   if (shape) p.shape = shape
+  readStructure(v, p)
   return p
+}
+
+/** Bars and sections of a large panel. They are optional, so older files simply have none. */
+function readStructure(v: Record<string, unknown>, p: Project) {
+  const list = (a: unknown) => (Array.isArray(a) ? a.filter(isObj) : [])
+  const bars = list(v.bars).flatMap((b): Bar[] => {
+    const a = pt(b.a)
+    const c = pt(b.b)
+    return a && c ? [{ id: str(b.id, uid('bar_')), a, b: c }] : []
+  })
+  const breaks = list(v.breaks).flatMap((b): SectionBreak[] => {
+    const lines = Array.isArray(b.lines) ? b.lines.filter((x): x is string => typeof x === 'string') : []
+    return lines.length ? [{ id: str(b.id, uid('brk_')), lines, ...(b.own === true ? { own: true } : {}) }] : []
+  })
+  const names = list(v.sectionNames).flatMap((s): SectionName[] => {
+    const seed = pt(s.seed)
+    const name = str(s.name, '').slice(0, 60)
+    return seed && name ? [{ id: str(s.id, uid('sec_')), seed, name }] : []
+  })
+  if (bars.length) p.bars = bars
+  if (breaks.length) p.breaks = breaks
+  if (names.length) p.sectionNames = names
+  if (isObj(v.structure)) {
+    const d = defaultStructure()
+    p.structure = { maxSide: num(v.structure.maxSide, d.maxSide, 1, 240), maxWeight: num(v.structure.maxWeight, d.maxWeight, 1, 1000) }
+  }
 }
 
 const SHAPE_KINDS: PanelShape['kind'][] = ['rect', 'rounded', 'oval', 'arch', 'gothic', 'polygon', 'custom']

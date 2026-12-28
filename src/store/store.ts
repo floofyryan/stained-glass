@@ -3,6 +3,7 @@ import { create } from 'zustand'
 import { newProject, starterLibrary, uid } from '../model/defaults'
 import type { GlassSheet, LeadLine, Project } from '../model/types'
 import { type ShapeKind, type Symmetry } from '../geometry/shapes'
+import { followLines } from '../geometry/sections'
 import { repeatCopies } from '../geometry/object3d'
 import { describe, diffProjects, isEmpty, mapDiff, rebase, type Step, type StepEdit, type StepMeta } from './timeline'
 import { runEdit } from './features'
@@ -170,13 +171,13 @@ export const useStore = create<State & Actions>((set, get) => ({
   update: (fn, history = true) => {
     if (history === false) {
       const { project, pendingBase } = get()
-      const next = { ...fn(project), updatedAt: Date.now() }
+      const next = { ...followLines(project, fn(project)), updatedAt: Date.now() }
       set({ project: next, pendingBase: pendingBase ?? project })
       return
     }
     get().commitPending()
     const st = get()
-    const next = { ...fn(st.project), updatedAt: Date.now() }
+    const next = { ...followLines(st.project, fn(st.project)), updatedAt: Date.now() }
     const r = insertStep(st, st.project, next, history === true ? {} : history)
     set(r ? { ...r, project: next } : { project: next })
   },

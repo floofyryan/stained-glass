@@ -10,9 +10,14 @@
 import type { LeadLine, PieceAssignment, Project } from '../model/types'
 
 type ById<T> = { add: T[]; del: string[]; mod: T[] }
+/** optional lists whose entries are also followed one by one, so replayed steps don't undo each other's */
+const LISTS = ['bars', 'breaks', 'sectionNames'] as const
+type ListKey = (typeof LISTS)[number]
+
 export type Diff = {
   lines: ById<LeadLine>
   assignments: ById<PieceAssignment>
+  lists?: Partial<Record<ListKey, ById<{ id: string }>>>
   /** other top-level fields this step set (absent key = untouched; value undefined = removed) */
   fields: Partial<Record<keyof Project, unknown>>
 }
@@ -38,7 +43,7 @@ export type Step = {
 
 export type StepMeta = { label?: string; kind?: StepKind; edit?: StepEdit }
 
-const SKIP = new Set<keyof Project>(['lines', 'assignments', 'updatedAt', 'id', 'createdAt'])
+const SKIP = new Set<keyof Project>(['lines', 'assignments', 'updatedAt', 'id', 'createdAt', ...LISTS])
 
 function diffById<T extends { id: string }>(a: T[], b: T[]): ById<T> {
   if (a === b) return { add: [], del: [], mod: [] }
@@ -56,6 +61,8 @@ function diffById<T extends { id: string }>(a: T[], b: T[]): ById<T> {
   return { add, del, mod }
 }
 
+const noChange = (d: ById<unknown>) => !d.add.length && !d.del.length && !d.mod.length
+
 export function diffProjects(a: Project, b: Project): Diff {
   const fields: Diff['fields'] = {}
   const keys = new Set([...Object.keys(a), ...Object.keys(b)] as (keyof Project)[])
@@ -63,11 +70,16 @@ export function diffProjects(a: Project, b: Project): Diff {
     if (SKIP.has(k)) continue
     if (a[k] !== b[k] && JSON.stringify(a[k]) !== JSON.stringify(b[k])) fields[k] = b[k]
   }
-  return { lines: diffById(a.lines, b.lines), assignments: diffById(a.assignments, b.assignments), fields }
+  const lists: NonNullable<Diff['lists']> = {}
+  for (const k of LISTS) {
+    const d = diffById<{ id: string }>(a[k] ?? [], b[k] ?? [])
+    if (!noChange(d)) lists[k] = d
+  }
+  return { lines: diffById(a.lines, b.lines), assignments: diffById(a.assignments, b.assignments), fields, ...(Object.keys(lists).length ? { lists } : {}) }
 }
 
 function applyById<T extends { id: string }>(list: T[], d: ById<T>): T[] {
-  if (!d.add.length && !d.del.length && !d.mod.length) return list
+  if (noChange(d)) return list
   const del = new Set(d.del)
   const mod = new Map(d.mod.map((x) => [x.id, x]))
   const out = list.filter((x) => !del.has(x.id)).map((x) => mod.get(x.id) ?? x)
@@ -83,11 +95,17 @@ export function applyDiff(p: Project, d: Diff): Project {
     if (v === undefined) delete (out as Record<string, unknown>)[k]
     else (out as Record<string, unknown>)[k] = v
   }
+  for (const k of LISTS) {
+    const l = d.lists?.[k]
+    if (!l) continue
+    const next = applyById<{ id: string }>(out[k] ?? [], l)
+    if (next.length) (out as Record<string, unknown>)[k] = next
+    else delete out[k]
+  }
   return out
 }
 
-export const isEmpty = (d: Diff) =>
-  !d.lines.add.length && !d.lines.del.length && !d.lines.mod.length && !d.assignments.add.length && !d.assignments.del.length && !d.assignments.mod.length && !Object.keys(d.fields).length
+export const isEmpty = (d: Diff) => noChange(d.lines) && noChange(d.assignments) && !d.lists && !Object.keys(d.fields).length
 
 /** Re-apply steps on top of a new starting point. */
 export function rebase(steps: Step[], start: Project): Step[] {
@@ -131,6 +149,9 @@ export function describe(d: Diff): { label: string; kind: StepKind } {
     if (A.del.length && !A.add.length && !A.mod.length) return { label: `Cleared glass on ${n(A.del.length, 'piece')}`, kind: 'glass' }
     return { label: `Glass on ${n(A.add.length + A.mod.length, 'piece')}`, kind: 'glass' }
   }
+  if (d.lists?.bars) return { label: 'Reinforcing bars', kind: 'other' }
+  if (d.lists) return { label: 'Sections', kind: 'other' }
+  if (f.includes('structure')) return { label: 'Size limits', kind: 'settings' }
   if (f.includes('traces')) return { label: 'Pictures', kind: 'picture' }
   if (f.includes('seams')) return { label: 'Seam settings', kind: 'settings' }
   if (f.includes('layout')) return { label: 'Sheet settings', kind: 'settings' }
