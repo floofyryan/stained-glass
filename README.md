@@ -176,9 +176,14 @@ reinforcing bars.
 - **Sheets**: lays the pieces out on your actual sheets, following the grain, with
   cutting room. Shows what glass you're short of. "Record cut" updates your library
   and saves usable scraps.
-- **Print**: full-size numbered pattern and cut-apart templates tiled over letter
-  paper, with alignment crosshairs and a 1 in test square on every page. Exports
-  PDF and SVG.
+- **Print**: full-size numbered pattern and cut-apart templates, with alignment
+  crosshairs and a 1 in test square on every page. Exports PDF and SVG.
+  - **Home printer**: tiled over letter, legal, tabloid, A4 or A3.
+  - **Print shop**: the pattern on one big sheet, or as overlapping strips for a
+    24, 36 or 42 in roll (or any width). A PDF page can be at most 200 in long.
+  - **Templates** are turned to pack closely, their grain arrows with them, and
+    stay whole wherever they fit. They can go on different paper from the
+    pattern, including a roll.
 - **Projects** (top left): open, duplicate, delete, start from one of three
   samples, and export or import project files and full backups.
 

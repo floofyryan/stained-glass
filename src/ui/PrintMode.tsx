@@ -1,7 +1,29 @@
 import { Section } from './Section'
 import { NextStep } from './NextStep'
-import { useMemo, useState } from 'react'
-import { assemblyPages, defaultPageSpec, PAPERS, patternDrawing, templatePages, tiledPages, type Drawing, type Page, type PrintSource } from '../print/layout'
+import { useEffect, useMemo, useState } from 'react'
+import {
+  assemblyPages,
+  defaultPageSpec,
+  fitsOneSheet,
+  MAX_PDF_SIDE,
+  oneSheetPage,
+  oneSheetSize,
+  packTemplates,
+  PAPERS,
+  patternDrawing,
+  ROLL_WIDTHS,
+  rollTemplateSpec,
+  stripPages,
+  templatePages,
+  templatePageSpec,
+  tiledPages,
+  type Drawing,
+  type PackedTemplates,
+  type Page,
+  type PageSpec,
+  type PrintSource,
+} from '../print/layout'
+import type { CuttingPiece } from '../geometry/seams'
 import { makePdf, toSvg } from '../print/render'
 import { useCutting, usePieces } from '../store/analysis'
 import { useStore } from '../store/store'
@@ -28,12 +50,79 @@ function PageThumb({ page, index }: { page: Page; index: number }) {
   )
 }
 
+/** 'letter' and so on for home printers; 'sheet' (one big page), 'roll36' or 'custom' (a roll) for a print shop */
+type PaperChoice = string
+const homePaper = (id: PaperChoice) => PAPERS.find((p) => p.id === id)
+
+const paperNote = (id: PaperChoice, custom: number) => homePaper(id)?.label ?? (id === 'sheet' ? 'One big sheet' : `${id === 'custom' ? custom : id.replace('roll', '')} in roll`)
+
+/** Too many sheets to want to tape: offer a print shop instead. */
+const MANY_PAGES = 12
+
+function PaperSelect({ value, onChange, label, oneSheet }: { value: PaperChoice; onChange: (v: PaperChoice) => void; label: string; oneSheet?: { disabled: boolean } }) {
+  return (
+    <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} className="wide-select">
+      <optgroup label="Home printer">
+        {PAPERS.map((p) => (
+          <option key={p.id} value={p.id}>
+            {p.label}
+          </option>
+        ))}
+      </optgroup>
+      <optgroup label="Print shop">
+        {oneSheet && (
+          <option value="sheet" disabled={oneSheet.disabled}>
+            One big sheet
+          </option>
+        )}
+        {ROLL_WIDTHS.map((w) => (
+          <option key={w} value={`roll${w}`}>
+            {w} in roll
+          </option>
+        ))}
+        <option value="custom">Another roll width…</option>
+      </optgroup>
+    </select>
+  )
+}
+
+/** Arrangements already worked out, so coming back to Print or changing a label is instant. */
+const packings = new WeakMap<CuttingPiece[], Map<string, PackedTemplates>>()
+
+/** Arrange the templates a little at a time, so a window of hundreds of pieces doesn't freeze the page. Null until done. */
+function usePacking(cutting: CuttingPiece[], spec: PageSpec, wanted: boolean): PackedTemplates | null {
+  const key = [spec.width, spec.height, spec.margin, spec.compact, spec.roll].join()
+  const done = packings.get(cutting)?.get(key) ?? null
+  const [, redraw] = useState(0)
+  useEffect(() => {
+    if (!wanted || packings.get(cutting)?.has(key)) return
+    const steps = packTemplates(cutting, spec)
+    let timer = 0
+    const work = () => {
+      const until = performance.now() + 25
+      while (performance.now() < until) {
+        const r = steps.next()
+        if (!r.done) continue
+        packings.set(cutting, (packings.get(cutting) ?? new Map<string, PackedTemplates>()).set(key, r.value))
+        redraw((n) => n + 1)
+        return
+      }
+      timer = window.setTimeout(work)
+    }
+    timer = window.setTimeout(work)
+    return () => clearTimeout(timer)
+  }, [cutting, key, wanted]) // eslint-disable-line react-hooks/exhaustive-deps
+  return done
+}
+
 export function PrintMode() {
   const project = useStore((s) => s.project)
   const library = useStore((s) => s.library)
   const { pieces, assigned, gaps, dangling } = usePieces()
   const cutting = useCutting()
-  const [paperId, setPaperId] = useState('letter')
+  const [patternOn, setPatternOn] = useState<PaperChoice>('letter')
+  const [templatesOn, setTemplatesOn] = useState<PaperChoice>('letter')
+  const [customRoll, setCustomRoll] = useState(30)
   const [overlap, setOverlap] = useState(0.5)
   const [withPattern, setWithPattern] = useState(true)
   const [withTemplates, setWithTemplates] = useState(true)
@@ -45,35 +134,57 @@ export function PrintMode() {
   const object = project.shape?.object
   const [withAssembly, setWithAssembly] = useState(true)
 
-  const paper = PAPERS.find((p) => p.id === paperId) ?? PAPERS[0]
-  const spec = useMemo(() => ({ ...defaultPageSpec(paper), overlap }), [paper, overlap])
+  const rollOf = (id: PaperChoice) => (id === 'custom' ? customRoll : +id.replace('roll', ''))
+  // choosing another home paper changes the templates too, unless they were set apart
+  const choosePattern = (id: PaperChoice) => {
+    if (homePaper(id) && templatesOn === patternOn) setTemplatesOn(id)
+    setPatternOn(id)
+  }
+  const patternPaper = homePaper(patternOn)
+  const templatePaper = homePaper(templatesOn)
+  const templateRoll = templatePaper ? 0 : rollOf(templatesOn)
+  const templateSpec = useMemo(() => ({ ...(templatePaper ? templatePageSpec(templatePaper) : rollTemplateSpec(templateRoll)), overlap }), [templatePaper, templateRoll, overlap])
   const src: PrintSource = useMemo(
     () => ({ width: project.width, height: project.height, outline: project.shape && project.shape.kind !== 'rect' ? panelOf(project.width, project.height, project.shape).lines : undefined, lines: [...panelOf(project.width, project.height, project.shape).folds, ...project.lines], pieces, cutting, assigned, library, leadWidth: leadWidth(project.seams.method), seamTags: project.shape?.object && seamLetters ? seamTags(project.shape.object, 0.3) : undefined }),
     [project.width, project.height, project.shape, project.lines, project.seams.method, pieces, cutting, assigned, library, seamLetters],
   )
   const o = useMemo(() => ({ tint, glassNames, grain }), [tint, glassNames, grain])
   const pattern: Drawing = useMemo(() => patternDrawing(src, o), [src, o])
-  const pages: Page[] = useMemo(() => {
-    const out: Page[] = []
-    if (withPattern) out.push(...tiledPages(pattern, spec, `${project.name} – pattern`))
-    if (withTemplates) out.push(...templatePages(src, o, spec))
-    if (object && withAssembly) {
-      const tot = jointTotals(object)
-      const seams = objectJoints(object)
-        .filter((j) => j.kind === 'seam')
-        .map((j) => ({ label: j.label!, a: object.faces[j.a].name, b: object.faces[j.b!].name, length: j.length, angle: j.angle }))
-      out.push(...assemblyPages({ name: project.name, panels: object.faces.length, joints: tot.joints, jointLength: tot.jointLength, angles: angleGroups(object), seams }, spec, (v) => fmtIn(v, 16)))
-    }
-    return out
-  }, [pattern, src, o, spec, withPattern, withTemplates, project.name, object, withAssembly])
-  const patternPages = withPattern ? tiledPages(pattern, spec, '').length : 0
+  const oneSheet = fitsOneSheet(pattern)
+  const onSheet = patternOn === 'sheet' && oneSheet
+  const patternRoll = patternPaper || patternOn === 'sheet' ? 0 : rollOf(patternOn)
+  const patternPages: Page[] = useMemo(() => {
+    if (!withPattern) return []
+    const name = `${project.name} – pattern`
+    if (onSheet) return [oneSheetPage(pattern, name)]
+    if (patternPaper) return tiledPages(pattern, { ...defaultPageSpec(patternPaper), overlap }, name)
+    return stripPages(pattern, patternRoll || ROLL_WIDTHS[1], name, overlap)
+  }, [withPattern, pattern, project.name, onSheet, patternPaper, patternRoll, overlap])
+  const packed = usePacking(cutting, templateSpec, withTemplates)
+  const arranging = withTemplates && !packed
+  const cutPages: Page[] = useMemo(() => (withTemplates && packed ? templatePages(src, o, templateSpec, packed) : []), [withTemplates, packed, src, o, templateSpec])
+  const benchPages: Page[] = useMemo(() => {
+    if (!object || !withAssembly) return []
+    const tot = jointTotals(object)
+    const seams = objectJoints(object)
+      .filter((j) => j.kind === 'seam')
+      .map((j) => ({ label: j.label!, a: object.faces[j.a].name, b: object.faces[j.b!].name, length: j.length, angle: j.angle }))
+    const spec = defaultPageSpec(templatePaper ?? patternPaper ?? PAPERS[0])
+    return assemblyPages({ name: project.name, panels: object.faces.length, joints: tot.joints, jointLength: tot.jointLength, angles: angleGroups(object), seams }, spec, (v) => fmtIn(v, 16))
+  }, [object, withAssembly, project.name, templatePaper, patternPaper])
+  const pages = useMemo(() => [...patternPages, ...cutPages, ...benchPages], [patternPages, cutPages, benchPages])
+  // different papers go to different printers, so they are separate files
+  const apart = withPattern && (withTemplates || benchPages.length > 0) && patternOn !== templatesOn
+  const homePages = [...(patternPaper ? patternPages : []), ...(templatePaper ? cutPages : []), ...benchPages]
 
   const print = () => {
     const root = document.createElement('div')
     root.className = 'print-root'
-    root.innerHTML = pages.map((p) => `<div class="print-page">${toSvg(p)}</div>`).join('')
+    // each paper size is a named page, so a mix prints right
+    const sizes = [...new Set(homePages.map((p) => `${p.width}in ${p.height}in`))]
+    root.innerHTML = homePages.map((p) => `<div class="print-page" style="page: paper${sizes.indexOf(`${p.width}in ${p.height}in`)}">${toSvg(p)}</div>`).join('')
     const style = document.createElement('style')
-    style.textContent = `@page { size: ${paper.width}in ${paper.height}in; margin: 0 }`
+    style.textContent = `@page { margin: 0; size: ${sizes[0]} } ${sizes.map((s, i) => `@page paper${i} { size: ${s}; margin: 0 }`).join(' ')}`
     document.body.append(root, style)
     document.body.classList.add('printing')
     const done = () => {
@@ -86,18 +197,20 @@ export function PrintMode() {
     window.print()
     setTimeout(done, 1000)
   }
-  const pdf = async () => {
+  const pdf = async (which: Page[], suffix = '') => {
     setBusy(true)
     try {
-      const doc = await makePdf(pages)
-      download(`${safeName(project.name)}.pdf`, doc.output('blob'))
+      const doc = await makePdf(which)
+      download(`${safeName(project.name)}${suffix}.pdf`, doc.output('blob'))
+    } catch (e) {
+      window.dispatchEvent(new CustomEvent('gs-toast', { detail: (e as Error).message }))
     } finally {
       setBusy(false)
     }
   }
   const svgPattern = () => download(`${safeName(project.name)}-pattern.svg`, new Blob([toSvg(pattern, { background: true })], { type: 'image/svg+xml' }))
   const svgTemplates = () => {
-    const tp = templatePages(src, o, spec)
+    const tp = templatePages(src, o, templateSpec, packed ?? undefined)
     const gap = 0.5
     const h = tp.reduce((t, p) => t + p.height, 0) + gap * Math.max(0, tp.length - 1)
     let y = 0
@@ -112,6 +225,8 @@ export function PrintMode() {
     download(`${safeName(project.name)}-templates.svg`, new Blob([`<svg xmlns="http://www.w3.org/2000/svg" width="${w}in" height="${h}in" viewBox="0 0 ${w} ${h}"><rect width="${w}" height="${h}" fill="#fff"/>${body}</svg>`], { type: 'image/svg+xml' }))
   }
 
+  const sheet = oneSheetSize(pattern)
+  const sheetSize = `${fmtIn(sheet.width, 4)} × ${fmtIn(sheet.height, 4)}`
   const warnings: string[] = []
   if (gaps.length || dangling.length) warnings.push('The design has gaps or loose lines; fix them in Draw so every piece is closed.')
   const unassigned = pieces.filter((p) => !assigned.get(p.id)?.glassId).length
@@ -123,11 +238,11 @@ export function PrintMode() {
     <>
       <div className="print-main">
         {pages.length === 0 ? (
-          <div className="placeholder">Choose what to print.</div>
+          <div className="placeholder">{arranging ? 'Arranging the templates…' : 'Choose what to print.'}</div>
         ) : (
           <div className="page-grid">
             {pages.map((p, i) => (
-              <PageThumb key={i} page={p} index={i} />
+              <PageThumb key={`${i} ${p.title}`} page={p} index={i} />
             ))}
           </div>
         )}
@@ -137,26 +252,52 @@ export function PrintMode() {
           <h3>Print</h3>
           <div className="row">
             <span>
-              {pages.length} page{pages.length === 1 ? '' : 's'}
-              {(() => {
-                const asm = pages.filter((p) => p.title.startsWith('Assembly')).length
-                const parts = [withPattern && `${patternPages} pattern`, withTemplates && `${pages.length - patternPages - asm} templates`, asm > 0 && `${asm} assembly`].filter(Boolean)
-                return parts.length > 1 ? ` (${parts.join(', ')})` : ''
-              })()}
+              {arranging ? (
+                'Arranging the templates…'
+              ) : (
+                <>
+                  {pages.length} page{pages.length === 1 ? '' : 's'}
+                  {(() => {
+                    const parts = [withPattern && `${patternPages.length} pattern`, withTemplates && `${cutPages.length} templates`, benchPages.length > 0 && `${benchPages.length} assembly`].filter(Boolean)
+                    return parts.length > 1 ? ` (${parts.join(', ')})` : ''
+                  })()}
+                </>
+              )}
             </span>
           </div>
-          {!hosted && (
-            <button className="primary wide" disabled={!pages.length} onClick={print}>
-              Print…
+          {!hosted && homePages.length > 0 && (
+            <button className="primary wide" disabled={arranging} onClick={print}>
+              {homePages.length < pages.length ? `Print the ${homePages.length} home page${homePages.length === 1 ? '' : 's'}…` : 'Print…'}
             </button>
           )}
-          <button className={hosted ? 'primary wide' : 'wide'} disabled={!pages.length || busy} onClick={pdf}>
-            {busy ? 'Making PDF…' : 'Download PDF'}
-          </button>
+          {apart ? (
+            <>
+              <button className={hosted || !homePages.length ? 'primary wide' : 'wide'} disabled={busy} onClick={() => pdf(patternPages, '-pattern')}>
+                {busy ? 'Making PDF…' : 'Download pattern PDF'}
+              </button>
+              <button className="wide" disabled={busy || arranging} onClick={() => pdf([...cutPages, ...benchPages], withTemplates ? '-templates' : '-assembly')}>
+                {withTemplates ? 'Download templates PDF' : 'Download assembly PDF'}
+              </button>
+            </>
+          ) : (
+            <button className={hosted || !homePages.length ? 'primary wide' : 'wide'} disabled={!pages.length || busy || arranging} onClick={() => pdf(pages)}>
+              {busy ? 'Making PDF…' : 'Download PDF'}
+            </button>
+          )}
           <div className="btn-pair">
             <button onClick={svgPattern}>Pattern SVG</button>
             <button onClick={svgTemplates}>Templates SVG</button>
           </div>
+          {patternPaper && patternPages.length > MANY_PAGES && (
+            <>
+              <p className="hint">{patternPages.length} pattern pages is a lot to tape. A print shop can print it large:</p>
+              <div className="btn-pair">
+                {oneSheet && <button onClick={() => choosePattern('sheet')}>One big sheet</button>}
+                <button onClick={() => choosePattern('roll36')}>36 in strips</button>
+              </div>
+            </>
+          )}
+          {homePages.length < pages.length && <p className="hint">Send the large PDF to a print shop and ask for “actual size”, not “fit to page”.</p>}
           {hosted && <p className="hint">Save the PDF, then print it from your PDF viewer.</p>}
           <p className="hint">Print at 100% or “Actual size”, not “Fit to page”. Check that the square on each page measures 1 in before you cut.</p>
           {warnings.map((w) => (
@@ -187,14 +328,27 @@ export function PrintMode() {
             </>
           )}
         </section>
-        <Section id="print-paper" title="Paper" defaultOpen={false} note={PAPERS.find((p) => p.id === paperId)?.label}>
-          <select value={paperId} onChange={(e) => setPaperId(e.target.value)} className="wide-select">
-            {PAPERS.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.label}
-              </option>
-            ))}
-          </select>
+        <Section id="print-paper" title="Paper" defaultOpen={false} note={apart ? `${paperNote(patternOn, customRoll)} · ${paperNote(templatesOn, customRoll)}` : paperNote(withPattern ? patternOn : templatesOn, customRoll)}>
+          {withPattern && (
+            <>
+              <p className="hint">Print the pattern on</p>
+              <PaperSelect label="Paper for the pattern" value={patternOn} onChange={choosePattern} oneSheet={{ disabled: !oneSheet }} />
+              {patternOn === 'sheet' && oneSheet && <p className="hint">One page, {sheetSize}, at full size.</p>}
+              {!oneSheet && <p className="hint">Too big for one sheet: a PDF page can be at most {MAX_PDF_SIDE} in on a side. Strips work.</p>}
+            </>
+          )}
+          {withTemplates && (
+            <>
+              <p className="hint">Print the templates on</p>
+              <PaperSelect label="Paper for the templates" value={templatesOn} onChange={setTemplatesOn} />
+            </>
+          )}
+          {((withPattern && patternOn === 'custom') || (withTemplates && templatesOn === 'custom')) && (
+            <label className="row">
+              <span>Roll width</span>
+              <InchInput value={customRoll} min={11} max={72} onChange={setCustomRoll} />
+            </label>
+          )}
           <label className="row">
             <span>Overlap between pages</span>
             <InchInput value={overlap} min={0.25} max={1.5} onChange={setOverlap} />
