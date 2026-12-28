@@ -11,7 +11,7 @@ import { needsRelief, reliefFix, relieveAll } from '../geometry/relief'
 import { fixAllSlivers, isSliver, sliverFixes, type Fix, type FixAll } from '../geometry/slivers'
 import type { LeadLine, PieceAssignment } from '../model/types'
 import { fmtIn } from '../model/units'
-import { memoLast } from '../store/analysis'
+import { memoLast, useBars } from '../store/analysis'
 import { newLineId, useStore } from '../store/store'
 import { leadWidth } from './glassLayers'
 
@@ -32,9 +32,11 @@ function useInspection(): { ctx: FixContext; look: () => Inspection } {
   const owned = useStore((s) => s.library)
   const library = useMemo(() => withLargestSizes(owned), [owned]) // as Check judges what fits
   const symmetry = useStore((s) => s.symmetry)
+  const bars = useBars()
+  const breaks = useStore((s) => (s.project.shape?.object ? undefined : s.project.breaks))
   const ctx = useMemo<FixContext>(
-    () => ({ width, height, shape, checks, layout, seams, library, symmetry: symmetry.mode === 'off' ? null : symmetry, id: newLineId }),
-    [width, height, shape, checks, layout, seams, library, symmetry],
+    () => ({ width, height, shape, checks, layout, seams, library, symmetry: symmetry.mode === 'off' ? null : symmetry, bars, breaks, id: newLineId }),
+    [width, height, shape, checks, layout, seams, library, symmetry, bars, breaks],
   )
   return useMemo(() => ({ ctx, look: () => inspectMemo(ctx, lines, assignments) }), [ctx, lines, assignments])
 }

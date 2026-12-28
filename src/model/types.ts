@@ -123,6 +123,15 @@ export type PanelShape = {
   object?: Object3D
 }
 
+/** A reinforcing bar fixed across the lead, drawn as a straight line. */
+export type Bar = { id: string; a: Pt; b: Pt }
+/** Where the panel divides into sections built on their own: it follows whole lead lines, so it moves with them. */
+export type SectionBreak = { id: string; lines: string[]; /** the lines were drawn for this break, and go with it */ own?: boolean }
+/** The name of the section the seed lies in. */
+export type SectionName = { id: string; seed: Pt; name: string }
+/** Sizes above which the Seams step suggests sections or bars; the user's own choice. */
+export type StructureLimits = { maxSide: number; maxWeight: number }
+
 export type Project = {
   id: string
   name: string
@@ -137,6 +146,11 @@ export type Project = {
   seams: SeamSettings
   layout: LayoutSettings
   checks: CheckSettings
+  /** building a large flat panel: reinforcing bars, and the breaks between its sections */
+  bars?: Bar[]
+  breaks?: SectionBreak[]
+  sectionNames?: SectionName[]
+  structure?: StructureLimits
   createdAt: number
   updatedAt: number
 }

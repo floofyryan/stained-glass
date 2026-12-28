@@ -86,6 +86,20 @@ describe('fixing slivers', () => {
   // a strip 1/4 in wide between two lines
   const strip = [L(0, 3, 8, 3), L(0, 3.25, 8, 3.25)]
 
+  it('leaves the lead of a section break alone', () => {
+    const lines = strip.map((l) => ({ ...l }))
+    const d = glaze(ctxOf(8, 8), lines, () => 'red')
+    const removed = (breaks?: { id: string; lines: string[] }[]) => {
+      const ctx = ctxOf(8, 8, { breaks })
+      const ins = inspect(ctx, d)
+      const sliver = ins.det.pieces.find((p) => p.area < 3)!
+      return new Set(sliverFixes(ctx, ins, sliver.id).flatMap((f) => lines.filter((l) => !f.after.design.lines.some((x) => x.id === l.id)).map((l) => l.id)))
+    }
+    const free = [...removed()]
+    expect(free.length).toBeGreaterThan(0)
+    for (const id of free) expect(removed([{ id: 'b', lines: [id] }]).has(id)).toBe(false)
+  })
+
   it('merges into the neighbour of the same glass first, and keeps the rest', () => {
     const ctx = ctxOf(8, 8)
     const d = glaze(ctx, strip, (_x, y) => (y < 3 ? 'blue' : 'red'))

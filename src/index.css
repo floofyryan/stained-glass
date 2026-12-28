@@ -1023,6 +1023,158 @@ h3 .right {
   font-weight: 600;
 }
 
+/* ---- bars and sections ---- */
+.structure {
+  pointer-events: none;
+}
+.structure.live .grab,
+.structure.live .rebar-end,
+.structure.live .hit,
+.structure.live .place-sheet {
+  pointer-events: all;
+}
+.structure .hit {
+  pointer-events: stroke;
+}
+.structure .place-sheet {
+  fill: transparent;
+  cursor: crosshair;
+}
+.section-cut {
+  fill: none;
+  stroke: #ffd23f;
+  stroke-width: 2.5px;
+  stroke-dasharray: 9 5;
+  vector-effect: non-scaling-stroke;
+}
+.section-glow {
+  fill: rgba(255, 210, 63, 0.22);
+  stroke: #ffd23f;
+  stroke-width: 4px;
+  vector-effect: non-scaling-stroke;
+}
+.rebar line {
+  stroke: #8f9aa6;
+  stroke-opacity: 0.88;
+  stroke-linecap: butt;
+}
+.rebar.sel line:first-child,
+.draft-bar line {
+  stroke: var(--accent);
+}
+.rebar .grab {
+  stroke: transparent !important;
+  cursor: move;
+}
+.rebar-end,
+.draft-bar circle {
+  fill: #fff;
+  stroke: var(--accent);
+  stroke-width: 2px;
+  vector-effect: non-scaling-stroke;
+  cursor: grab;
+}
+.pick-line .shown {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.75);
+  stroke-width: 1.5px;
+  vector-effect: non-scaling-stroke;
+}
+.pick-line .hit {
+  fill: none;
+  stroke: transparent;
+  cursor: pointer;
+}
+.pick-line:hover .shown,
+.pick-line.on .shown {
+  stroke: #ffd23f;
+  stroke-width: 4px;
+}
+.lead-path {
+  fill: none;
+  stroke-linecap: round;
+}
+.lead-path,
+.cut-preview {
+  stroke: #ffd23f;
+  stroke-width: 3px;
+  vector-effect: non-scaling-stroke;
+}
+.small-text {
+  font-size: 12px;
+  margin: 4px 0;
+  line-height: 1.4;
+}
+.hinge-row,
+.break-row,
+.section-card {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+  padding: 6px 9px;
+  margin: 6px 0;
+  font-size: 13px;
+}
+.hinge-row {
+  border-left: 3px solid var(--warn);
+}
+.hinge-row > button {
+  width: 100%;
+  justify-content: center;
+  margin-top: 5px;
+}
+.break-row .right {
+  float: right;
+}
+.break-row.sel,
+.section-card.sel {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.break-row.bad-row {
+  border-left: 3px solid var(--bad);
+}
+.break-tools {
+  margin-top: 8px;
+}
+.section-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.section-head .fold-head {
+  width: auto;
+}
+.section-head input {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  padding: 2px 4px;
+  background: none;
+}
+.section-head input:hover,
+.section-head input:focus {
+  border-color: var(--line);
+}
+.section-detail {
+  border-top: 1px solid var(--line);
+  margin-top: 6px;
+  padding-top: 4px;
+}
+.section-glass {
+  padding: 3px 0;
+}
+.section-glass i {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+  border: 1px solid rgba(0, 0, 0, 0.25);
+  vertical-align: -1px;
+}
+
 /* ---- sheet layout ---- */
 .muted {
   color: var(--ink-2);

@@ -1,6 +1,8 @@
 import { Section } from './Section'
+import { useSectionPrint } from './SectionPrint'
+import { inTurn, sectionPrint, type SectionPrint } from '../print/sections'
 import { NextStep } from './NextStep'
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   assemblyPages,
   defaultPageSpec,
@@ -89,30 +91,35 @@ function PaperSelect({ value, onChange, label, oneSheet }: { value: PaperChoice;
 /** Arrangements already worked out, so coming back to Print or changing a label is instant. */
 const packings = new WeakMap<CuttingPiece[], Map<string, PackedTemplates>>()
 
-/** Arrange the templates a little at a time, so a window of hundreds of pieces doesn't freeze the page. Null until done. */
-function usePacking(cutting: CuttingPiece[], spec: PageSpec, wanted: boolean): PackedTemplates | null {
+/** Arrange the templates a little at a time, so a window of hundreds of pieces doesn't freeze the page: one arrangement for each set of pieces, null until all are done. */
+function usePacking(sets: CuttingPiece[][], spec: PageSpec, wanted: boolean): PackedTemplates[] | null {
   const key = [spec.width, spec.height, spec.margin, spec.compact, spec.roll].join()
-  const done = packings.get(cutting)?.get(key) ?? null
+  const done = sets.map((c) => packings.get(c)?.get(key))
   const [, redraw] = useState(0)
   useEffect(() => {
-    if (!wanted || packings.get(cutting)?.has(key)) return
-    const steps = packTemplates(cutting, spec)
+    if (!wanted) return
+    let steps: ReturnType<typeof packTemplates> | null = null
+    let at: CuttingPiece[] | undefined
     let timer = 0
     const work = () => {
       const until = performance.now() + 25
       while (performance.now() < until) {
+        if (!steps) {
+          at = sets.find((c) => !packings.get(c)?.has(key))
+          if (!at) return redraw((n) => n + 1)
+          steps = packTemplates(at, spec)
+        }
         const r = steps.next()
         if (!r.done) continue
-        packings.set(cutting, (packings.get(cutting) ?? new Map<string, PackedTemplates>()).set(key, r.value))
-        redraw((n) => n + 1)
-        return
+        packings.set(at!, (packings.get(at!) ?? new Map<string, PackedTemplates>()).set(key, r.value))
+        steps = null
       }
       timer = window.setTimeout(work)
     }
-    timer = window.setTimeout(work)
+    if (sets.some((c) => !packings.get(c)?.has(key))) timer = window.setTimeout(work)
     return () => clearTimeout(timer)
-  }, [cutting, key, wanted]) // eslint-disable-line react-hooks/exhaustive-deps
-  return done
+  }, [sets, key, wanted]) // eslint-disable-line react-hooks/exhaustive-deps
+  return done.every((d) => !!d) ? (done as PackedTemplates[]) : null
 }
 
 export function PrintMode() {
@@ -144,38 +151,60 @@ export function PrintMode() {
   const templatePaper = homePaper(templatesOn)
   const templateRoll = templatePaper ? 0 : rollOf(templatesOn)
   const templateSpec = useMemo(() => ({ ...(templatePaper ? templatePageSpec(templatePaper) : rollTemplateSpec(templateRoll)), overlap }), [templatePaper, templateRoll, overlap])
-  const src: PrintSource = useMemo(
+  const whole: PrintSource = useMemo(
     () => ({ width: project.width, height: project.height, outline: project.shape && project.shape.kind !== 'rect' ? panelOf(project.width, project.height, project.shape).lines : undefined, lines: [...panelOf(project.width, project.height, project.shape).folds, ...project.lines], pieces, cutting, assigned, library, leadWidth: leadWidth(project.seams.method), seamTags: project.shape?.object && seamLetters ? seamTags(project.shape.object, 0.3) : undefined }),
     [project.width, project.height, project.shape, project.lines, project.seams.method, pieces, cutting, assigned, library, seamLetters],
   )
+  const parts = useSectionPrint(whole)
+  const src = parts.src
   const o = useMemo(() => ({ tint, glassNames, grain }), [tint, glassNames, grain])
-  const pattern: Drawing = useMemo(() => patternDrawing(src, o), [src, o])
-  const oneSheet = fitsOneSheet(pattern)
+  const pattern: Drawing = useMemo(() => parts.mark(patternDrawing(src, o)), [parts, src, o])
+  const drawings = useMemo(() => parts.sections?.map((s) => patternDrawing(s.src, o)) ?? [pattern], [parts, pattern, o])
+  const oneSheet = drawings.every(fitsOneSheet)
   const onSheet = patternOn === 'sheet' && oneSheet
   const patternRoll = patternPaper || patternOn === 'sheet' ? 0 : rollOf(patternOn)
-  const patternPages: Page[] = useMemo(() => {
-    if (!withPattern) return []
-    const name = `${project.name} – pattern`
-    if (onSheet) return [oneSheetPage(pattern, name)]
-    if (patternPaper) return tiledPages(pattern, { ...defaultPageSpec(patternPaper), overlap }, name)
-    return stripPages(pattern, patternRoll || ROLL_WIDTHS[1], name, overlap)
-  }, [withPattern, pattern, project.name, onSheet, patternPaper, patternRoll, overlap])
-  const packed = usePacking(cutting, templateSpec, withTemplates)
+  const layPattern = useCallback(
+    (d: Drawing, name: string): Page[] => {
+      if (onSheet) return [oneSheetPage(d, name)]
+      if (patternPaper) return tiledPages(d, { ...defaultPageSpec(patternPaper), overlap }, name)
+      return stripPages(d, patternRoll || ROLL_WIDTHS[1], name, overlap)
+    },
+    [onSheet, patternPaper, patternRoll, overlap],
+  )
+  const cuttings = useMemo(() => parts.sections?.map((s) => s.src.cutting) ?? [cutting], [parts, cutting])
+  const packed = usePacking(cuttings, templateSpec, withTemplates)
   const arranging = withTemplates && !packed
-  const cutPages: Page[] = useMemo(() => (withTemplates && packed ? templatePages(src, o, templateSpec, packed) : []), [withTemplates, packed, src, o, templateSpec])
+  // the build and assembly sheets always go on home paper
+  const benchPaper = templatePaper ?? patternPaper ?? PAPERS[0]
+  const bySection: SectionPrint[] | null = useMemo(
+    () =>
+      parts.sections?.map((s, i) =>
+        sectionPrint(s, o, defaultPageSpec(benchPaper), project.name, project.seams.method, { pattern: withPattern, templates: withTemplates && !!packed }, { pattern: layPattern, templates: templateSpec, packed: packed?.[i] }),
+      ) ?? null,
+    [parts, o, benchPaper, project.name, project.seams.method, withPattern, withTemplates, packed, layPattern, templateSpec],
+  )
+  const patternPages: Page[] = useMemo(
+    () => (bySection ? bySection.flatMap((s) => s.pattern) : withPattern ? layPattern(pattern, `${project.name} – pattern`) : []),
+    [bySection, withPattern, layPattern, pattern, project.name],
+  )
+  const cutPages: Page[] = useMemo(
+    () => (bySection ? bySection.flatMap((s) => s.templates) : withTemplates && packed ? templatePages(src, o, templateSpec, packed[0]) : []),
+    [bySection, withTemplates, packed, src, o, templateSpec],
+  )
   const benchPages: Page[] = useMemo(() => {
+    if (bySection) return bySection.flatMap((s) => s.build)
     if (!object || !withAssembly) return []
     const tot = jointTotals(object)
     const seams = objectJoints(object)
       .filter((j) => j.kind === 'seam')
       .map((j) => ({ label: j.label!, a: object.faces[j.a].name, b: object.faces[j.b!].name, length: j.length, angle: j.angle }))
-    const spec = defaultPageSpec(templatePaper ?? patternPaper ?? PAPERS[0])
-    return assemblyPages({ name: project.name, panels: object.faces.length, joints: tot.joints, jointLength: tot.jointLength, angles: angleGroups(object), seams }, spec, (v) => fmtIn(v, 16))
-  }, [object, withAssembly, project.name, templatePaper, patternPaper])
-  const pages = useMemo(() => [...patternPages, ...cutPages, ...benchPages], [patternPages, cutPages, benchPages])
+    return assemblyPages({ name: project.name, panels: object.faces.length, joints: tot.joints, jointLength: tot.jointLength, angles: angleGroups(object), seams }, defaultPageSpec(benchPaper), (v) => fmtIn(v, 16))
+  }, [bySection, object, withAssembly, project.name, benchPaper])
+  const pages = useMemo(() => (bySection ? inTurn(bySection) : [...patternPages, ...cutPages, ...benchPages]), [bySection, patternPages, cutPages, benchPages])
   // different papers go to different printers, so they are separate files
   const apart = withPattern && (withTemplates || benchPages.length > 0) && patternOn !== templatesOn
-  const homePages = [...(patternPaper ? patternPages : []), ...(templatePaper ? cutPages : []), ...benchPages]
+  const large = new Set([...(patternPaper ? [] : patternPages), ...(templatePaper ? [] : cutPages)])
+  const homePages = pages.filter((p) => !large.has(p))
 
   const print = () => {
     const root = document.createElement('div')
@@ -201,16 +230,16 @@ export function PrintMode() {
     setBusy(true)
     try {
       const doc = await makePdf(which)
-      download(`${safeName(project.name)}${suffix}.pdf`, doc.output('blob'))
+      download(`${safeName(project.name + parts.suffix)}${suffix}.pdf`, doc.output('blob'))
     } catch (e) {
       window.dispatchEvent(new CustomEvent('gs-toast', { detail: (e as Error).message }))
     } finally {
       setBusy(false)
     }
   }
-  const svgPattern = () => download(`${safeName(project.name)}-pattern.svg`, new Blob([toSvg(pattern, { background: true })], { type: 'image/svg+xml' }))
+  const svgPattern = () => download(`${safeName(project.name + parts.suffix)}-pattern.svg`, new Blob([toSvg(pattern, { background: true })], { type: 'image/svg+xml' }))
   const svgTemplates = () => {
-    const tp = templatePages(src, o, templateSpec, packed ?? undefined)
+    const tp = templatePages(src, o, templateSpec, cuttings[0] === src.cutting ? packed?.[0] : undefined)
     const gap = 0.5
     const h = tp.reduce((t, p) => t + p.height, 0) + gap * Math.max(0, tp.length - 1)
     let y = 0
@@ -222,7 +251,7 @@ export function PrintMode() {
       })
       .join('')
     const w = Math.max(...tp.map((p) => p.width), 1)
-    download(`${safeName(project.name)}-templates.svg`, new Blob([`<svg xmlns="http://www.w3.org/2000/svg" width="${w}in" height="${h}in" viewBox="0 0 ${w} ${h}"><rect width="${w}" height="${h}" fill="#fff"/>${body}</svg>`], { type: 'image/svg+xml' }))
+    download(`${safeName(project.name + parts.suffix)}-templates.svg`, new Blob([`<svg xmlns="http://www.w3.org/2000/svg" width="${w}in" height="${h}in" viewBox="0 0 ${w} ${h}"><rect width="${w}" height="${h}" fill="#fff"/>${body}</svg>`], { type: 'image/svg+xml' }))
   }
 
   const sheet = oneSheetSize(pattern)
@@ -258,8 +287,8 @@ export function PrintMode() {
                 <>
                   {pages.length} page{pages.length === 1 ? '' : 's'}
                   {(() => {
-                    const parts = [withPattern && `${patternPages.length} pattern`, withTemplates && `${cutPages.length} templates`, benchPages.length > 0 && `${benchPages.length} assembly`].filter(Boolean)
-                    return parts.length > 1 ? ` (${parts.join(', ')})` : ''
+                    const kinds = [withPattern && `${patternPages.length} pattern`, withTemplates && `${cutPages.length} templates`, benchPages.length > 0 && `${benchPages.length} ${bySection ? `build sheet${benchPages.length === 1 ? '' : 's'}` : 'assembly'}`].filter(Boolean)
+                    return kinds.length > 1 ? ` (${kinds.join(', ')})` : ''
                   })()}
                 </>
               )}
@@ -275,8 +304,8 @@ export function PrintMode() {
               <button className={hosted || !homePages.length ? 'primary wide' : 'wide'} disabled={busy} onClick={() => pdf(patternPages, '-pattern')}>
                 {busy ? 'Making PDF…' : 'Download pattern PDF'}
               </button>
-              <button className="wide" disabled={busy || arranging} onClick={() => pdf([...cutPages, ...benchPages], withTemplates ? '-templates' : '-assembly')}>
-                {withTemplates ? 'Download templates PDF' : 'Download assembly PDF'}
+              <button className="wide" disabled={busy || arranging} onClick={() => pdf([...cutPages, ...benchPages], withTemplates ? '-templates' : bySection ? '-build-sheets' : '-assembly')}>
+                {withTemplates ? 'Download templates PDF' : bySection ? 'Download build sheets PDF' : 'Download assembly PDF'}
               </button>
             </>
           ) : (
@@ -308,6 +337,7 @@ export function PrintMode() {
         </section>
         <section>
           <h3>Include</h3>
+          {parts.picker}
           <label className="row">
             <input type="checkbox" checked={withPattern} onChange={(e) => setWithPattern(e.target.checked)} />
             <span>Full-size pattern</span>

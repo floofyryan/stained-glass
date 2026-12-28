@@ -5,13 +5,15 @@
  * problems, none of a new kind, no open lead, and no piece without its glass.
  */
 import { grainAngleOf } from '../model/glass'
-import type { CheckSettings, GlassSheet, LayoutSettings, LeadLine, PanelShape, PieceAssignment, SeamSettings } from '../model/types'
+import type { Bar, SectionBreak, CheckSettings, GlassSheet, LayoutSettings, LeadLine, PanelShape, PieceAssignment, SeamSettings } from '../model/types'
 import { checkPieces, checkStructure, type Issue, type IssueKind } from './checks'
 import { nearestOnEdge, panelOf, type Panel } from './outline'
 import { bbox, pointInShape } from './polygon'
 import { assignmentsByPiece, detectPieces, type DetectResult, type Piece } from './regions'
+import { findSections, markBreakEdges, type Sections } from './sections'
 import { cuttingPieces } from './seams'
 import type { Symmetry } from './shapes'
+import type { Edge } from './structure'
 
 /** Everything about a project that a fix needs, besides its lines and glass. */
 export type FixContext = {
@@ -24,6 +26,9 @@ export type FixContext = {
   library: GlassSheet[]
   /** null when symmetry is off */
   symmetry: Symmetry | null
+  /** reinforcing bars, and breaks between sections built on their own */
+  bars?: Bar[]
+  breaks?: SectionBreak[]
   id: () => string
 }
 
@@ -38,6 +43,8 @@ export type Inspection = {
   issues: Map<string, Issue[]>
   /** hinge lines and points */
   structural: number
+  /** null when the panel is built in one */
+  sections: Sections | null
 }
 
 /** The same piece has the same key before and after a change (its id and number may differ). */
@@ -50,11 +57,11 @@ function detectIn(ctx: FixContext, panel: Panel, lines: LeadLine[]): DetectResul
   return detectPieces(ctx.width, ctx.height, panel.folds.length ? [...panel.folds, ...lines] : lines, panel.rect ? {} : { outline: panel.lines })
 }
 
-function check(ctx: FixContext, pieces: Piece[], assigned: Map<string, PieceAssignment>): Map<string, Issue[]> {
+function check(ctx: FixContext, pieces: Piece[], assigned: Map<string, PieceAssignment>, cuts: Edge[]): Map<string, Issue[]> {
   const lib = new Map(ctx.library.map((g) => [g.id, g]))
   const found = checkPieces({
     pieces,
-    cutting: cuttingPieces(pieces, ctx.seams),
+    cutting: cuttingPieces(markBreakEdges(pieces, cuts), ctx.seams),
     assigned,
     library: ctx.library,
     settings: ctx.checks,
@@ -69,14 +76,25 @@ function check(ctx: FixContext, pieces: Piece[], assigned: Map<string, PieceAssi
   return out
 }
 
-const structuralIn = (ctx: FixContext, panel: Panel, lines: LeadLine[], graph: DetectResult['graph']) =>
-  checkStructure(ctx.width, ctx.height, lines, graph, ctx.checks, panel.rect ? undefined : (p) => nearestOnEdge(panel, p).d < 0.02).length
+const sectionsIn = (ctx: FixContext, panel: Panel, lines: LeadLine[], pieces: Piece[]) => (ctx.breaks?.length ? findSections(panel, lines, pieces, ctx.breaks, []) : null)
+
+/** A change may not undo a section break: the panel still divides the same way, along lead that is all still there. */
+function keepsSections(ctx: FixContext, before: Sections | null, after: Sections | null, lines: LeadLine[]): boolean {
+  if (!before || !after) return true
+  const ids = new Set(lines.map((l) => l.id))
+  return after.sections.length === before.sections.length && after.problems.length <= before.problems.length && ctx.breaks!.every((b) => b.lines.every((id) => ids.has(id)))
+}
+
+const structuralIn = (ctx: FixContext, panel: Panel, lines: LeadLine[], graph: DetectResult['graph'], cuts: Edge[]) =>
+  checkStructure(ctx.width, ctx.height, lines, graph, ctx.checks, panel.rect ? undefined : (p) => nearestOnEdge(panel, p).d < 0.02, { bars: ctx.bars ?? [], cuts, lead: graph.edges.map(([u, v]) => [graph.verts[u], graph.verts[v]]) }).length
 
 export function inspect(ctx: FixContext, design: Design): Inspection {
   const panel = panelOf(ctx.width, ctx.height, ctx.shape)
   const det = detectIn(ctx, panel, design.lines)
   const assigned = assignmentsByPiece(det.pieces, design.assignments)
-  return { design, panel, det, assigned, issues: check(ctx, det.pieces, assigned), structural: structuralIn(ctx, panel, design.lines, det.graph) }
+  const sections = sectionsIn(ctx, panel, design.lines, det.pieces)
+  const cuts = sections?.cuts ?? []
+  return { design, panel, det, assigned, issues: check(ctx, det.pieces, assigned, cuts), structural: structuralIn(ctx, panel, design.lines, det.graph, cuts), sections }
 }
 
 const total = (pieces: Piece[]) => pieces.reduce((t, p) => t + p.area, 0)
@@ -166,7 +184,10 @@ export function tryLines(ctx: FixContext, before: Inspection, lines: LeadLine[],
   for (const [n, o] of same) if (assigned.get(n.id)?.glassId !== glassOf(o)?.glassId) return null
 
   // problems: fewer in all, and no more of any one kind
-  const issues = check(ctx, now, assigned)
+  const sections = sectionsIn(ctx, panel, lines, det.pieces)
+  if (!keepsSections(ctx, before.sections, sections, lines)) return null
+  const cuts = sections?.cuts ?? []
+  const issues = check(ctx, now, assigned, cuts)
   const count = (ps: Piece[], of: Map<string, Issue[]>) => {
     const m = new Map<IssueKind, number>()
     for (const p of ps) for (const i of of.get(p.id) ?? []) m.set(i.kind, (m.get(i.kind) ?? 0) + 1)
@@ -177,7 +198,7 @@ export function tryLines(ctx: FixContext, before: Inspection, lines: LeadLine[],
   const sum = (m: Map<IssueKind, number>) => [...m.values()].reduce((t, v) => t + v, 0)
   if (sum(b) >= sum(a)) return null
   for (const [k, v] of b) if (v > (a.get(k) ?? 0)) return null
-  const structural = structuralIn(ctx, panel, lines, det.graph)
+  const structural = structuralIn(ctx, panel, lines, det.graph, cuts)
   if (structural > before.structural) return null
   for (const [n, o] of same) issues.set(n.id, (before.issues.get(o.id) ?? []).map((i) => ({ ...i, pieceId: n.id, number: n.number })))
 
@@ -188,5 +209,5 @@ export function tryLines(ctx: FixContext, before: Inspection, lines: LeadLine[],
     const nu = assigned.get(home.get(o)!.id)
     return nu?.glassId !== old.glassId || nu?.grainAngle !== old.grainAngle
   })
-  return { after: { design: { lines, assignments }, panel, det, assigned, issues, structural }, was, now, recoloured }
+  return { after: { design: { lines, assignments }, panel, det, assigned, issues, structural, sections }, was, now, recoloured }
 }

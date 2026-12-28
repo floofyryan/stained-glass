@@ -37,16 +37,34 @@ export function usePieces() {
 
 import { checkPieces, checkStructure, type Issue } from '../geometry/checks'
 import { cuttingPieces, type CuttingPiece } from '../geometry/seams'
+import { findSections, markBreakEdges, NO_BREAKS, NO_NAMES, type Sections } from '../geometry/sections'
+import { NO_BARS, type Edge } from '../geometry/structure'
 import { grainAngleOf, withLargestSizes } from '../model/glass'
-import type { CheckSettings, GlassSheet, LayoutSettings, LeadLine, PieceAssignment, SeamSettings } from '../model/types'
+import type { Bar, SectionBreak, SectionName, CheckSettings, GlassSheet, LayoutSettings, LeadLine, PieceAssignment, SeamSettings } from '../model/types'
 import type { Piece } from '../geometry/regions'
 
-const cuttingMemo = memoLast((pieces: Piece[], seams: SeamSettings) => cuttingPieces(pieces, seams))
+const sectionsMemo = memoLast((w: number, h: number, shape: PanelShape | undefined, lines: LeadLine[], pieces: Piece[], breaks: SectionBreak[], names: SectionName[]) => findSections(panelOf(w, h, shape), lines, pieces, breaks, names))
+
+/** The panel's sections (one, when it has no breaks). 3D objects are never split. */
+export function useSections(): Sections {
+  const { pieces } = usePieces()
+  const p = useStore((s) => s.project)
+  const flat = !p.shape?.object
+  return sectionsMemo(p.width, p.height, p.shape, p.lines, pieces, (flat && p.breaks) || NO_BREAKS, (flat && p.sectionNames) || NO_NAMES)
+}
+
+/** The reinforcing bars. 3D objects have none. */
+export function useBars(): Bar[] {
+  return useStore((s) => (!s.project.shape?.object && s.project.bars) || NO_BARS)
+}
+
+const cuttingMemo = memoLast((pieces: Piece[], seams: SeamSettings, cuts: Edge[]) => cuttingPieces(markBreakEdges(pieces, cuts), seams))
 
 export function useCutting(): CuttingPiece[] {
   const { pieces } = usePieces()
   const seams = useStore((s) => s.project.seams)
-  return cuttingMemo(pieces, seams)
+  const { cuts } = useSections()
+  return cuttingMemo(pieces, seams, cuts)
 }
 
 export const grainFn = (assigned: Map<string, PieceAssignment>, library: GlassSheet[]) => {
@@ -62,11 +80,18 @@ const issuesMemo = memoLast(
   (pieces: Piece[], cutting: CuttingPiece[], assigned: Map<string, PieceAssignment>, library: GlassSheet[], settings: CheckSettings, layout: LayoutSettings): Issue[] =>
     checkPieces({ pieces, cutting, assigned, library: withLargestSizes(library), settings, layout, grainOf: grainFn(assigned, library) }),
 )
-const structureMemo = memoLast((w: number, h: number, lines: LeadLine[], graph: DetectResult['graph'], settings: CheckSettings, shape?: PanelShape) => {
+const structureMemo = memoLast((w: number, h: number, lines: LeadLine[], graph: DetectResult['graph'], settings: CheckSettings, shape: PanelShape | undefined, bars: Bar[], cuts: Edge[]) => {
   const panel = panelOf(w, h, shape)
-  return checkStructure(w, h, lines, graph, settings, panel.rect ? undefined : (p) => nearestOnEdge(panel, p).d < 0.02)
+  return checkStructure(w, h, lines, graph, settings, panel.rect ? undefined : (p) => nearestOnEdge(panel, p).d < 0.02, { bars, cuts, lead: graph.edges.map(([u, v]) => [graph.verts[u], graph.verts[v]]) })
 })
 const allMemo = memoLast((a: Issue[], b: Issue[]) => [...b, ...a])
+
+/** Hinge lines and points, after bars and section breaks. */
+export function useStructureIssues(): Issue[] {
+  const { graph } = usePieces()
+  const project = useStore((s) => s.project)
+  return structureMemo(project.width, project.height, project.lines, graph, project.checks, project.shape, useBars(), useSections().cuts)
+}
 
 export function useIssues(): Issue[] {
   const { pieces, assigned } = usePieces()
@@ -74,9 +99,7 @@ export function useIssues(): Issue[] {
   const library = useStore((s) => s.library)
   const settings = useStore((s) => s.project.checks)
   const layout = useStore((s) => s.project.layout)
-  const { graph } = usePieces()
-  const project = useStore((s) => s.project)
-  const structural = structureMemo(project.width, project.height, project.lines, graph, settings, project.shape)
+  const structural = useStructureIssues()
   return allMemo(issuesMemo(pieces, cutting, assigned, library, settings, layout), structural)
 }
 

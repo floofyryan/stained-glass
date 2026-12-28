@@ -183,6 +183,18 @@ reinforcing bars.
     you accept it. With symmetry on, all these fixes repeat at every match.
 - **Seams**: copper foil or lead came. Cutting pieces shrink for the seam while
   the finished panel keeps its size.
+  - **Size and weight** (flat panels): a rough weight for the panel, and a warning
+    when it is over the size or weight limits you set. This is a rule of thumb,
+    not an engineering check.
+  - **Sections**: break a large panel into parts built one at a time, along lead
+    that is already there (pick a line and the app follows the lead to the edges)
+    or with a new straight line across or down. Pieces a new line cuts keep their
+    glass. Each section has a name, its pieces, the glass it needs, and its own
+    pages in Print (a build sheet, pattern and templates).
+  - **Reinforcing bars**: draw, move and delete them; they show on the design and
+    print on the pattern. A hinge line is no longer flagged when a bar runs along
+    it, when a bar crosses it and is fixed to lead on both sides, or when it is a
+    section break. Each section is checked as a panel of its own.
 - **Sheets**: lays the pieces out on your actual sheets, following the grain, with
   cutting room. Shows what glass you're short of. "Record cut" updates your library
   and saves usable scraps. The layout is worked out in the background, one glass
