@@ -1,3 +1,4 @@
+import { disconnectSelection } from './store/joints'
 import { LayoutMode } from './ui/LayoutMode'
 import { PrintMode } from './ui/PrintMode'
 import { ProjectsDialog } from './ui/ProjectsDialog'
@@ -120,6 +121,7 @@ function useShortcuts() {
       if (st.mode === 'draw') {
         const tool = TOOLS.find((x) => x.key.toLowerCase() === k)
         if (tool) st.set({ tool: tool.id })
+        if (k === 'u' && !e.altKey) disconnectSelection()
       }
       if (k === 'f') window.dispatchEvent(new Event('gs-fit'))
       if (k === '=' || k === '+') window.dispatchEvent(new CustomEvent('gs-zoom', { detail: 1.25 }))

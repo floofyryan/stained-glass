@@ -17,6 +17,7 @@ import { applyBorder, applyObject, applyShape } from '../store/features'
 import { useMemo, useState } from 'react'
 import { takeFiles } from './dropIn'
 import { OpenLead } from './OpenLead'
+import { disconnectOffer, disconnectSelection } from '../store/joints'
 
 const lineLength = (l: LeadLine) => {
   const pts = flattenLine(l)
@@ -96,6 +97,8 @@ export function DrawPanel() {
   const sel = project.lines.filter((l) => selection.includes(l.id))
   const one = sel.length === 1 ? sel[0] : null
 
+  const apart = useMemo(() => disconnectOffer(project, selection), [project, selection])
+
   const toggleCurve = (l: LeadLine) => {
     update((p) => ({
       ...p,
@@ -136,10 +139,18 @@ export function DrawPanel() {
       {sel.length > 1 && (
         <section>
           <h3>{sel.length} lines selected</h3>
-          <p className="hint">Drag any selected line to move them together. Shift-click adds or removes lines.</p>
+          <p className="hint">Drag any selected line to move them together; lines that touch them stretch to follow. Shift-click adds or removes lines.</p>
           <button className="danger" onClick={() => deleteLines(selection)}>
             Delete
           </button>
+        </section>
+      )}
+      {apart && (
+        <section>
+          <button onClick={disconnectSelection} title="Opens the joint a little, so each end can be dragged by itself (U)">
+            {apart.joint ? 'Disconnect this joint' : sel.length === 1 ? 'Disconnect from other lines' : 'Disconnect from the rest'}
+          </button>
+          <p className="hint">Or hold Alt and drag {apart.joint ? 'the way one of the lines runs, to pull just that one out' : 'to pull it away'}. Drag an end back onto a line to join it again.</p>
         </section>
       )}
       {sel.length > 0 && symmetry.mode !== 'off' && (

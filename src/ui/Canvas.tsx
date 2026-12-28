@@ -1,7 +1,8 @@
 import { outlinePath, panelOf } from '../geometry/outline'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { isCurve, lineToSvgPath, nearestOnLine, quadControlThrough, quadToCubic } from '../geometry/bezier'
-import { pieceAt } from '../geometry/regions'
+import { detectPieces, pieceAt, type Piece } from '../geometry/regions'
+import { dragJoint, dragLines, endTowards, keepGlass, networkOf, pullEnd, restingOn, type Network } from '../geometry/joints'
 import { faceAt } from '../geometry/object3d'
 import { StructureHint, StructureLayer } from './StructureLayer'
 import { ObjectNetLayer } from './ObjectNetLayer'
@@ -21,10 +22,10 @@ type Draft = { kind: 'line' | 'curve'; p0: Pt; p1?: Pt } | null
 
 type Drag =
   | { type: 'pan'; start: Pt; pan: Pt }
-  | { type: 'endpoint'; refs: { id: string; end: 'p0' | 'p1' }[]; origin: Pt; moved: boolean }
+  | { type: 'endpoint'; net: Network; joint: number; pieces: Piece[]; /** the line to pull out with Alt */ one: { id: string; end: 'p0' | 'p1' } | null; moved: boolean }
   | { type: 'control'; id: string; which: 'c1' | 'c2'; anchor: Pt; partners: { id: string; which: 'c1' | 'c2'; len: number }[] }
   | { type: 'pen'; snapKind: SnapResult['kind']; closing: boolean }
-  | { type: 'line'; ids: string[]; start: Pt; origs: Map<string, LeadLine>; moved: boolean }
+  | { type: 'line'; ids: string[]; start: Pt; net: Network; pieces: Piece[]; moved: boolean }
   | { type: 'image'; id: string; start: Pt; orig: Pt; moved: boolean }
   | { type: 'image-resize'; id: string; anchor: Pt; aspect: number }
   | { type: 'shape'; start: Pt; alt: boolean; shift: boolean }
@@ -312,15 +313,14 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
             endHit = q
           }
         }
+      const net = () => networkOf(project.lines, [...panel.lines, ...panel.folds])
       if (endHit) {
-        const refs: { id: string; end: 'p0' | 'p1' }[] = []
-        for (const l of project.lines) {
-          if (dist(l.p0, endHit) < 1e-6) refs.push({ id: l.id, end: 'p0' })
-          if (dist(l.p1, endHit) < 1e-6) refs.push({ id: l.id, end: 'p1' })
-        }
+        const n = net()
+        const joint = n.joints.findIndex((j) => j.ends.some((r) => n.byId.get(r.id)![r.end] === endHit))
+        const refs = n.joints[joint].ends
         checkpoint({ label: refs.length > 1 ? 'Moved a joint' : 'Moved a line end', kind: 'move' })
-        drag.current = { type: 'endpoint', refs, origin: endHit, moved: false }
-        if (!e.shiftKey) set({ selection: [...new Set(refs.map((r) => r.id))] })
+        drag.current = { type: 'endpoint', net: n, joint, pieces, one: (selection.length === 1 && refs.find((r) => r.id === selection[0])) || null, moved: false }
+        if (!e.shiftKey && !(e.altKey && drag.current.one)) set({ selection: [...new Set(refs.map((r) => r.id))] })
         return
       }
       const l = hitLine(p)
@@ -332,7 +332,7 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
         checkpoint()
         // dragging a selected line moves the whole selection
         const ids = next.includes(l.id) ? next : [l.id]
-        drag.current = { type: 'line', ids, start: p, origs: new Map(project.lines.filter((x) => ids.includes(x.id)).map((x) => [x.id, x])), moved: false }
+        drag.current = { type: 'line', ids, start: p, net: net(), pieces, moved: false }
       } else set({ selection: [] })
       return
     }
@@ -412,31 +412,21 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
       return
     }
     if (d?.type === 'endpoint') {
-      const ids = new Set(d.refs.map((r) => r.id))
-      const s = doSnap(p, [d.origin], undefined, ids)
-      setSnap(s)
+      const origin = d.net.joints[d.joint].p
+      if (!d.moved && dist(p, origin) < 3 * px) return
       d.moved = true
-      update(
-        (pr) => ({
-          ...pr,
-          lines: pr.lines.map((l) => {
-            const refs = d.refs.filter((r) => r.id === l.id)
-            if (!refs.length) return l
-            const nl = { ...l }
-            for (const r of refs) {
-              const old = l[r.end]
-              nl[r.end] = s.p
-              // keep curve handles attached to their endpoint
-              if (isCurve(l)) {
-                const key = r.end === 'p0' ? 'c1' : 'c2'
-                nl[key] = add(l[key]!, sub(s.p, old))
-              }
-            }
-            return nl
-          }),
-        }),
-        false,
-      )
+      if (e.altKey) {
+        // one line comes out of the joint; the rest stay as they were
+        const one = (d.one ??= endTowards(d.net, d.joint, sub(p, origin)))
+        const s = doSnap(p, [origin], undefined, new Set([one.id]))
+        setSnap(s)
+        update((pr) => ({ ...pr, lines: pullEnd(d.net.lines, one.id, one.end, s.p) }), false)
+        return
+      }
+      const ids = d.net.joints[d.joint].ends.map((r) => r.id)
+      const s = doSnap(p, [origin], undefined, new Set([...ids, ...restingOn(d.net, ids)]))
+      setSnap(s)
+      update((pr) => ({ ...pr, lines: dragJoint(d.net, d.joint, s.p) }), false)
       return
     }
     if (d?.type === 'pen') {
@@ -470,23 +460,10 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
       const delta = sub(p, d.start)
       if (!d.moved && Math.hypot(delta.x, delta.y) < 3 * px) return
       d.moved = true
-      const mv = (q?: Pt) => (q ? add(q, delta) : undefined)
-      update(
-        (pr) => ({
-          ...pr,
-          lines: pr.lines.map((l) => {
-            const o = d.origs.get(l.id)
-            if (!o) return l
-            const nl: LeadLine = { id: l.id, p0: mv(o.p0)!, p1: mv(o.p1)! }
-            if (o.c1 && o.c2) {
-              nl.c1 = mv(o.c1)
-              nl.c2 = mv(o.c2)
-            }
-            return nl
-          }),
-        }),
-        false,
-      )
+      // Alt: only these lines, leaving everything they touch where it is
+      const mv = (q: Pt) => add(q, delta)
+      const alone = (l: LeadLine): LeadLine => (d.ids.includes(l.id) ? { ...l, p0: mv(l.p0), p1: mv(l.p1), ...(isCurve(l) ? { c1: mv(l.c1!), c2: mv(l.c2!) } : {}) } : l)
+      update((pr) => ({ ...pr, lines: e.altKey ? d.net.lines.map(alone) : dragLines(d.net, d.ids, delta) }), false)
       return
     }
     if (drawing && tool === 'pen') {
@@ -513,6 +490,11 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
       setSnap(null)
       return
     }
+    if ((d?.type === 'line' || d?.type === 'endpoint') && d.moved)
+      update((pr) => {
+        const now = detectPieces(W, H, panel.folds.length ? [...panel.folds, ...pr.lines] : pr.lines, panel.rect ? {} : { outline: panel.lines })
+        return { ...pr, assignments: keepGlass(pr.assignments, { pieces: d.pieces, lines: d.net.lines }, { pieces: now.pieces, lines: pr.lines }) }
+      }, false)
     // a drag becomes one timeline step (one that changed nothing is dropped)
     useStore.getState().commitPending()
     setSnap(null)
@@ -748,6 +730,7 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
           {toast}
         </div>
       )}
+      {drawing && tool === 'select' && selection.length > 0 && <div className="canvas-hint">Drag to move · Alt-drag to pull it free · U to disconnect</div>}
       {drawing && (tool === 'line' || tool === 'curve' || tool === 'pen' || tool === 'shape' || tool === 'image') && (
         <div className="canvas-hint">
           {tool === 'shape'

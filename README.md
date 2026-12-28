@@ -117,6 +117,10 @@ window that size needs building in sections with reinforcing bars.
 - **Draw**: set the panel size and draw straight lines, curves, and Bézier paths
   with the Pen tool (click for a corner, drag for a smooth point). Line ends
   snap together. Gaps and loose lines are highlighted.
+  - **Move lines**: drag a line, or a joint, with the Select tool. Lines that touch it
+    stretch to follow, ends slide along the edge, and pieces keep their glass.
+    Alt-drag pulls one line free; U (or *Disconnect*) opens a joint. Drag an end back
+    onto a line to join it again.
   - **Panel shapes**: rectangle, rounded corners, oval or circle, round arch,
     pointed (gothic) arch, or a polygon (4 sides = diamond, 6, 8…). Everything
     (pieces, snapping, symmetry, borders, checks, printing) follows the outline.
