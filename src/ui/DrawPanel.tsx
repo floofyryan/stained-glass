@@ -1,8 +1,8 @@
 import { moveStructure } from '../geometry/structure'
 import { insidePanel, loopFromLines, outlineLines, outlinePath, panelOf, shapeParams, SHAPE_LABELS } from '../geometry/outline'
 import type { PanelShape } from '../model/types'
-import { flattenLine, isCurve, quadToCubic, splitLine } from '../geometry/bezier'
-import { dist, lerp, perp, sub, norm, add, scale } from '../geometry/vec'
+import { flattenLine, isCurve } from '../geometry/bezier'
+import { dist } from '../geometry/vec'
 import type { LeadLine } from '../model/types'
 import { fmtIn } from '../model/units'
 import { usePieces } from '../store/analysis'
@@ -17,7 +17,7 @@ import { applyBorder, applyObject, applyShape } from '../store/features'
 import { useMemo, useState } from 'react'
 import { takeFiles } from './dropIn'
 import { OpenLead } from './OpenLead'
-import { disconnectOffer, disconnectSelection } from '../store/joints'
+import { deleteMatching, disconnectOffer, disconnectSelection, splitMatching, toggleCurveMatching } from '../store/joints'
 
 const lineLength = (l: LeadLine) => {
   const pts = flattenLine(l)
@@ -29,6 +29,13 @@ const lineLength = (l: LeadLine) => {
 /** Nothing drawn yet: the panel's size, symmetry and pictures are what you want first. */
 const useFresh = () => useStore((s) => s.project.lines.length === 0 && !(s.project.traces ?? []).length)
 
+/** What Disconnect would do to the selection, if anything. */
+function useApart() {
+  const project = useStore((s) => s.project)
+  const selection = useStore((s) => s.selection)
+  return useMemo(() => disconnectOffer(project, selection), [project, selection])
+}
+
 export function DrawPanel() {
   const fresh = useFresh()
   const project = useStore((s) => s.project)
@@ -36,7 +43,7 @@ export function DrawPanel() {
   const snapGrid = useStore((s) => s.snapGrid)
   const gridSize = useStore((s) => s.gridSize)
   const showNumbers = useStore((s) => s.showNumbers)
-  const { update, set, deleteLines } = useStore.getState()
+  const { update, set } = useStore.getState()
   const [scaleTo, setScaleTo] = useState<number | null>(null)
   const { pieces } = usePieces()
   const tool = useStore((s) => s.tool)
@@ -97,29 +104,7 @@ export function DrawPanel() {
   const sel = project.lines.filter((l) => selection.includes(l.id))
   const one = sel.length === 1 ? sel[0] : null
 
-  const apart = useMemo(() => disconnectOffer(project, selection), [project, selection])
-
-  const toggleCurve = (l: LeadLine) => {
-    update((p) => ({
-      ...p,
-      lines: p.lines.map((x) => {
-        if (x.id !== l.id) return x
-        if (isCurve(x)) return { id: x.id, p0: x.p0, p1: x.p1 }
-        const m = lerp(x.p0, x.p1, 0.5)
-        const off = scale(perp(norm(sub(x.p1, x.p0))), dist(x.p0, x.p1) * 0.2)
-        return { ...x, ...quadToCubic(x.p0, add(m, scale(off, 2)), x.p1) }
-      }),
-    }))
-  }
-
-  const split = (l: LeadLine) => {
-    const [a, b] = splitLine(l, 0.5, newLineId(), newLineId())
-    update((p) => ({
-      ...p,
-      lines: p.lines.flatMap((x) => (x.id === l.id ? [a, b] : [x])),
-    }))
-    set({ selection: [a.id, b.id] })
-  }
+  const apart = useApart()
 
   return (
     <div className="side-panel">
@@ -128,9 +113,9 @@ export function DrawPanel() {
           <h3>Selected {isCurve(one) ? 'curve' : 'line'}</h3>
           <p className="stat">Length {fmtIn(lineLength(one))}</p>
           <div className="row small">
-            <button onClick={() => toggleCurve(one)}>{isCurve(one) ? 'Make straight' : 'Make curve'}</button>
-            <button onClick={() => split(one)}>Split</button>
-            <button className="danger" onClick={() => deleteLines([one.id])}>
+            <button onClick={() => toggleCurveMatching(one.id)}>{isCurve(one) ? 'Make straight' : 'Make curve'}</button>
+            <button onClick={() => splitMatching(one.id)}>Split</button>
+            <button className="danger" onClick={() => deleteMatching([one.id])}>
               Delete
             </button>
           </div>
@@ -140,7 +125,7 @@ export function DrawPanel() {
         <section>
           <h3>{sel.length} lines selected</h3>
           <p className="hint">Drag any selected line to move them together; lines that touch them stretch to follow. Shift-click adds or removes lines.</p>
-          <button className="danger" onClick={() => deleteLines(selection)}>
+          <button className="danger" onClick={() => deleteMatching(selection)}>
             Delete
           </button>
         </section>
@@ -157,6 +142,7 @@ export function DrawPanel() {
         <section>
           <button onClick={() => mirrorSelection(sel)}>Copy selection with symmetry</button>
           <p className="hint">Adds the symmetric copies of the selected lines, as if you had just drawn them.</p>
+          <p className="hint">Symmetry is on, so any change here, Delete too, is made to matching lines as well.</p>
         </section>
       )}
 

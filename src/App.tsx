@@ -1,4 +1,4 @@
-import { disconnectSelection } from './store/joints'
+import { deleteMatching, disconnectSelection } from './store/joints'
 import { LayoutMode } from './ui/LayoutMode'
 import { PrintMode } from './ui/PrintMode'
 import { ProjectsDialog } from './ui/ProjectsDialog'
@@ -107,7 +107,7 @@ function useShortcuts() {
       }
       if (mod) return
       if ((e.key === 'Delete' || e.key === 'Backspace') && st.mode === 'draw') {
-        st.deleteLines(st.selection)
+        deleteMatching(st.selection)
         return
       }
       const k = e.key.toLowerCase()

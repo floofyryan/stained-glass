@@ -1,3 +1,4 @@
+import { deleteMatching } from '../../store/joints'
 import { useMemo, useRef } from 'react'
 import { panelOf } from '../../geometry/outline'
 import { usePieces } from '../../store/analysis'
@@ -27,7 +28,7 @@ export function useDesignTool(mode: DesignMode, onExit: () => void): ViewTool | 
       pieces: () => live.current.pieces.map((p) => ({ id: p.id, outer: p.outer, color: null })),
       paintColor: () => st().library.find((g) => g.id === st().activeGlass)?.color ?? null,
       onLine: (p0, p1) => st().addLines([{ id: newLineId(), p0, p1 }]),
-      onErase: (id) => st().deleteLines([id]),
+      onErase: (id) => deleteMatching([id]),
       onPaint: (id) => {
         const piece = live.current.pieces.find((p) => p.id === id)
         const g = st().activeGlass

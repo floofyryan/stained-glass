@@ -120,7 +120,8 @@ window that size needs building in sections with reinforcing bars.
   - **Move lines**: drag a line, or a joint, with the Select tool. Lines that touch it
     stretch to follow, ends slide along the edge, and pieces keep their glass.
     Alt-drag pulls one line free; U (or *Disconnect*) opens a joint. Drag an end back
-    onto a line to join it again. With symmetry on, matching lines do the same.
+    onto a line to join it again. With symmetry on, matching lines do the
+    same, and are split, curved and deleted together.
   - **Panel shapes**: rectangle, rounded corners, oval or circle, round arch,
     pointed (gothic) arch, or a polygon (4 sides = diamond, 6, 8…). Everything
     (pieces, snapping, symmetry, borders, checks, printing) follows the outline.
