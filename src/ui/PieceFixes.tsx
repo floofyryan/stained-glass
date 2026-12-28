@@ -1,5 +1,6 @@
 /** Fixes for problem pieces in the Check step: each shown on the panel first, then made with a click. */
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { withLargestSizes } from '../model/glass'
 import type { Issue } from '../geometry/checks'
 import { lineToSvgPath } from '../geometry/bezier'
 import { sameLimits, suggestedLimits, usualLimits, type SizeLimits } from '../geometry/limits'
@@ -28,7 +29,8 @@ function useInspection(): { ctx: FixContext; look: () => Inspection } {
   const seams = useStore((s) => s.project.seams)
   const lines = useStore((s) => s.project.lines)
   const assignments = useStore((s) => s.project.assignments)
-  const library = useStore((s) => s.library)
+  const owned = useStore((s) => s.library)
+  const library = useMemo(() => withLargestSizes(owned), [owned]) // as Check judges what fits
   const symmetry = useStore((s) => s.symmetry)
   const ctx = useMemo<FixContext>(
     () => ({ width, height, shape, checks, layout, seams, library, symmetry: symmetry.mode === 'off' ? null : symmetry, id: newLineId }),
