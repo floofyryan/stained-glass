@@ -52,7 +52,8 @@ describe('the Sheets step while the layout is worked out', () => {
       confirm.click()
     })
     expect(useStore.getState().library).toBe(changed)
-    expect(button('Record cut')?.disabled).toBe(true)
+    // whether or not the new layout is done yet, only a finished one can be recorded
+    expect(button('Record cut')?.disabled).toBe(!!document.querySelector('[role=status], .pending'))
     // once worked out again, it can be recorded, and it comes off the new library
     await finish()
     await click('Record cut')

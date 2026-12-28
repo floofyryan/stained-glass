@@ -3306,6 +3306,54 @@ kbd {
 .home-flat .hint {
   margin: 8px 0 0;
 }
+.window-dialog {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 20px;
+}
+.window-sizes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 4px 0 10px;
+}
+.window-sizes label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.window-preview {
+  width: 384px;
+  max-width: 100%;
+}
+.window-preview svg {
+  display: block;
+  margin: 0 auto;
+  max-width: 100%;
+  height: auto;
+  transition: opacity 0.15s;
+}
+.window-preview svg.faded {
+  opacity: 0.35;
+}
+.window-blank {
+  max-width: 100%;
+  border-radius: 6px;
+  background: var(--panel-2);
+}
+.window-status {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 58px;
+  margin-top: 10px;
+  font-size: 12.5px;
+}
+.window-status progress {
+  width: 100%;
+}
 .home-samples {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -3428,6 +3476,9 @@ kbd {
   .home-start,
   .home-samples {
     grid-template-columns: 1fr;
+  }
+  .window-dialog {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 .tab-tick {

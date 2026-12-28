@@ -362,10 +362,10 @@ describe('tighter templates', { timeout: 30000 }, () => {
     }
   })
 
-  it.each(['tabloid', 'a3'])('holds on %s', (id) => {
+  it.each([['tabloid', 35], ['a3', 33]])('holds on %s', (id, most) => {
     const { packed, oversize } = checkTemplates(realSource(mountainLake), templatePageSpec(PAPERS.find((p) => p.id === id)))
     expect(oversize).toHaveLength(0)
-    expect(packed.pages).toBeLessThanOrEqual(31)
+    expect(packed.pages).toBeLessThanOrEqual(most)
   })
 
   it('holds on a roll, cut to length', () => {

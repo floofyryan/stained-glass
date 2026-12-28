@@ -235,7 +235,9 @@ describe('fixing slivers', () => {
   for (const name of ['Sunrise', 'Tulip', 'Harbour', 'Prairie', 'Mountain Lake'])
     it(`${name}: every fix offered at much stricter limits keeps its promises`, () => {
       const { p, lib } = sample(name)
-      const ctx = sampleCtx(p, lib, { checks: { ...p.checks, minArea: 3, minWidth: 0.875 } })
+      // Mountain Lake's pieces are all over 5 sq in, so it takes a stricter limit to find any small
+      const strict = name === 'Mountain Lake' ? { minArea: 8, minWidth: 1.75 } : { minArea: 3, minWidth: 0.875 }
+      const ctx = sampleCtx(p, lib, { checks: { ...p.checks, ...strict } })
       const ins = inspect(ctx, p)
       const slivers = [...ins.issues.values()].flat().filter(isSliver)
       expect(slivers.length).toBeGreaterThan(0)

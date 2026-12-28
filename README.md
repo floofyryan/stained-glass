@@ -105,10 +105,14 @@ view and its button aren't shown in Model, Sheets or Print. The "adjust last
 operation" panel goes once you select something else (F9 brings it back).
 
 Six samples show how a design is put together: three small panels, a round
-suncatcher, a geometric prairie window, and *Mountain Lake*, a 6 × 4 ft window.
-Mountain Lake is cut from 12 × 12 in sheets, which are added to your library
-when you open it. A window that size needs building in sections with
-reinforcing bars.
+suncatcher, a geometric prairie window, and *Mountain Lake*, a very large window.
+Choosing Mountain Lake asks for your opening: 36 to 108 in each way, square or
+arched at the top (6 × 4 ft unless you change it). The picture is arranged afresh
+for the size, not stretched, so the pieces stay practical to cut, and it says so
+if a size leaves places the Check step will flag. The 12 × 12 in glass it needs
+is listed in your library as glass still to buy, and glass already there is left
+alone; the shopping list says how many sheets to get. A
+window that size needs building in sections with reinforcing bars.
 
 - **Draw**: set the panel size and draw straight lines, curves, and Bézier paths
   with the Pen tool (click for a corner, drag for a smooth point). Line ends
