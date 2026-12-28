@@ -3,10 +3,10 @@ import { area, closestOnPoly, convexHull, distToPolyBoundary, ensureOrientation,
 import type { Piece } from './regions'
 import type { CuttingPiece } from './seams'
 import { jointBraced, lineBraced, onCut, splitAtCuts, type Structure } from './structure'
-import { add, cross, dist, dot, norm, rotate, scale, sub } from './vec'
+import { add, closestOnSegment, cross, dist, dot, norm, rotate, scale, sub } from './vec'
 import polylabel from 'polylabel'
 
-export type IssueKind = 'hinge-line' | 'hinge-point' | 'tiny' | 'narrow' | 'thin' | 'inside-curve' | 'inside-corner' | 'sharp' | 'too-big' | 'island'
+export type IssueKind = 'hinge-line' | 'hinge-point' | 'tiny' | 'narrow' | 'thin' | 'inside-curve' | 'inside-corner' | 'sharp' | 'too-big' | 'island' | 'curl' | 'waist' | 'strip' | 'complex'
 
 export type Issue = {
   id: string
@@ -30,7 +30,11 @@ export const ISSUE_LABEL: Record<IssueKind, string> = {
   'inside-corner': 'Inside corner',
   sharp: 'Sharp point',
   'too-big': 'Too big for your glass',
-  island: 'Piece with an island',
+  island: 'Has a hole',
+  curl: 'Curls back on itself',
+  waist: 'Weak waist',
+  strip: 'Long curvy strip',
+  complex: 'Complicated outline',
   'hinge-line': 'Hinge line',
   'hinge-point': 'Hinge point',
 }
@@ -119,7 +123,7 @@ export function inscribedWidth(outer: Poly, holes: Poly[] = []): { width: number
 export type Neck = { a: Pt; b: Pt; width: number }
 
 /** Narrow necks: outline points close in space but far apart along the outline, joined through the piece. */
-export function findNecks(outer: Poly, holes: Poly[], minWidth: number, maxCount = 3): Neck[] {
+export function findNecks(outer: Poly, holes: Poly[], minWidth: number, maxCount = 3, /** also ask that both sides are this many times wider */ flare = 0): Neck[] {
   const rings = [outer, ...holes].map(ringOf)
   const spacing = Math.max(0.015, Math.min(0.06, minWidth / 6))
   type S = { p: Pt; ring: number; s: number }
@@ -176,7 +180,7 @@ export function findNecks(outer: Poly, holes: Poly[], minWidth: number, maxCount
       const r = rings[c.a.ring]
       const sides = [sideOf(r, c.a.s, c.b.s), sideOf(r, c.b.s, c.a.s)]
       const widths = sides.map((side) => (side.length >= 3 ? inscribedWidth(side).width : 0))
-      if (Math.min(...widths) < Math.max(1.6 * c.d, minWidth * 0.75)) continue
+      if (Math.min(...widths) < (flare ? flare * c.d : Math.max(1.6 * c.d, minWidth * 0.75))) continue
     }
     out.push({ a: c.a.p, b: c.b.p, width: c.d })
   }
@@ -243,6 +247,82 @@ export function findPockets(outerIn: Poly): Pocket[] {
   return out
 }
 
+export type Bend = {
+  /** degrees the outline turns inward, net */
+  turn: number
+  /** how much of that is in sharp corners rather than a curve */
+  corners: number
+  from: Pt
+  to: Pt
+  /** where half of the turn is done */
+  mid: Pt
+  /** straight into the glass from there */
+  into: Pt
+  /** how far it reaches from its opening */
+  depth: number
+  mouth: number
+  length: number
+}
+
+/**
+ * Stretches where the outline bends inward. Past a half turn the edge closes on
+ * itself, as inside a hook or round most of a circle, and the waste glass is
+ * trapped however wide the opening looks from outside.
+ */
+export function findBends(outerIn: Poly, minTurn: number, maxCount = 4): { bends: Bend[]; total: number } {
+  const all = ensureOrientation(outerIn, true)
+  // leave out specks, whose direction means nothing
+  const pts: Pt[] = []
+  for (const p of all) if (!pts.length || dist(p, pts[pts.length - 1]) > 0.004) pts.push(p)
+  const n = pts.length
+  if (n < 4) return { bends: [], total: 0 }
+  const inward = pts.map((p, i) => {
+    const a = sub(p, pts[(i + n - 1) % n])
+    const b = sub(pts[(i + 1) % n], p)
+    return (-Math.atan2(cross(a, b), dot(a, b)) * 180) / Math.PI
+  })
+  const total = inward.reduce((t, v) => t + Math.max(0, v), 0)
+  const bends: Bend[] = []
+  while (total >= minTurn && bends.length < maxCount) {
+    // the stretch with the largest net turn, going at most once round
+    let best = { turn: 0, from: 0, to: 0 }
+    let sum = 0
+    let start = 0
+    for (let k = 0; k < 2 * n; k++) {
+      if (sum <= 0 || k - start >= n) {
+        sum = 0
+        start = k
+      }
+      sum += inward[k % n]
+      if (sum > best.turn) best = { turn: sum, from: start, to: k }
+    }
+    if (best.turn < minTurn) break
+    const { from, to, turn } = best
+    let half = 0
+    let m = from
+    for (let k = from; k <= to; k++) {
+      half += inward[k % n]
+      if (half >= turn / 2) {
+        m = k
+        break
+      }
+    }
+    const [A, B, M] = [pts[from % n], pts[to % n], pts[m % n]]
+    const along = norm(sub(pts[(m + 1) % n], pts[(m + n - 1) % n]))
+    let length = 0
+    let depth = 0
+    let corners = 0
+    for (let k = from; k <= to; k++) {
+      if (inward[k % n] > 30) corners += inward[k % n]
+      if (k < to) length += dist(pts[k % n], pts[(k + 1) % n])
+      depth = Math.max(depth, closestOnSegment(pts[k % n], A, B).d)
+    }
+    bends.push({ turn, corners, from: A, to: B, mid: M, into: { x: -along.y, y: along.x }, depth, mouth: dist(A, B), length })
+    for (let k = from; k <= to; k++) inward[k % n] = -1e6
+  }
+  return { bends, total }
+}
+
 /** Can this outline be cut from a sheet? Returns the best fit or null. */
 export function fitsOnSheet(
   outline: Poly,
@@ -271,6 +351,37 @@ export function fitsOnSheet(
 }
 
 // ---------------------------------------------------------------------------
+
+/** degrees of inward turn: past a half turn the waste is trapped; past three quarters there's no way round it */
+const CURL = 200
+const TRAPPED = 270
+/** in: a waist wider than this is strong enough whatever is either side */
+const WAIST = 1.25
+
+/** Problems with the shape itself, which careful cutting won't get round, and how to redraw them. */
+export const REDESIGN: Partial<Record<IssueKind, string>> = {
+  island: 'Run lines from the hole to the edge on two sides, or move the inner shape so it touches the edge.',
+  curl: 'Open the curl out, or draw it as several short pieces with lines across it.',
+  'inside-curve': 'Make the curve shallower or its opening wider, or run a line from its deepest point.',
+  waist: 'Make the narrow part wider, or put a line across it.',
+  strip: 'Make it wider or straighter, or break it into short lengths.',
+  complex: 'Smooth out some of the bends, or split it into simpler pieces.',
+}
+
+export type Redesign = { pieceId: string; number: number; /** can't be cut at all as drawn */ must: boolean; kinds: IssueKind[] }
+
+/** Pieces whose shape should be redrawn, the impossible ones first. */
+export function redesigns(issues: Issue[]): Redesign[] {
+  const m = new Map<string, Redesign>()
+  for (const i of issues) {
+    if (!REDESIGN[i.kind]) continue
+    const r = m.get(i.pieceId) ?? { pieceId: i.pieceId, number: i.number, must: false, kinds: [] }
+    if (!r.kinds.includes(i.kind)) r.kinds.push(i.kind)
+    if (i.severity === 'error') r.must = true
+    m.set(i.pieceId, r)
+  }
+  return [...m.values()].sort((a, b) => +b.must - +a.must || a.number - b.number)
+}
 
 export type CheckInput = {
   pieces: Piece[]
@@ -307,7 +418,7 @@ export function checkPieces(input: CheckInput): Issue[] {
           best = [p, c.point]
         }
       }
-      push('island', 'error', `Piece ${piece.number} wraps all the way around another piece, so it can't be cut. Add a line from the inner piece to the edge.`, best ? best[0] : piece.label, best)
+      push('island', 'error', `Piece ${piece.number} wraps all the way around another piece, so it has a hole in it and can't be cut.`, best ? best[0] : piece.label, best)
     }
 
     // tiny / narrow
@@ -332,9 +443,19 @@ export function checkPieces(input: CheckInput): Issue[] {
     // inside curves and corners
     const ring = ringOf(outer)
     const per = perimeter(outer)
+    let awkward = false
+    // curls first: they say more than "deep" about the same place
+    const { bends, total: turning } = findBends(outer, 150)
+    const curls = bends.filter((b) => b.turn >= CURL && b.depth > 0.2 && b.corners < b.turn / 2)
+    for (const b of curls) {
+      awkward = true
+      push('curl', b.turn >= TRAPPED ? 'error' : 'warning', `The edge curls ${Math.round(b.turn / 5) * 5}° round on itself, so the waste glass inside is trapped${b.turn >= TRAPPED ? ' and it can’t be cut by hand in one piece' : ''}.`, b.mid, splitFrom(b.mid, b.into, rings))
+    }
+    const curled = (p: Pt) => curls.some((b) => dist(b.mid, p) < Math.max(0.5, b.length / 2))
     for (const pk of findPockets(outer)) {
       const ratio = pk.depth / pk.mouth
-      if (ratio > settings.maxCurveDepth && pk.depth > 0.2) {
+      if (ratio > settings.maxCurveDepth && pk.depth > 0.2 && !curled(pk.deepest)) {
+        awkward = true
         const foot = { x: pk.mouthA.x, y: pk.mouthA.y }
         const ab = norm(sub(pk.mouthB, pk.mouthA))
         const t = dot(sub(pk.deepest, foot), ab)
@@ -343,11 +464,18 @@ export function checkPieces(input: CheckInput): Issue[] {
         push(
           'inside-curve',
           'warning',
-          `Inside curve ${fmt(pk.depth)} deep with a ${fmt(pk.mouth)} opening — too deep to break out cleanly. Add a line from the deepest point.`,
+          `Inside curve ${fmt(pk.depth)} deep with a ${fmt(pk.mouth)} opening — too deep to break out cleanly.`,
           pk.deepest,
           split,
         )
       }
+    }
+    // a deep curve inside a wider bay, which the bay's own opening would hide
+    for (const b of bends) {
+      if (curls.includes(b) || b.depth <= 0.2 || b.depth <= settings.maxCurveDepth * b.mouth) continue
+      if (issues.some((i) => i.pieceId === piece.id && i.kind === 'inside-curve' && dist(i.at, b.mid) < Math.max(0.5, b.length / 2))) continue
+      awkward = true
+      push('inside-curve', 'warning', `Inside curve ${fmt(b.depth)} deep with a ${fmt(b.mouth)} opening — too deep to break out cleanly.`, b.mid, splitFrom(b.mid, b.into, rings))
     }
     const w = Math.min(0.12, per / 20)
     const reported: Pt[] = []
@@ -360,12 +488,31 @@ export function checkPieces(input: CheckInput): Issue[] {
         const fwd = norm(sub(pointAtArc(ring, ring.cum[i] + w), v))
         const into = scale(add(back, fwd), -1)
         reported.push(v)
+        awkward = true
         push('inside-corner', 'warning', `Sharp inside corner (${Math.round(360 - c.angle)}°) — glass can't be scored into a corner. Add a line from the corner.`, v, splitFrom(v, into, rings))
       } else if (c.convex && c.angle < 20 && !tooSmall) {
         reported.push(v)
         push('sharp', 'warning', `Very sharp point (${Math.round(c.angle)}°) — the tip is likely to snap off.`, v)
       }
     })
+
+    if (!tooSmall) {
+      // wide glass joined by a much narrower part snaps there, even where that part is wide enough by itself
+      if (piece.area > 6 && turning > 90)
+        for (const neck of findNecks(outer, [], WAIST, 3, 3)) {
+          if (neck.width < settings.minWidth) continue
+          awkward = true
+          push('waist', 'warning', `Pinches to ${fmt(neck.width)} between much wider parts — it will want to snap there.`, { x: (neck.a.x + neck.b.x) / 2, y: (neck.a.y + neck.b.y) / 2 }, [neck.a, neck.b])
+        }
+      const box = minAreaRect(outer)
+      const long = piece.area / inscribed
+      if (long > 9 * inscribed && piece.area < 0.55 * box.width * box.height) {
+        awkward = true
+        const axis = box.width >= box.height ? rotate({ x: 1, y: 0 }, -box.angle) : rotate({ x: 0, y: 1 }, -box.angle)
+        push('strip', 'warning', `A bending strip about ${fmt(long)} long and only ${fmt(inscribed)} wide — likely to break along the way.`, piece.label, splitThrough(piece.label, { x: -axis.y, y: axis.x }, rings))
+      }
+      if (!awkward && !holes.length && turning > 300) push('complex', 'warning', `The edge bends in and out a lot (${Math.round(turning / 10) * 10}° of inside curves) — each bend has to be broken out separately.`, piece.label)
+    }
 
     // too big for any owned sheet
     const cut = cutById.get(piece.id)

@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useStore, type Mode } from '../store/store'
+import { redesigns, type Redesign } from '../geometry/checks'
+import { useIssues } from '../store/analysis'
 import { STEP_LABELS, stepsFor, useCheckSummary, useQuickStatus } from './workflow'
 
 const NEXT_TEXT: Record<Mode, string> = {
@@ -45,6 +47,7 @@ export function NextStep({ mode }: { mode: Mode }) {
     )
   return (
     <div className={`next-step ${tone}`}>
+      {(mode === 'draw' || mode === 'glass') && q.pieces > 1 && <RedesignNotice />}
       {note && <p>{note}</p>}
       <div className="next-step-row">
         {i > 0 && (
@@ -83,15 +86,8 @@ function CheckNext({ next }: { next: Mode }) {
 
 /** The badge on the Check tab: counted a moment after editing stops, so drawing stays quick. */
 export function CheckBadge() {
-  const project = useStore((s) => s.project)
-  const library = useStore((s) => s.library)
-  const [idle, setIdle] = useState(false)
+  const idle = useIdle()
   const [count, setCount] = useState<number | null>(null)
-  useEffect(() => {
-    setIdle(false)
-    const t = setTimeout(() => setIdle(true), 800)
-    return () => clearTimeout(t)
-  }, [project, library])
   return (
     <>
       {idle && <CheckCounter onCount={setCount} />}
@@ -104,5 +100,51 @@ export function CheckBadge() {
 function CheckCounter({ onCount }: { onCount: (n: number) => void }) {
   const c = useCheckSummary()
   useEffect(() => onCount(c.errors), [c.errors, onCount])
+  return null
+}
+
+/** True once the design has been left alone for a moment. */
+function useIdle() {
+  const project = useStore((s) => s.project)
+  const library = useStore((s) => s.library)
+  const [idle, setIdle] = useState(false)
+  useEffect(() => {
+    setIdle(false)
+    const t = setTimeout(() => setIdle(true), 800)
+    return () => clearTimeout(t)
+  }, [project, library])
+  return idle
+}
+
+/** Says, while the design is still being drawn, that a shape in it can't be cut and should be redrawn. */
+function RedesignNotice() {
+  const idle = useIdle()
+  const [list, setList] = useState<Redesign[]>([])
+  const { set } = useStore.getState()
+  const must = list.filter((r) => r.must)
+  const of = must.length ? must : list
+  const nums = of.slice(0, 4).map((r) => r.number)
+  return (
+    <>
+      {idle && <RedesignFinder onFound={setList} />}
+      {of.length > 0 && (
+        <div className={`redesign-notice ${must.length ? 'must' : ''}`} role="status">
+          <span>
+            <b>
+              Redesign {of.length === 1 ? 'piece' : 'pieces'} {nums.join(', ')}
+              {of.length > 4 && ` and ${of.length - 4} more`}
+            </b>{' '}
+            {must.length ? `${of.length === 1 ? 'It' : 'They'} can’t be cut by hand as drawn.` : `${of.length === 1 ? 'It’s' : 'They’re'} likely to break when cut.`}
+          </span>
+          <button onClick={() => set({ mode: 'check', selectedPiece: of.length === 1 ? of[0].pieceId : null })}>Show me</button>
+        </div>
+      )}
+    </>
+  )
+}
+
+function RedesignFinder({ onFound }: { onFound: (r: Redesign[]) => void }) {
+  const issues = useIssues()
+  useEffect(() => onFound(redesigns(issues)), [issues, onFound])
   return null
 }

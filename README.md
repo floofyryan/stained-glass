@@ -180,7 +180,7 @@ window that size needs building in sections with reinforcing bars.
   templates say which pieces those are. With symmetry on, matching pieces change
   together. Either tape can have a straight, wavy, scalloped, zigzag or deckled edge.
 - **Check**: highlights the pieces that are hard to cut, and flags deep inside curves, thin necks, tiny pieces, sharp and inside
-  corners, islands, hinge lines and points, and pieces too big for any sheet you own,
+  corners, pieces with holes, curls, weak waists, long curvy strips, complicated outlines, hinge lines and points, and pieces too big for any sheet you own,
   with suggested split lines.
   - **Small pieces**: pick a tiny or narrow piece to see its fixes on the panel:
     merge it into a neighbour (same glass first), or move a line just enough.

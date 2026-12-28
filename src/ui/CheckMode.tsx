@@ -2,7 +2,7 @@ import { OpenLead } from './OpenLead'
 import { Section } from './Section'
 import { useQuickStatus } from './workflow'
 import { useState } from 'react'
-import { ISSUE_LABEL, type Issue, type IssueKind } from '../geometry/checks'
+import { ISSUE_LABEL, REDESIGN, redesigns, type Issue, type IssueKind } from '../geometry/checks'
 import { hasFixes } from '../geometry/relief'
 import { shapeToSvgPath } from '../geometry/polygon'
 import { usePieces, useIssues } from '../store/analysis'
@@ -92,6 +92,7 @@ export function CheckMode() {
   const errors = issues.filter((i) => i.severity === 'error').length
   const flagged = new Set(issues.filter((i) => i.number > 0).map((i) => i.pieceId)).size
   const structural = issues.filter((i) => i.number === 0).length
+  const redraw = redesigns(issues)
   const tooBig = issues.filter((i) => i.kind === 'too-big' && i.split)
 
   return (
@@ -125,7 +126,7 @@ export function CheckMode() {
               </p>
               <div className="kind-chips">
                 {[...byKind.entries()].map(([k, n]) => (
-                  <span key={k} className={`chip ${k === 'too-big' || k === 'island' ? 'error' : k.startsWith('hinge') ? 'structure' : 'warning'}`}>
+                  <span key={k} className={`chip ${issues.some((i) => i.kind === k && i.severity === 'error') ? 'error' : k.startsWith('hinge') ? 'structure' : 'warning'}`}>
                     {ISSUE_LABEL[k]} · {n}
                   </span>
                 ))}
@@ -140,6 +141,30 @@ export function CheckMode() {
           )}
           {issues.some((i) => i.split && !hasFixes(i)) && <p className="hint">Dashed blue lines are suggested splits. Click one in the list to apply it. You can undo.</p>}
         </section>
+        {redraw.length > 0 && !selPiece && (
+          <section className="redesign">
+            <h3>Redesign {redraw.length === 1 ? 'this piece' : `these ${redraw.length} pieces`}</h3>
+            <p className="hint">The shape is the problem here, so careful cutting won’t get round it. Click one to see where, and what to change.</p>
+            <div className="redesign-list">
+              {redraw.map((r) => (
+                <button
+                  key={r.pieceId}
+                  className={r.must ? 'must' : ''}
+                  onClick={() => {
+                    const i = issues.find((x) => x.pieceId === r.pieceId && x.kind === r.kinds[0])!
+                    set({ selectedPiece: r.pieceId })
+                    setSelected(i.id)
+                    focusOn(i.at.x, i.at.y)
+                  }}
+                >
+                  <span className="pnum">{r.number}</span>
+                  <span>{r.kinds.map((k) => ISSUE_LABEL[k]).join(', ')}</span>
+                  <b>{r.must ? 'Can’t hand-cut' : 'Risky'}</b>
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
         {(issues.length > 0 || selPiece) && <section className="issue-list">
           <h3>
             {selPiece ? `Piece ${pieces.find((p) => p.id === selPiece)?.number ?? ''}` : 'All issues'}
@@ -165,7 +190,14 @@ export function CheckMode() {
                 <span className="pnum">{i.number || 'Panel'}</span>
                 {ISSUE_LABEL[i.kind]}
               </div>
-              <div className="issue-msg">{i.message}</div>
+              <div className="issue-msg">
+                {i.message}
+                {REDESIGN[i.kind] && (
+                  <span className="redesign-tip">
+                    <b>Redesign it:</b> {REDESIGN[i.kind]}
+                  </span>
+                )}
+              </div>
               {hasFixes(i) && i.id === selected && <IssueFixes issue={i} onPreview={setPreview} />}
               {hasFixes(i) && i.id !== selected && <button className="link">See fixes</button>}
               {i.split && !hasFixes(i) && (

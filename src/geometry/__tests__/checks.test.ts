@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { defaultChecks, defaultLayout, defaultSeams } from '../../model/defaults'
 import type { GlassSheet, LeadLine, PieceAssignment } from '../../model/types'
-import { checkPieces, findNecks, findPockets, fitsOnSheet, type Issue } from '../checks'
+import { checkPieces, findBends, findNecks, redesigns, REDESIGN, findPockets, fitsOnSheet, type Issue } from '../checks'
+import { SAMPLES } from '../../model/samples'
+import { panelOf } from '../outline'
 import { detectPieces } from '../regions'
 import { cuttingPieces } from '../seams'
 import { circle, L } from './helpers'
@@ -151,5 +153,73 @@ describe('cuttability checks', () => {
     // a long diagonal sliver fits once rotated
     const diag = [{ x: 0, y: 0 }, { x: 0.5, y: 0 }, { x: 4.5, y: 4 }, { x: 4, y: 4 }]
     expect(fitsOnSheet(diag, sheet(), 0.05, undefined)).not.toBeNull()
+  })
+})
+
+describe('shapes to redesign', () => {
+  type P = { x: number; y: number }
+  const at = (r: number, deg: number): P => ({ x: 6 + r * Math.cos((deg * Math.PI) / 180), y: 6 + r * Math.sin((deg * Math.PI) / 180) })
+  const arc = (r: number, from: number, to: number) => Array.from({ length: 61 }, (_, i) => at(r, from + ((to - from) * i) / 60))
+  /** a band 1.2 in wide bent round a circle */
+  const hook = (deg: number) => [...arc(3.2, 0, deg), ...arc(2, deg, 0)]
+  const outline = (pts: P[]): LeadLine[] => pts.map((p, i) => ({ id: 'o' + i, p0: p, p1: pts[(i + 1) % pts.length] }))
+  // tied to the edge, so the background isn't one piece with a hole
+  const ties = [L(9.2, 6, 12, 6), L(6, 0, 6, 2.8)]
+
+  it('measures how far an outline curls', () => {
+    expect(findBends(hook(300), 150).bends[0].turn).toBeGreaterThan(280)
+    expect(findBends(hook(120), 150).bends).toEqual([])
+    // either way round
+    expect(findBends(hook(300).reverse(), 150).bends[0].turn).toBeGreaterThan(280)
+  })
+
+  it('a hook is flagged as a curl, and must be redesigned once it nearly closes', () => {
+    const { issues } = run(12, 12, [...outline(hook(300)), ...ties])
+    const curl = issues.filter((i) => i.kind === 'curl')
+    expect(curl.some((i) => i.severity === 'error')).toBe(true)
+    const list = redesigns(issues)
+    expect(list[0].must).toBe(true)
+    expect(list.map((r) => r.number)).toContain(curl[0].number)
+  })
+
+  it('the suggested splits get rid of a curl', () => {
+    let lines = [...outline(hook(300)), ...ties]
+    for (let k = 0; k < 4; k++) lines = applySplits(12, 12, lines, run(12, 12, lines).issues, 'curl').map((l, i) => ({ ...l, id: 'l' + i }))
+    expect(run(12, 12, lines).issues.filter((i) => i.kind === 'curl')).toEqual([])
+  })
+
+  it('a gentle arc is left alone', () => {
+    expect(issuesOf(hook(70)).filter((i) => i.kind === 'curl' || i.kind === 'complex')).toEqual([])
+  })
+  const issuesOf = (pts: P[]) => run(12, 12, [...outline(pts), L(9.2, 6, 12, 6), L(0, 12, at(3.2, 70).x, at(3.2, 70).y)]).issues
+
+  it('a waist between wide parts is flagged though it is wider than the minimum', () => {
+    const pts: P[] = Array.from({ length: 120 }, (_, i) => {
+      const t = (i / 120) * 2 * Math.PI
+      const y = 6 - 5 * Math.cos(t)
+      const w = 0.45 + 2.2 * Math.sin((Math.abs(y - 6) / 5) * Math.PI) ** 2
+      return { x: 6 + Math.sign(Math.sin(t) || 1) * (Math.abs(y - 6) > 4.99 ? 0.05 : w), y }
+    })
+    const waist = issuesFor(pts).filter((i) => i.kind === 'waist')
+    const middle = waist.find((i) => Math.hypot(i.at.x - 6, i.at.y - 6) < 0.6)
+    expect(middle?.split).toBeDefined()
+  })
+  const issuesFor = (pts: P[]) => run(12, 12, [...outline(pts), L(0, 6, 5.55, 6), L(6.45, 6, 12, 6)]).issues
+
+  it('holes are to be redesigned; a plain design has nothing to redesign', () => {
+    const r = redesigns(run(10, 10, circle(5, 5, 1.5)).issues)
+    expect(r).toHaveLength(1)
+    expect(r[0]).toMatchObject({ must: true, kinds: ['island'] })
+    expect(REDESIGN.island).toBeTruthy()
+    expect(redesigns(run(6, 6, [L(3, 0, 3, 6)]).issues)).toEqual([])
+  })
+
+  it('none of the samples needs a redesign', () => {
+    for (const s of SAMPLES) {
+      const p = s.make()
+      const panel = panelOf(p.width, p.height, p.shape)
+      const { pieces } = detectPieces(p.width, p.height, p.lines, panel.rect ? {} : { outline: panel.lines })
+      expect(redesigns(checkPieces({ pieces, assigned: new Map(), library: [], settings: p.checks, layout: p.layout })), p.name).toEqual([])
+    }
   })
 })

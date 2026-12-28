@@ -3659,3 +3659,54 @@ kbd {
   text-overflow: ellipsis;
   padding-left: 10px;
 }
+
+.redesign-list {
+  display: grid;
+  gap: 4px;
+  max-height: 210px;
+  overflow-y: auto;
+}
+.redesign-list button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  font-size: 12px;
+  border-left: 3px solid var(--warn);
+}
+.redesign-list button.must {
+  border-left-color: var(--bad);
+}
+.redesign-list b {
+  margin-left: auto;
+  white-space: nowrap;
+  color: #8a5a0c;
+}
+.redesign-list .must b {
+  color: #93222d;
+}
+.redesign-tip {
+  display: block;
+  margin-top: 4px;
+  color: var(--ink);
+}
+.redesign-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 7px 9px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.35;
+  background: #fbe8c6;
+  color: #6d4508;
+}
+.redesign-notice.must {
+  background: #f6cfd2;
+  color: #7d1a25;
+}
+.redesign-notice button {
+  margin-left: auto;
+  white-space: nowrap;
+}
