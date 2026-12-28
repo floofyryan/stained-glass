@@ -1,6 +1,7 @@
 import { cubicAt } from '../geometry/bezier'
 import { defaultChecks, defaultLayout, defaultSeams, uid } from './defaults'
-import { mountainLake, mountainLakeGlass, prairieWindow, sailboat } from './patterns'
+import { mountainLake, mountainLakeGlass } from './mountainLake'
+import { prairieWindow, sailboat } from './patterns'
 import type { GlassSheet, LeadLine, PieceAssignment, Project, Pt } from './types'
 
 // ---- small construction helpers -------------------------------------------
@@ -294,6 +295,8 @@ export type Sample = {
   blurb: string
   /** glass the design is cut from, when it needs more than the starter library */
   glass?: () => GlassSheet[]
+  /** the size and shape can be chosen first */
+  resizable?: boolean
 }
 
 export const SAMPLES: Sample[] = [
@@ -302,5 +305,5 @@ export const SAMPLES: Sample[] = [
   { make: lanternRose, level: 'Complex', blurb: 'A rose window of rings, petals and scallops. Many curves, over 80 pieces.' },
   { make: sailboat, level: 'Beginner', blurb: 'A 9 in round suncatcher: a boat under sail. Gentle curves, 18 pieces.' },
   { make: prairieWindow, level: 'Intermediate', blurb: 'Mirrored chevrons and blocks, 12 × 18 in. All straight cuts, 43 pieces.' },
-  { make: mountainLake, glass: mountainLakeGlass, level: 'Very large window', blurb: 'Sunset over a mountain lake, 6 × 4 ft, 183 pieces. Adds the 12 × 12 in glass it needs to your library.' },
+  { make: mountainLake, glass: mountainLakeGlass, resizable: true, level: 'Very large window', blurb: 'Sunset over a mountain lake, made to fit your opening: 3 to 9 ft each way, square or arched. About 155 pieces at 6 × 4 ft.' },
 ]

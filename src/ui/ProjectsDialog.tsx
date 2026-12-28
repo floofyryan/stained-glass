@@ -4,14 +4,16 @@ import { lineToSvgPath } from '../geometry/bezier'
 import { newProject, uid } from '../model/defaults'
 import { claimProjectId, exportBackup, exportProject, ImportError, mergeGlass, parseImport } from '../model/fileFormat'
 import { SAMPLES, type Sample } from '../model/samples'
-import type { Project } from '../model/types'
+import type { GlassSheet, Project } from '../model/types'
 import { formatFraction } from '../model/units'
+import { stockGlass } from '../model/windowGlass'
 import { deleteProject, flush, listProjects, loadTimeline, saveLibrary, saveProject } from '../store/persist'
 import { useStore } from '../store/store'
 import { InchInput } from './InchInput'
 import { Modal } from './Modal'
 import { ObjectDialog } from './ObjectDialog'
 import { saveFileOrWarn } from './save'
+import { WindowDialog } from './WindowDialog'
 
 /** Common panel sizes: a suncatcher fits on one 6 × 4 sheet. */
 const PRESETS: [string, number, number][] = [
@@ -52,6 +54,7 @@ export function ProjectsDialog({ onClose }: { onClose: () => void }) {
   const library = useStore((s) => s.library)
   const { loadProject, setLibrary, set } = useStore.getState()
   const [objOpen, setObjOpen] = useState(false)
+  const [fitOpen, setFitOpen] = useState(false)
   const [newKind, setNewKind] = useState<'flat' | null>(null)
   const [projects, setProjects] = useState<Project[] | null>(null)
   const [newW, setNewW] = useState(12)
@@ -88,13 +91,19 @@ export function ProjectsDialog({ onClose }: { onClose: () => void }) {
     set({ mode: p.shape?.object ? 'model' : 'draw', tool: p.lines.length ? 'select' : 'line' })
     onClose()
   }
-  const startSample = async ({ make, glass }: Sample) => {
-    if (glass) {
-      const lib = mergeGlass(library, glass())
+  /** open a new design with the glass it needs, leaving glass already in the library alone */
+  const startWithGlass = async (p: Project, glass: GlassSheet[]) => {
+    const { project, add } = stockGlass(p, glass, library)
+    if (add.length) {
+      const lib = mergeGlass(library, add)
       setLibrary(() => lib)
       await saveLibrary(lib)
     }
-    await start(make())
+    await start(project)
+  }
+  const startSample = ({ make, glass, resizable }: Sample) => {
+    if (resizable) setFitOpen(true)
+    else void startWithGlass(make(), glass?.() ?? [])
   }
   const duplicate = async (p: Project) => {
     const now = Date.now()
@@ -151,6 +160,7 @@ export function ProjectsDialog({ onClose }: { onClose: () => void }) {
         }}
       />
     )
+  if (fitOpen) return <WindowDialog onClose={() => setFitOpen(false)} onCreate={(p, glass) => void startWithGlass(p, glass)} />
   const shown = (projects ?? []).filter((p) => !query.trim() || p.name.toLowerCase().includes(query.trim().toLowerCase())).sort((a, b) => b.updatedAt - a.updatedAt)
   const yours = (
         <section>
