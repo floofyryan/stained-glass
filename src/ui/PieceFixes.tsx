@@ -13,7 +13,7 @@ import type { LeadLine, PieceAssignment } from '../model/types'
 import { fmtIn } from '../model/units'
 import { memoLast, useBars } from '../store/analysis'
 import { newLineId, useStore } from '../store/store'
-import { leadWidth } from './glassLayers'
+import { seamWidth } from '../geometry/seams'
 
 export type Preview = Pick<Fix, 'after' | 'removed' | 'added' | 'pieces'>
 
@@ -49,8 +49,7 @@ const make = (after: Inspection, label: string) => {
 /** What a fix would do, drawn over the panel. */
 export function FixPreview({ fix }: { fix: Preview }) {
   const library = useStore((s) => s.library)
-  const method = useStore((s) => s.project.seams.method)
-  const w = leadWidth(method)
+  const w = useStore((s) => seamWidth(s.project.seams))
   const glass = new Map(library.map((g) => [g.id, g.color]))
   return (
     <g className="fix-preview" pointerEvents="none">

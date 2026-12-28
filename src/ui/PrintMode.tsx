@@ -29,7 +29,7 @@ import type { CuttingPiece } from '../geometry/seams'
 import { makePdf, toSvg } from '../print/render'
 import { useCutting, usePieces } from '../store/analysis'
 import { useStore } from '../store/store'
-import { leadWidth } from './glassLayers'
+import { seamWidth } from '../geometry/seams'
 import { InchInput } from './InchInput'
 import { panelOf } from '../geometry/outline'
 import { hosted, saveFileOrWarn } from './save'
@@ -152,8 +152,8 @@ export function PrintMode() {
   const templateRoll = templatePaper ? 0 : rollOf(templatesOn)
   const templateSpec = useMemo(() => ({ ...(templatePaper ? templatePageSpec(templatePaper) : rollTemplateSpec(templateRoll)), overlap }), [templatePaper, templateRoll, overlap])
   const whole: PrintSource = useMemo(
-    () => ({ width: project.width, height: project.height, outline: project.shape && project.shape.kind !== 'rect' ? panelOf(project.width, project.height, project.shape).lines : undefined, lines: [...panelOf(project.width, project.height, project.shape).folds, ...project.lines], pieces, cutting, assigned, library, leadWidth: leadWidth(project.seams.method), seamTags: project.shape?.object && seamLetters ? seamTags(project.shape.object, 0.3) : undefined }),
-    [project.width, project.height, project.shape, project.lines, project.seams.method, pieces, cutting, assigned, library, seamLetters],
+    () => ({ width: project.width, height: project.height, outline: project.shape && project.shape.kind !== 'rect' ? panelOf(project.width, project.height, project.shape).lines : undefined, lines: [...panelOf(project.width, project.height, project.shape).folds, ...project.lines], pieces, cutting, assigned, library, leadWidth: seamWidth(project.seams), seamTags: project.shape?.object && seamLetters ? seamTags(project.shape.object, 0.3) : undefined }),
+    [project.width, project.height, project.shape, project.lines, project.seams, pieces, cutting, assigned, library, seamLetters],
   )
   const parts = useSectionPrint(whole)
   const src = parts.src

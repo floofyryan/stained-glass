@@ -1,3 +1,4 @@
+import { seamWidth } from '../geometry/seams'
 import { DEFAULT_SOLDER } from '../model/solder'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { objectJoints } from '../geometry/assembly'
@@ -45,7 +46,10 @@ export function ObjectView() {
   const lines = useStore((s) => s.project.lines)
   // Model has its own 3D view; Sheets and Print are about flat glass and paper
   const inModel = useStore((s) => s.mode === 'model' || s.mode === 'layout' || s.mode === 'print')
-  const metal = useStore((s) => (s.showSolder ? (s.project.solder ?? DEFAULT_SOLDER) : undefined))
+  const showSolder = useStore((s) => s.showSolder)
+  const solder = useStore((s) => s.project.solder ?? DEFAULT_SOLDER)
+  const solderWidth = useStore((s) => seamWidth(s.project.seams))
+  const metal = useMemo(() => (showSolder ? { color: solder, width: solderWidth } : undefined), [showSolder, solder, solderWidth])
   const vp = useMemo(() => {
     const lib = new Map(library.map((g) => [g.id, g]))
     return viewPieces(pieces, (id) => lib.get(assigned.get(id)?.glassId ?? '')?.color ?? null)

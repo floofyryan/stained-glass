@@ -17,6 +17,30 @@ export function seamGap(s: SeamSettings): number {
   return s.method === 'foil' ? s.foilGap : s.cameHeart
 }
 
+/** Copper tape widths sold everywhere; 7/32 in is the usual one. */
+export const TAPES = [3 / 16, 7 / 32, 1 / 4, 5 / 16]
+export const USUAL_TAPE = 7 / 32
+/** Tape has to wrap the edge of the glass and still fold onto both faces. */
+export const TAPE_RANGE = { min: 5 / 32, max: 1 / 2 }
+export const GLASS_THICKNESS = 1 / 8
+const CAME_FACE = 0.19
+
+/**
+ * Width of the finished line between two pieces. Each piece's tape covers its
+ * edge, and what's left folds equally onto the two faces; solder covers both
+ * folds and the gap between them.
+ */
+export function seamWidth(s: SeamSettings): number {
+  return s.method === 'came' ? CAME_FACE : (s.tape ?? USUAL_TAPE) - GLASS_THICKNESS + s.foilGap
+}
+
+/** How much of a piece (0 to 1) still shows once its seams are finished. */
+export function glassShowing(piece: Piece, s: SeamSettings): number {
+  const w = seamWidth(s)
+  const seen = cuttingPiece(piece, { ...s, method: 'foil', foilGap: w, borderInset: w })
+  return seen.collapsed ? 0 : Math.min(1, polygonArea(seen) / piece.area)
+}
+
 export function edgeOffsets(kinds: EdgeKind[], s: SeamSettings): number[] {
   const half = seamGap(s) / 2
   return kinds.map((k) => (k === 'border' ? s.borderInset : half))

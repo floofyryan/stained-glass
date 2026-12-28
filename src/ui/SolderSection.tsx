@@ -1,5 +1,6 @@
 import { DEFAULT_SOLDER, SOLDER_FINISHES } from '../model/solder'
 import { useStore } from '../store/store'
+import { TapeWidth } from './TapeWidth'
 
 /** See the design finished, with its solder (or lead came), in the colour you choose. */
 export function SolderSection() {
@@ -21,6 +22,7 @@ export function SolderSection() {
       </label>
       {on ? (
         <>
+          <TapeWidth />
           <div className="swatch-row" role="group" aria-label={`${came ? 'Lead' : 'Solder'} colour`}>
             {SOLDER_FINISHES.map((f) => (
               <button key={f.name} className={`swatch ${f.color === color ? 'active' : ''}`} style={{ background: f.color }} title={f.name} aria-label={f.name} aria-pressed={f.color === color} onClick={() => choose(f.color)} />
@@ -36,7 +38,7 @@ export function SolderSection() {
               return () => el.removeEventListener('change', done)
             }} />
           </div>
-          <p className="hint">How it looks finished, so numbers and grain arrows are hidden. Printed patterns don’t change.</p>
+          <p className="hint">How it looks finished, so numbers and grain arrows are hidden. The colour isn’t printed.</p>
         </>
       ) : (
         <p className="hint">See the design finished, in silver, black, copper or any colour.</p>

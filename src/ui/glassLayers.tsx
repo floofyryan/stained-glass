@@ -1,6 +1,7 @@
 import { outlinePath, panelOf } from '../geometry/outline'
 import { lineToSvgPath } from '../geometry/bezier'
 import { shapeToSvgPath } from '../geometry/polygon'
+import { seamWidth } from '../geometry/seams'
 import type { Piece } from '../geometry/regions'
 import { grainAngleOf, litColor } from '../model/glass'
 import { beadColors, DEFAULT_SOLDER } from '../model/solder'
@@ -15,11 +16,6 @@ export function useLibraryMap() {
   return new Map(library.map((g) => [g.id, g]))
 }
 
-/** Visible width of the lead/solder line for the chosen seam method. */
-export function leadWidth(method: 'foil' | 'came') {
-  return method === 'foil' ? 0.11 : 0.19
-}
-
 export function GrainArrow({ at, angle, size }: { at: { x: number; y: number }; angle: number; size: number }) {
   const h = size / 2
   const a = size * 0.18
@@ -32,7 +28,7 @@ export function GrainArrow({ at, angle, size }: { at: { x: number; y: number }; 
 
 export function LeadLines({ lit }: { lit?: boolean }) {
   const project = useStore((s) => s.project)
-  const w = leadWidth(project.seams.method)
+  const w = seamWidth(project.seams)
   const folds = panelOf(project.width, project.height, project.shape).folds
   return (
     <g className={lit ? 'leads lit' : 'leads'} style={{ pointerEvents: 'none' }}>
@@ -55,7 +51,7 @@ export function LeadLines({ lit }: { lit?: boolean }) {
 export function SolderLines({ lit }: { lit?: boolean }) {
   const project = useStore((s) => s.project)
   const panel = panelOf(project.width, project.height, project.shape)
-  const w = leadWidth(project.seams.method)
+  const w = seamWidth(project.seams)
   const c = beadColors(project.solder ?? DEFAULT_SOLDER, lit)
   const seams = [...panel.folds, ...project.lines].map(lineToSvgPath).join('')
   const edge = outlinePath(panel.lines)

@@ -8,6 +8,7 @@ import { Canvas } from './Canvas'
 import { InchInput } from './InchInput'
 import { PieceNumbers } from './layers'
 import { NextStep } from './NextStep'
+import { TapeWidth } from './TapeWidth'
 import { StructurePanel } from './StructurePanel'
 import { AssemblySection } from './AssemblySection'
 
@@ -82,6 +83,7 @@ export function SeamsMode() {
           </div>
           {s.method === 'foil' ? (
             <>
+              <TapeWidth />
               <div className="row">
                 <label>Glass gap</label>
                 <InchInput value={s.foilGap} min={0} max={0.5} denominator={64} onChange={(v) => setSeams({ foilGap: v })} />

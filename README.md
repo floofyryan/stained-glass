@@ -173,7 +173,9 @@ window that size needs building in sections with reinforcing bars.
 - **Glass**: keep a library of your sheets (photo, colour, type, size, quantity,
   grain, price). Paint glass onto pieces and preview the panel lit from behind.
   *Show the solder* draws it finished, in silver, pewter, black, copper, brass,
-  gold or any colour, on flat panels and in the 3D view.
+  gold or any colour, on flat panels and in the 3D view. It asks what width of
+  copper tape you use, and draws the solder lines (on screen and on the printed
+  pattern) at the width that tape gives on 1/8 in glass.
 - **Check**: flags deep inside curves, thin necks, tiny pieces, sharp and inside
   corners, islands, hinge lines and points, and pieces too big for any sheet you own,
   with suggested split lines.

@@ -1028,6 +1028,17 @@ h3 .right {
   font-weight: 600;
 }
 
+.tape {
+  margin: 10px 0;
+}
+.tape h4 {
+  margin: 0 0 6px;
+  font-size: 13px;
+}
+.tape .seg button {
+  padding-inline: 4px;
+}
+
 /* ---- bars and sections ---- */
 .structure {
   pointer-events: none;

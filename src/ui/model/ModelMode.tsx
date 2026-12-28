@@ -1,3 +1,4 @@
+import { seamWidth } from '../../geometry/seams'
 import { DEFAULT_SOLDER } from '../../model/solder'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { edgeEnds, edges, faceAsObjectFace } from '../../mesh/mesh'
@@ -120,7 +121,10 @@ export function ModelMode() {
   const mods = object?.params.kind === 'mesh' ? object.params.modifiers : undefined
   const display = useMemo(() => (showMesh && mesh ? meshDisplay(mesh, 1 / 32, md.edit ? md.hidden : [], mods) : undefined), [showMesh, mesh, md.edit, md.hidden, mods])
   const frameFaces = useMemo(() => (saved ? saved.faces.map((f) => faceAsObjectFace(saved, f)) : undefined), [saved])
-  const metal = useStore((s) => (s.showSolder ? (s.project.solder ?? DEFAULT_SOLDER) : undefined))
+  const showSolder = useStore((s) => s.showSolder)
+  const solder = useStore((s) => s.project.solder ?? DEFAULT_SOLDER)
+  const solderWidth = useStore((s) => seamWidth(s.project.seams))
+  const metal = useMemo(() => (showSolder ? { color: solder, width: solderWidth } : undefined), [showSolder, solder, solderWidth])
   const vp = useMemo(() => {
     const lib = new Map(library.map((g) => [g.id, g]))
     return viewPieces(pieces, (id) => lib.get(assigned.get(id)?.glassId ?? '')?.color ?? null)

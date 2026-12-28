@@ -46,8 +46,8 @@ type Props = {
   object?: Object3D
   pieces?: ViewPiece[]
   lines?: LeadLine[]
-  /** colour of the solder, when it is shown */
-  metal?: string
+  /** the solder, when it is shown */
+  metal?: Metal
   /** … or faces to show directly (the Model step's edit mode) */
   display?: Display
   /** faces used to place the camera (so editing doesn't move the view) */
@@ -92,8 +92,11 @@ function shortWay(from: number, to: number) {
   return to
 }
 
+/** Finished solder (or lead): its colour, and width in inches. */
+type Metal = { color: string; width: number }
+
 /** Lead lines and pieces sorted onto the faces they lie on. */
-function sceneFor(faces: ObjectFace[], netFaces: ObjectFace[], pieces: ViewPiece[], lines: LeadLine[], tints?: (string | null)[], metal?: string): SceneData {
+function sceneFor(faces: ObjectFace[], netFaces: ObjectFace[], pieces: ViewPiece[], lines: LeadLine[], tints?: (string | null)[], metal?: Metal): SceneData {
   const o = { params: {} as Object3D['params'], faces: netFaces }
   const perFace: Pt[][][] = faces.map(() => [])
   for (const l of lines) for (const part of splitByFace(o, l)) perFace[part.face]?.push(part.pts)
@@ -108,7 +111,9 @@ function sceneFor(faces: ObjectFace[], netFaces: ObjectFace[], pieces: ViewPiece
   let size = 1
   const pts = faces.flatMap((f) => f.xyz)
   if (pts.length) size = Math.max(...[0, 1, 2].map((k) => Math.max(...pts.map((p) => p[k])) - Math.min(...pts.map((p) => p[k]))))
-  return { faces: sf, lead: Math.max(0.07, size * 0.006), edge: Math.max(0.11, size * 0.01), metal }
+  // solder at its real width, but never too thin to see
+  if (metal) return { faces: sf, lead: Math.max(metal.width, size * 0.004), edge: Math.max(metal.width, size * 0.004), metal: metal.color }
+  return { faces: sf, lead: Math.max(0.07, size * 0.006), edge: Math.max(0.11, size * 0.01) }
 }
 
 /**

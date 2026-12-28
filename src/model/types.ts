@@ -39,6 +39,8 @@ export type SeamMethod = 'foil' | 'came'
 export type SeamSettings = {
   method: SeamMethod
   foilGap: number
+  /** width of the copper tape; absent until the user has said */
+  tape?: number
   cameHeart: number
   borderInset: number
 }
