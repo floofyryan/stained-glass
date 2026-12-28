@@ -104,6 +104,12 @@ start folded. Teaching hints go once they're no longer needed. The floating 3D
 view and its button aren't shown in Model, Sheets or Print. The "adjust last
 operation" panel goes once you select something else (F9 brings it back).
 
+Six samples show how a design is put together: three small panels, a round
+suncatcher, a geometric prairie window, and *Mountain Lake*, a 6 × 4 ft window.
+Mountain Lake is cut from 12 × 12 in sheets, which are added to your library
+when you open it. A window that size needs building in sections with
+reinforcing bars.
+
 - **Draw**: set the panel size and draw straight lines, curves, and Bézier paths
   with the Pen tool (click for a corner, drag for a smooth point). Line ends
   snap together. Gaps and loose lines are highlighted.

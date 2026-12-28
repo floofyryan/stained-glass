@@ -1,6 +1,7 @@
 import { cubicAt } from '../geometry/bezier'
 import { defaultChecks, defaultLayout, defaultSeams, uid } from './defaults'
-import type { LeadLine, PieceAssignment, Project, Pt } from './types'
+import { mountainLake, mountainLakeGlass, prairieWindow, sailboat } from './patterns'
+import type { GlassSheet, LeadLine, PieceAssignment, Project, Pt } from './types'
 
 // ---- small construction helpers -------------------------------------------
 let n = 0
@@ -287,8 +288,19 @@ export function lanternRose(): Project {
   return project('Lantern Rose (complex)', S, S, lines, a)
 }
 
-export const SAMPLES = [
+export type Sample = {
+  make: () => Project
+  level: string
+  blurb: string
+  /** glass the design is cut from, when it needs more than the starter library */
+  glass?: () => GlassSheet[]
+}
+
+export const SAMPLES: Sample[] = [
   { make: sunriseWindow, level: 'Beginner', blurb: 'A rising sun over hills. Straight lines and one arc, 15 pieces.' },
   { make: tulipGarden, level: 'Intermediate', blurb: 'A tulip with leaves and a curved sky. Gentle curves, 30 pieces.' },
   { make: lanternRose, level: 'Complex', blurb: 'A rose window of rings, petals and scallops. Many curves, over 80 pieces.' },
+  { make: sailboat, level: 'Beginner', blurb: 'A 9 in round suncatcher: a boat under sail. Gentle curves, 18 pieces.' },
+  { make: prairieWindow, level: 'Intermediate', blurb: 'Mirrored chevrons and blocks, 12 × 18 in. All straight cuts, 43 pieces.' },
+  { make: mountainLake, glass: mountainLakeGlass, level: 'Very large window', blurb: 'Sunset over a mountain lake, 6 × 4 ft, 183 pieces. Adds the 12 × 12 in glass it needs to your library.' },
 ]

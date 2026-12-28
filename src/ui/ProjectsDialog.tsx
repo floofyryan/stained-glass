@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { lineToSvgPath } from '../geometry/bezier'
 import { newProject, uid } from '../model/defaults'
 import { claimProjectId, exportBackup, exportProject, ImportError, mergeGlass, parseImport } from '../model/fileFormat'
-import { SAMPLES } from '../model/samples'
+import { SAMPLES, type Sample } from '../model/samples'
 import type { Project } from '../model/types'
 import { formatFraction } from '../model/units'
 import { deleteProject, flush, listProjects, loadTimeline, saveLibrary, saveProject } from '../store/persist'
@@ -20,6 +20,10 @@ const PRESETS: [string, number, number][] = [
   ['Window', 12, 16],
   ['Large', 18, 24],
 ]
+
+/** The samples' pictures, drawn up once: a big design takes a moment. */
+let previews: { sample: Sample; p: Project }[] | null = null
+const samplePreviews = () => (previews ??= SAMPLES.map((sample) => ({ sample, p: sample.make() })))
 
 const safeName = (s: string) => s.replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-') || 'glass-project'
 
@@ -83,6 +87,14 @@ export function ProjectsDialog({ onClose }: { onClose: () => void }) {
     loadProject(p)
     set({ mode: p.shape?.object ? 'model' : 'draw', tool: p.lines.length ? 'select' : 'line' })
     onClose()
+  }
+  const startSample = async ({ make, glass }: Sample) => {
+    if (glass) {
+      const lib = mergeGlass(library, glass())
+      setLibrary(() => lib)
+      await saveLibrary(lib)
+    }
+    await start(make())
   }
   const duplicate = async (p: Project) => {
     const now = Date.now()
@@ -245,19 +257,16 @@ export function ProjectsDialog({ onClose }: { onClose: () => void }) {
         <section>
           <h3>Or start from a sample</h3>
           <div className="home-samples">
-            {SAMPLES.map((s) => {
-              const p = s.make()
-              return (
-                <button key={p.name} className="home-sample" onClick={() => start(s.make())}>
-                  <Thumb p={p} size={84} />
-                  <span>
-                    <strong>{p.name.replace(/ \(.*\)$/, '')}</strong>
-                    <span className="level">{s.level}</span>
-                    <span className="muted">{s.blurb}</span>
-                  </span>
-                </button>
-              )
-            })}
+            {samplePreviews().map(({ sample, p }) => (
+              <button key={p.name} className="home-sample" onClick={() => startSample(sample)}>
+                <Thumb p={p} size={84} />
+                <span>
+                  <strong>{p.name.replace(/ \(.*\)$/, '')}</strong>
+                  <span className="level">{sample.level}</span>
+                  <span className="muted">{sample.blurb}</span>
+                </span>
+              </button>
+            ))}
           </div>
         </section>
 
