@@ -3,6 +3,7 @@ import { Section } from './Section'
 import { useQuickStatus } from './workflow'
 import { useState } from 'react'
 import { ISSUE_LABEL, type Issue, type IssueKind } from '../geometry/checks'
+import { hasFixes } from '../geometry/relief'
 import { shapeToSvgPath } from '../geometry/polygon'
 import { usePieces, useIssues } from '../store/analysis'
 import { newLineId, useStore } from '../store/store'
@@ -12,8 +13,9 @@ import { InchInput } from './InchInput'
 import { PieceNumbers } from './layers'
 import { useView } from './viewContext'
 import { NextStep } from './NextStep'
+import { FixAllBar, FixPreview, IssueFixes, LimitsHint, LimitsOffer, type Preview } from './PieceFixes'
 
-function CheckOverlay({ issues, selected }: { issues: Issue[]; selected: string | null }) {
+function CheckOverlay({ issues, selected, preview }: { issues: Issue[]; selected: string | null; preview: Preview | null }) {
   const { pieces } = usePieces()
   const { px } = useView()
   const worst = new Map<string, 'error' | 'warning'>()
@@ -32,7 +34,7 @@ function CheckOverlay({ issues, selected }: { issues: Issue[]; selected: string 
       ))}
       <LeadLines />
       {issues
-        .filter((i) => i.split)
+        .filter((i) => i.split && !hasFixes(i))
         .map((i) => (
           <line
             key={'s' + i.id}
@@ -43,13 +45,14 @@ function CheckOverlay({ issues, selected }: { issues: Issue[]; selected: string 
             className={`split-line ${i.id === selected ? 'sel' : ''}`}
           />
         ))}
+      {preview && <FixPreview fix={preview} />}
       <PieceNumbers pieces={pieces} />
-      {issues.map((i) => (
+      {!preview && issues.map((i) => (
         <g key={i.id} transform={`translate(${i.at.x} ${i.at.y})`} className={`issue-mark ${i.severity} ${i.id === selected ? 'sel' : ''}`}>
           <circle r={(i.id === selected ? 9 : 6) * px} />
         </g>
       ))}
-      {sel && <circle cx={sel.at.x} cy={sel.at.y} r={18 * px} className="issue-ring" />}
+      {sel && !preview && <circle cx={sel.at.x} cy={sel.at.y} r={18 * px} className="issue-ring" />}
     </g>
   )
 }
@@ -62,6 +65,7 @@ export function CheckMode() {
   const selPiece = useStore((s) => s.selectedPiece)
   const { update, set, focusOn } = useStore.getState()
   const [selected, setSelected] = useState<string | null>(null)
+  const [preview, setPreview] = useState<Preview | null>(null)
 
   const applySplits = (list: Issue[]) => {
     const lines = list.filter((i) => i.split).map((i) => ({ id: newLineId(), p0: i.split![0], p1: i.split![1] }))
@@ -87,11 +91,12 @@ export function CheckMode() {
           setSelected(first?.id ?? null)
         }}
       >
-        <CheckOverlay issues={issues} selected={selected} />
+        <CheckOverlay issues={issues} selected={selected} preview={preview} />
       </Canvas>
       <div className="side-panel">
         <section>
           <h3>Cuttability</h3>
+          <LimitsOffer />
           {issues.length === 0 ? (
             <p className="ok">All {pieces.length} pieces look cuttable with your glass.</p>
           ) : (
@@ -118,9 +123,10 @@ export function CheckMode() {
                   Split all {tooBig.length} oversized pieces
                 </button>
               )}
+              <FixAllBar issues={issues} busy={!!selected && issues.some((i) => i.id === selected && hasFixes(i))} onStart={() => setSelected(null)} onPreview={setPreview} />
             </>
           )}
-          {issues.some((i) => i.split) && <p className="hint">Dashed blue lines are suggested splits. Click one in the list to apply it. You can undo.</p>}
+          {issues.some((i) => i.split && !hasFixes(i)) && <p className="hint">Dashed blue lines are suggested splits. Click one in the list to apply it. You can undo.</p>}
         </section>
         {(issues.length > 0 || selPiece) && <section className="issue-list">
           <h3>
@@ -146,7 +152,9 @@ export function CheckMode() {
                 {ISSUE_LABEL[i.kind]}
               </div>
               <div className="issue-msg">{i.message}</div>
-              {i.split && (
+              {hasFixes(i) && i.id === selected && <IssueFixes issue={i} onPreview={setPreview} />}
+              {hasFixes(i) && i.id !== selected && <button className="link">See fixes</button>}
+              {i.split && !hasFixes(i) && (
                 <button
                   className="link"
                   onClick={(e) => {
@@ -183,6 +191,7 @@ export function CheckMode() {
             <label>Min width</label>
             <InchInput value={checks.minWidth} min={0.05} max={3} onChange={(v) => update((p) => ({ ...p, checks: { ...p.checks, minWidth: v } }))} />
           </div>
+          <LimitsHint />
           <div className="row">
             <label>Curve depth</label>
             <input

@@ -171,6 +171,16 @@ reinforcing bars.
 - **Check**: flags deep inside curves, thin necks, tiny pieces, sharp and inside
   corners, islands, hinge lines and points, and pieces too big for any sheet you own,
   with suggested split lines.
+  - **Small pieces**: pick a tiny or narrow piece to see its fixes on the panel:
+    merge it into a neighbour (same glass first), or move a line just enough.
+    Each fix is tried on the whole design first and offered only if it leaves
+    fewer problems, no open lead and every piece in its glass. *Fix small pieces*
+    does all the ones that change no colours, as one undo step.
+  - **Relief lines**: an inside corner gets a line to the next lead or edge, in
+    the direction that leaves two good pieces; one at a time or all at once.
+  - **Limits for big panels**: above about 2 × 2 ft, Check suggests a larger
+    smallest piece (1.25 sq in and 9/16" for 6 × 4 ft). Nothing changes unless
+    you accept it. With symmetry on, all these fixes repeat at every match.
 - **Seams**: copper foil or lead came. Cutting pieces shrink for the seam while
   the finished panel keeps its size.
 - **Sheets**: lays the pieces out on your actual sheets, following the grain, with
