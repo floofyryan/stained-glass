@@ -177,8 +177,9 @@ window that size needs building in sections with reinforcing bars.
   copper tape you use, and draws the solder lines (on screen and on the printed
   pattern) at the width that tape gives on 1/8 in glass. A second, smaller tape
   can go on just the pieces you choose, by clicking them or by size; the printed
-  templates say which pieces those are.
-- **Check**: flags deep inside curves, thin necks, tiny pieces, sharp and inside
+  templates say which pieces those are. With symmetry on, matching pieces change
+  together. Either tape can have a straight, wavy, scalloped, zigzag or deckled edge.
+- **Check**: highlights the pieces that are hard to cut, and flags deep inside curves, thin necks, tiny pieces, sharp and inside
   corners, islands, hinge lines and points, and pieces too big for any sheet you own,
   with suggested split lines.
   - **Small pieces**: pick a tiny or narrow piece to see its fixes on the panel:

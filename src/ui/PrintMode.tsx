@@ -29,6 +29,7 @@ import type { CuttingPiece } from '../geometry/seams'
 import { makePdf, toSvg } from '../print/render'
 import { useCutting, usePieces } from '../store/analysis'
 import { useStore } from '../store/store'
+import { edgeShape } from '../geometry/tapeEdge'
 import { inSmallTape, seamPlan } from '../geometry/seams'
 import { InchInput } from './InchInput'
 import { panelOf } from '../geometry/outline'
@@ -154,7 +155,7 @@ export function PrintMode() {
   const plan = useMemo(() => seamPlan(pieces, assigned, project.seams), [pieces, assigned, project.seams])
   const small = useMemo(() => inSmallTape(pieces, assigned, project.seams), [pieces, assigned, project.seams])
   const whole: PrintSource = useMemo(
-    () => ({ width: project.width, height: project.height, outline: project.shape && project.shape.kind !== 'rect' ? panelOf(project.width, project.height, project.shape).lines : undefined, lines: [...panelOf(project.width, project.height, project.shape).folds, ...project.lines], pieces, cutting, assigned, library, leadWidth: plan.width, wider: plan.wider, smallTape: project.seams.smallTape && small.length ? { width: project.seams.smallTape, ids: new Set(small.map((p) => p.id)) } : undefined, seamTags: project.shape?.object && seamLetters ? seamTags(project.shape.object, 0.3) : undefined }),
+    () => ({ width: project.width, height: project.height, outline: project.shape && project.shape.kind !== 'rect' ? panelOf(project.width, project.height, project.shape).lines : undefined, lines: [...panelOf(project.width, project.height, project.shape).folds, ...project.lines], pieces, cutting, assigned, library, leadWidth: plan.width, wider: plan.wider, smallTape: project.seams.smallTape && small.length ? { width: project.seams.smallTape, edge: edgeShape(project.seams.smallEdge)?.name, ids: new Set(small.map((p) => p.id)) } : undefined, seamTags: project.shape?.object && seamLetters ? seamTags(project.shape.object, 0.3) : undefined }),
     [project.width, project.height, project.shape, project.lines, project.seams, plan, small, pieces, cutting, assigned, library, seamLetters],
   )
   const parts = useSectionPrint(whole)

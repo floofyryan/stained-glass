@@ -15,13 +15,15 @@ import { useView } from './viewContext'
 import { NextStep } from './NextStep'
 import { FixAllBar, FixPreview, IssueFixes, LimitsHint, LimitsOffer, type Preview } from './PieceFixes'
 
-function CheckOverlay({ issues, selected, preview }: { issues: Issue[]; selected: string | null; preview: Preview | null }) {
+function CheckOverlay({ issues, selected, hovered, preview }: { issues: Issue[]; selected: string | null; hovered: string | null; preview: Preview | null }) {
   const { pieces } = usePieces()
   const { px } = useView()
   const worst = new Map<string, 'error' | 'warning'>()
   for (const i of issues) if (worst.get(i.pieceId) !== 'error') worst.set(i.pieceId, i.severity)
   const sel = issues.find((i) => i.id === selected)
   const selPiece = useStore((s) => s.selectedPiece)
+  // the piece in question: the one pointed at in the list, else the one chosen
+  const focus = pieces.find((p) => p.id === (issues.find((i) => i.id === hovered)?.pieceId ?? sel?.pieceId ?? selPiece))
   return (
     <g>
       {pieces.map((p) => (
@@ -29,10 +31,18 @@ function CheckOverlay({ issues, selected, preview }: { issues: Issue[]; selected
           key={p.id}
           d={shapeToSvgPath(p.outer, p.holes)}
           fillRule="evenodd"
-          className={`check-fill ${worst.get(p.id) ?? 'ok'} ${p.id === selPiece ? 'sel' : ''}`}
+          className={`check-fill ${worst.get(p.id) ?? 'ok'}`}
         />
       ))}
       <LeadLines />
+      {/* every piece that's hard to cut is outlined; choosing one fades the rest */}
+      {!preview && pieces.map((p) => worst.has(p.id) && <path key={'g' + p.id} d={shapeToSvgPath(p.outer, p.holes)} className={`check-glow ${worst.get(p.id)}`} />)}
+      {!preview && focus && (
+        <>
+          <path d={`M-1000 -1000H2000V2000H-1000Z${shapeToSvgPath(focus.outer, focus.holes)}`} fillRule="evenodd" className="check-dim" />
+          <path d={shapeToSvgPath(focus.outer, focus.holes)} className="check-glow sel" />
+        </>
+      )}
       {issues
         .filter((i) => i.split && !hasFixes(i))
         .map((i) => (
@@ -47,12 +57,13 @@ function CheckOverlay({ issues, selected, preview }: { issues: Issue[]; selected
         ))}
       {preview && <FixPreview fix={preview} />}
       <PieceNumbers pieces={pieces} />
-      {!preview && issues.map((i) => (
+      {/* a tiny piece is the problem as a whole, so a dot would only hide its number */}
+      {!preview && issues.filter((i) => i.kind !== 'tiny').map((i) => (
         <g key={i.id} transform={`translate(${i.at.x} ${i.at.y})`} className={`issue-mark ${i.severity} ${i.id === selected ? 'sel' : ''}`}>
           <circle r={(i.id === selected ? 9 : 6) * px} />
         </g>
       ))}
-      {sel && !preview && <circle cx={sel.at.x} cy={sel.at.y} r={18 * px} className="issue-ring" />}
+      {sel && sel.kind !== 'tiny' && !preview && <circle cx={sel.at.x} cy={sel.at.y} r={18 * px} className="issue-ring" />}
     </g>
   )
 }
@@ -65,6 +76,7 @@ export function CheckMode() {
   const selPiece = useStore((s) => s.selectedPiece)
   const { update, set, focusOn } = useStore.getState()
   const [selected, setSelected] = useState<string | null>(null)
+  const [hovered, setHovered] = useState<string | null>(null)
   const [preview, setPreview] = useState<Preview | null>(null)
 
   const applySplits = (list: Issue[]) => {
@@ -91,7 +103,7 @@ export function CheckMode() {
           setSelected(first?.id ?? null)
         }}
       >
-        <CheckOverlay issues={issues} selected={selected} preview={preview} />
+        <CheckOverlay issues={issues} selected={selected} hovered={hovered} preview={preview} />
       </Canvas>
       <div className="side-panel">
         <section>
@@ -142,6 +154,8 @@ export function CheckMode() {
             <div
               key={i.id}
               className={`issue-card ${i.severity} ${i.id === selected ? 'sel' : ''}`}
+              onMouseEnter={() => setHovered(i.id)}
+              onMouseLeave={() => setHovered(null)}
               onClick={() => {
                 setSelected(i.id)
                 focusOn(i.at.x, i.at.y)

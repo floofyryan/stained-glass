@@ -240,7 +240,7 @@ export type PrintSource = {
   /** pieces in wider tape, whose side of each line is thicker */
   wider?: SeamPlan['wider']
   /** pieces to wrap in the second tape, said on the templates */
-  smallTape?: { width: number; ids: Set<string> }
+  smallTape?: { width: number; edge?: string; ids: Set<string> }
   /** 3D objects: letters on the edges that solder together but are apart in the layout */
   seamTags?: { label: string; at: Pt }[]
 }
@@ -491,7 +491,7 @@ export function templateDrawings(src: PrintSource, o: DrawOptions, spec: PageSpe
     return { prims, bottom: bbox(outer).maxY }
   }
   const noteOf = ({ names, arrows, taped }: LeftOff) => {
-    const said = [taped.length && `Use ${fmtIn(src.smallTape!.width, 32)} tape on ${taped.join(', ')}.`, names.length && `Too small for the glass name: ${names.join(', ')}.`, arrows.length && `Too small for the grain arrow: ${arrows.join(', ')}.`].filter(Boolean)
+    const said = [taped.length && `Use ${fmtIn(src.smallTape!.width, 32)}${src.smallTape!.edge ? ` ${src.smallTape!.edge.toLowerCase()}` : ''} tape on ${taped.join(', ')}.`, names.length && `Too small for the glass name: ${names.join(', ')}.`, arrows.length && `Too small for the grain arrow: ${arrows.join(', ')}.`].filter(Boolean)
     return said.length ? { note: said.join(' ') } : {}
   }
 

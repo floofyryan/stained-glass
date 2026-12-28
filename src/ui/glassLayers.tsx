@@ -2,7 +2,8 @@ import { outlinePath, panelOf } from '../geometry/outline'
 import { lineToSvgPath } from '../geometry/bezier'
 import { shapeToSvgPath } from '../geometry/polygon'
 import { useId, useMemo, type ReactNode } from 'react'
-import { inSmallTape, seamPlan } from '../geometry/seams'
+import { averageWidth, narrowestWidth, shapedRings, tapeEdge } from '../geometry/tapeEdge'
+import { inSmallTape, seamPlan, seamWidth } from '../geometry/seams'
 import type { Piece } from '../geometry/regions'
 import { grainAngleOf, litColor } from '../model/glass'
 import { beadColors, DEFAULT_SOLDER } from '../model/solder'
@@ -32,11 +33,11 @@ export function GrainArrow({ at, angle, size }: { at: { x: number; y: number }; 
  * tape, the wide seams are drawn over the narrow ones everywhere but inside
  * those pieces.
  */
-function Seams({ draw }: { draw: (w: number) => ReactNode }) {
+function Seams({ draw, widthOf }: { draw: (w: number) => ReactNode; widthOf?: typeof seamWidth }) {
   const seams = useStore((s) => s.project.seams)
   const { pieces, assigned } = usePieces()
   const id = useId()
-  const { width, wider } = useMemo(() => seamPlan(pieces, assigned, seams), [pieces, assigned, seams])
+  const { width, wider } = useMemo(() => seamPlan(pieces, assigned, seams, widthOf), [pieces, assigned, seams, widthOf])
   if (!wider) return draw(width)
   const narrow = pieces.filter((p) => !wider.ids.has(p.id))
   return (
@@ -83,19 +84,50 @@ export function SolderLines({ lit }: { lit?: boolean }) {
   const c = beadColors(project.solder ?? DEFAULT_SOLDER, lit)
   const seams = [...panel.folds, ...project.lines].map(lineToSvgPath).join('')
   const edge = outlinePath(panel.lines)
+  const { px } = useView()
+  // from far off a shaped edge can't be made out, so it is drawn at its average width
+  const shaped = (!!tapeEdge(project.seams) || !!tapeEdge(project.seams, true)) && px < 0.045
+  const widthOf = shaped ? narrowestWidth : averageWidth
+  // the light comes from the top left, so the sheen sits up and left of the middle
+  const layer = (stroke: string, k: number, shift = 0) => (w: number) => (
+    <g stroke={stroke} transform={shift ? `translate(${w * shift} ${w * shift})` : undefined}>
+      <path d={edge} strokeWidth={w * 2 * k} />
+      <path d={seams} strokeWidth={w * k} />
+    </g>
+  )
   return (
     <g className="solder" style={{ pointerEvents: 'none' }}>
-      <Seams
-        draw={(w) =>
-          // the light comes from the top left
-          ([[c.edge, 1, 0], [c.body, 0.74, 0], [c.sheen, 0.24, -w * 0.13]] as const).map(([stroke, k, d]) => (
-            <g key={k} stroke={stroke} transform={d ? `translate(${d} ${d})` : undefined}>
-              <path d={edge} strokeWidth={w * 2 * k} />
-              <path d={seams} strokeWidth={w * k} />
-            </g>
-          ))
-        }
-      />
+      <Seams widthOf={widthOf} draw={(w) => <>{layer(c.edge, 1)(w)}{layer(c.body, 0.74)(w)}{!shaped && layer(c.sheen, 0.24, -0.13)(w)}</>} />
+      {shaped && (
+        <>
+          <ShapedEdges edge={c.edge} body={c.body} />
+          <Seams widthOf={seamWidth} draw={layer(c.sheen, 0.24, -0.13)} />
+        </>
+      )}
+    </g>
+  )
+}
+
+/** The part of the solder that follows shaped tape edges, piece by piece. */
+function ShapedEdges({ edge, body }: { edge: string; body: string }) {
+  const seams = useStore((s) => s.project.seams)
+  const { pieces, assigned } = usePieces()
+  const paths = useMemo(() => {
+    const small = new Set(inSmallTape(pieces, assigned, seams).map((p) => p.id))
+    return pieces.flatMap((p) => {
+      const s = small.has(p.id)
+      const ring = (inset: number) => {
+        const r = shapedRings(p, seams, s, inset)
+        return r.length ? shapeToSvgPath(p.outer, [...p.holes, ...r]) : ''
+      }
+      const outer = ring(0)
+      return outer ? [{ id: p.id, outer, inner: ring(seamWidth(seams, s) * 0.13) }] : []
+    })
+  }, [pieces, assigned, seams])
+  return (
+    <g className="shaped" fillRule="evenodd">
+      <g fill={edge}>{paths.map((p) => <path key={p.id} d={p.outer} />)}</g>
+      <g fill={body}>{paths.map((p) => <path key={p.id} d={p.inner} />)}</g>
     </g>
   )
 }

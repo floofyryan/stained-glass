@@ -4,7 +4,9 @@ import { assignmentsByPiece } from '../geometry/regions'
 import { glassShowing, inSmallTape, seamPlan, seamWidth, TAPES, widerBand } from '../geometry/seams'
 import { patternDrawing, templateDrawings, templatePageSpec, type PrintSource } from '../print/layout'
 import { cuttingPieces } from '../geometry/seams'
-import { assignMany, assignPiece, setSmallTape } from '../store/assign'
+import { averageWidth, edgeDepth, narrowestWidth, shapedRings, TAPE_EDGES } from '../geometry/tapeEdge'
+import { distToPolyBoundary } from '../geometry/polygon'
+import { assignMany, assignPiece, matchingPieces, setSmallTape } from '../store/assign'
 import { useStore } from '../store/store'
 import { newProject } from './defaults'
 import { exportProject, parseImport } from './fileFormat'
@@ -121,5 +123,57 @@ describe('a smaller tape on chosen pieces', () => {
     const bands = patternDrawing(src, o).prims.filter((p) => p.kind === 'poly' && Math.abs(p.width! - 5 / 64) < 1e-9)
     expect(bands).toHaveLength(1)
     expect(templateDrawings(src, o, templatePageSpec()).pages[0].note).toBe(`Use 3/16" tape on ${little.number}.`)
+  })
+})
+
+describe('tape with a shaped edge', () => {
+  const [piece] = detectPieces(3, 2, []).pieces
+  const seams = { ...newProject().seams, tape: 1 / 4 }
+
+  it.each(TAPE_EDGES.map((e) => e.id))('%s: runs between the narrowest and full width all the way round', (edge) => {
+    const s = { ...seams, edge }
+    const [ring] = shapedRings(piece, s)
+    // the outside edge shows a full seam's width of metal
+    const far = ring.map((p) => distToPolyBoundary(p, piece.outer))
+    expect(Math.max(...far)).toBeLessThan(seamWidth(s) + 1e-6)
+    expect(Math.max(...far)).toBeGreaterThan(seamWidth(s) - 0.2 * edgeDepth(s))
+    expect(Math.min(...far)).toBeGreaterThan(seamWidth(s) - edgeDepth(s) - 1e-6)
+    expect(Math.min(...far)).toBeLessThan(seamWidth(s) - 0.7 * edgeDepth(s))
+    expect(narrowestWidth(s)).toBeGreaterThan(s.foilGap)
+    expect(averageWidth(s)).toBeGreaterThan(narrowestWidth(s))
+    expect(averageWidth(s)).toBeLessThan(seamWidth(s))
+  })
+
+  it('leaves straight tape and lead came alone', () => {
+    expect(shapedRings(piece, seams)).toEqual([])
+    expect(shapedRings(piece, { ...seams, edge: 'wave', method: 'came' })).toEqual([])
+    expect(narrowestWidth(seams)).toBe(seamWidth(seams))
+  })
+
+  it('is saved with the project, and an unknown edge is dropped', () => {
+    const p = newProject()
+    const r = parseImport(JSON.stringify(exportProject({ ...p, seams: { ...seams, edge: 'scallop', smallEdge: 'lace' as never } }, [])))
+    if (r.kind !== 'project') throw new Error()
+    expect(r.project.seams.edge).toBe('scallop')
+    expect('smallEdge' in r.project.seams).toBe(false)
+  })
+})
+
+describe('symmetry when choosing pieces for the smaller tape', () => {
+  const v = (id: string, x: number) => ({ id, p0: { x, y: 0 }, p1: { x, y: 2 } })
+  it('takes the matching pieces too, but not a different piece in the same place', () => {
+    const at = (lines: ReturnType<typeof v>[]) => {
+      useStore.getState().loadProject({ ...newProject(), width: 6, height: 2, lines })
+      return detectPieces(6, 2, lines).pieces.sort((a, b) => a.label.x - b.label.x)
+    }
+    const even = at([v('a', 1), v('b', 5)])
+    useStore.setState({ symmetry: { mode: 'off', count: 8, mirror: false } })
+    expect(matchingPieces(even[0], even)).toEqual([even[0]])
+    useStore.setState({ symmetry: { mode: 'mirror-x', count: 8, mirror: false } })
+    expect(matchingPieces(even[0], even)).toEqual([even[0], even[2]])
+    expect(matchingPieces(even[1], even)).toEqual([even[1]])
+    const uneven = at([v('a', 1), v('b', 4)])
+    expect(matchingPieces(uneven[0], uneven)).toEqual([uneven[0]])
+    useStore.setState({ symmetry: { mode: 'off', count: 8, mirror: false } })
   })
 })

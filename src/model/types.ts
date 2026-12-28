@@ -38,6 +38,9 @@ export type PieceAssignment = {
 
 export type SeamMethod = 'foil' | 'came'
 
+/** Copper tape sold with a shaped edge; plain tape is straight. */
+export type TapeEdge = 'wave' | 'scallop' | 'zigzag' | 'deckle'
+
 export type SeamSettings = {
   method: SeamMethod
   foilGap: number
@@ -45,6 +48,9 @@ export type SeamSettings = {
   tape?: number
   /** a second tape, for the pieces marked `smallTape` */
   smallTape?: number
+  /** shaped edges of the two tapes; absent = straight */
+  edge?: TapeEdge
+  smallEdge?: TapeEdge
   cameHeart: number
   borderInset: number
 }

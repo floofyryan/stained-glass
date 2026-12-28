@@ -5,6 +5,8 @@
  */
 import { defaultChecks, defaultLayout, defaultSeams, defaultStructure, uid } from './defaults'
 import { TAPE_RANGE } from '../geometry/seams'
+import { edgeShape } from '../geometry/tapeEdge'
+import type { TapeEdge } from './types'
 import { isHex } from './solder'
 import { GLASS_TYPES, type Bar, type GlassSheet, type LeadLine, type Mesh, type MeshFace, type Modifier, type Object3D, type ObjectFace, type ObjectKind, type ObjectParams, type PanelShape, type PathSeg, type V3, type PieceAssignment, type Project, type Pt, type SectionBreak, type SectionName, type TraceImage } from './types'
 
@@ -117,6 +119,10 @@ export function readProject(v: unknown): Project {
   const fits = (t: unknown): t is number => typeof t === 'number' && t >= TAPE_RANGE.min && t <= TAPE_RANGE.max
   if (fits(tape)) p.seams.tape = tape
   if (fits(seams.smallTape)) p.seams.smallTape = seams.smallTape
+  const edge = edgeShape(seams.edge as TapeEdge)
+  const smallEdge = edgeShape(seams.smallEdge as TapeEdge)
+  if (edge) p.seams.edge = edge.id
+  if (smallEdge) p.seams.smallEdge = smallEdge.id
   if (isHex(v.solder)) p.solder = v.solder
   readStructure(v, p)
   return p

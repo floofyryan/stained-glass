@@ -1,5 +1,7 @@
 import { pointInShape } from '../geometry/polygon'
-import type { Piece } from '../geometry/regions'
+import { symmetricPoints } from '../geometry/fixes'
+import { panelOf } from '../geometry/outline'
+import { pieceAt, type Piece } from '../geometry/regions'
 import { uid } from '../model/defaults'
 import type { PieceAssignment } from '../model/types'
 import { useStore } from './store'
@@ -55,4 +57,14 @@ export function setSmallTape(pieces: Piece[], on: boolean) {
     if (on) for (const q of todo) assignments.push({ id: uid('as_'), seed: q.label, smallTape: true })
     return { ...p, assignments }
   }, { label: `${on ? 'Small' : 'Main'} tape on ${n === 1 ? `piece ${pieces[0].number}` : `${n} pieces`}`, kind: 'settings' })
+}
+
+/** A piece and, with symmetry on, those that match it: the same size, at its other symmetric places. */
+export function matchingPieces(piece: Piece, pieces: Piece[]): Piece[] {
+  const { symmetry, project: p } = useStore.getState()
+  if (symmetry.mode === 'off') return [piece]
+  const found = symmetricPoints(piece.label, symmetry, panelOf(p.width, p.height, p.shape))
+    .map((q) => pieceAt(pieces, q))
+    .filter((q): q is Piece => !!q && Math.abs(q.area - piece.area) < piece.area * 0.05)
+  return [...new Set([piece, ...found])]
 }

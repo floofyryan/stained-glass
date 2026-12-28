@@ -8,7 +8,7 @@ import { Canvas } from './Canvas'
 import { InchInput } from './InchInput'
 import { PieceNumbers } from './layers'
 import { NextStep } from './NextStep'
-import { setSmallTape } from '../store/assign'
+import { matchingPieces, setSmallTape } from '../store/assign'
 import { TapePicks } from './glassLayers'
 import { TapeWidth } from './TapeWidth'
 import { StructurePanel } from './StructurePanel'
@@ -72,7 +72,7 @@ export function SeamsMode() {
       <Canvas
         onPieceClick={(pid) => {
           const hit = pieces.find((p) => p.id === pid)
-          if (useStore.getState().pickTape && hit) return setSmallTape([hit], !assigned.get(hit.id)?.smallTape)
+          if (useStore.getState().pickTape && hit) return setSmallTape(matchingPieces(hit, pieces), !assigned.get(hit.id)?.smallTape)
           set({ selectedPiece: pid })
         }}
       >

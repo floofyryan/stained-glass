@@ -588,7 +588,7 @@ h3 .right {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.solder path {
+.solder path:not(.shaped path) {
   fill: none;
   stroke-linecap: round;
   stroke-linejoin: round;
@@ -796,13 +796,30 @@ h3 .right {
   fill: #e7f1e2;
 }
 .check-fill.warning {
-  fill: #fbe8c6;
+  fill: #ffd27a;
 }
 .check-fill.error {
-  fill: #f6cfd2;
+  fill: #f59aa2;
 }
-.check-fill.sel {
+.check-glow {
+  fill: none;
+  stroke: var(--warn);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+.check-glow.error {
+  stroke: var(--bad);
+}
+.check-glow.sel {
+  stroke: var(--accent);
+  stroke-width: 5px;
+}
+.check-dim {
+  fill: #fff;
   fill-opacity: 0.6;
+  pointer-events: none;
 }
 .split-line {
   stroke: var(--accent);
@@ -1041,6 +1058,26 @@ h3 .right {
 .tape h4 {
   margin: 0 0 6px;
   font-size: 13px;
+}
+.tape-edges {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 4px;
+  margin: 6px 0 8px;
+}
+.tape-edges button {
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+  padding: 5px 0;
+  font-size: 10.5px;
+}
+.tape-edges button.active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.tape-edges path {
+  fill: #b87333;
 }
 .tape .seg button {
   padding-inline: 4px;

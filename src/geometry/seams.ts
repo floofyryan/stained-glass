@@ -47,10 +47,10 @@ export function inSmallTape(pieces: Piece[], assigned: Map<string, PieceAssignme
  */
 export type SeamPlan = { width: number; wider?: { width: number; ids: Set<string> } }
 
-export function seamPlan(pieces: Piece[], assigned: Map<string, PieceAssignment>, s: SeamSettings): SeamPlan {
+export function seamPlan(pieces: Piece[], assigned: Map<string, PieceAssignment>, s: SeamSettings, widthOf = seamWidth): SeamPlan {
   const small = new Set(inSmallTape(pieces, assigned, s).map((p) => p.id))
-  const main = seamWidth(s)
-  const second = seamWidth(s, true)
+  const main = widthOf(s)
+  const second = widthOf(s, true)
   if (!small.size || second === main) return { width: main }
   if (second > main) return { width: main, wider: { width: second, ids: small } }
   return { width: second, wider: { width: main, ids: new Set(pieces.filter((p) => !small.has(p.id)).map((p) => p.id)) } }
@@ -62,9 +62,8 @@ export function widerBand(piece: Piece, width: number): Poly[] {
   return c.collapsed ? [] : [c.outline, ...c.holes]
 }
 
-/** How much of a piece (0 to 1) still shows once its seams are finished. */
-export function glassShowing(piece: Piece, s: SeamSettings, small = false): number {
-  const w = seamWidth(s, small)
+/** How much of a piece (0 to 1) still shows once seams `w` wide are finished. */
+export function glassShowing(piece: Piece, s: SeamSettings, w = seamWidth(s)): number {
   const seen = cuttingPiece(piece, { ...s, method: 'foil', foilGap: w, borderInset: w })
   return seen.collapsed ? 0 : Math.min(1, polygonArea(seen) / piece.area)
 }
