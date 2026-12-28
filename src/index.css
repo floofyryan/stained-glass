@@ -1028,6 +1028,13 @@ h3 .right {
   font-weight: 600;
 }
 
+.tape-pick {
+  fill: var(--accent);
+  fill-opacity: 0.35;
+  stroke: #fff;
+  stroke-width: 2px;
+  vector-effect: non-scaling-stroke;
+}
 .tape {
   margin: 10px 0;
 }

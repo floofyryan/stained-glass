@@ -1,4 +1,4 @@
-import { seamWidth } from '../../geometry/seams'
+import { seamPlan } from '../../geometry/seams'
 import { DEFAULT_SOLDER } from '../../model/solder'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { edgeEnds, edges, faceAsObjectFace } from '../../mesh/mesh'
@@ -123,12 +123,13 @@ export function ModelMode() {
   const frameFaces = useMemo(() => (saved ? saved.faces.map((f) => faceAsObjectFace(saved, f)) : undefined), [saved])
   const showSolder = useStore((s) => s.showSolder)
   const solder = useStore((s) => s.project.solder ?? DEFAULT_SOLDER)
-  const solderWidth = useStore((s) => seamWidth(s.project.seams))
-  const metal = useMemo(() => (showSolder ? { color: solder, width: solderWidth } : undefined), [showSolder, solder, solderWidth])
+  const seams = useStore((s) => s.project.seams)
+  const plan = useMemo(() => seamPlan(pieces, assigned, seams), [pieces, assigned, seams])
+  const metal = useMemo(() => (showSolder ? { color: solder, ...plan } : undefined), [showSolder, solder, plan])
   const vp = useMemo(() => {
     const lib = new Map(library.map((g) => [g.id, g]))
-    return viewPieces(pieces, (id) => lib.get(assigned.get(id)?.glassId ?? '')?.color ?? null)
-  }, [pieces, assigned, library])
+    return viewPieces(pieces, (id) => lib.get(assigned.get(id)?.glassId ?? '')?.color ?? null, plan.wider)
+  }, [pieces, assigned, library, plan])
 
   if (!object || !mesh) return <div className="model-empty">This project isn’t a 3D object.</div>
   const switchMode = (edit: boolean) => {

@@ -175,7 +175,9 @@ window that size needs building in sections with reinforcing bars.
   *Show the solder* draws it finished, in silver, pewter, black, copper, brass,
   gold or any colour, on flat panels and in the 3D view. It asks what width of
   copper tape you use, and draws the solder lines (on screen and on the printed
-  pattern) at the width that tape gives on 1/8 in glass.
+  pattern) at the width that tape gives on 1/8 in glass. A second, smaller tape
+  can go on just the pieces you choose, by clicking them or by size; the printed
+  templates say which pieces those are.
 - **Check**: flags deep inside curves, thin necks, tiny pieces, sharp and inside
   corners, islands, hinge lines and points, and pieces too big for any sheet you own,
   with suggested split lines.

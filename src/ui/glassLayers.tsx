@@ -1,7 +1,8 @@
 import { outlinePath, panelOf } from '../geometry/outline'
 import { lineToSvgPath } from '../geometry/bezier'
 import { shapeToSvgPath } from '../geometry/polygon'
-import { seamWidth } from '../geometry/seams'
+import { useId, useMemo, type ReactNode } from 'react'
+import { inSmallTape, seamPlan } from '../geometry/seams'
 import type { Piece } from '../geometry/regions'
 import { grainAngleOf, litColor } from '../model/glass'
 import { beadColors, DEFAULT_SOLDER } from '../model/solder'
@@ -26,23 +27,51 @@ export function GrainArrow({ at, angle, size }: { at: { x: number; y: number }; 
   )
 }
 
+/**
+ * Draws seams at the width their tape gives. Where some pieces have narrower
+ * tape, the wide seams are drawn over the narrow ones everywhere but inside
+ * those pieces.
+ */
+function Seams({ draw }: { draw: (w: number) => ReactNode }) {
+  const seams = useStore((s) => s.project.seams)
+  const { pieces, assigned } = usePieces()
+  const id = useId()
+  const { width, wider } = useMemo(() => seamPlan(pieces, assigned, seams), [pieces, assigned, seams])
+  if (!wider) return draw(width)
+  const narrow = pieces.filter((p) => !wider.ids.has(p.id))
+  return (
+    <>
+      <clipPath id={id}>
+        <path clipRule="evenodd" d={'M-1000 -1000H2000V2000H-1000Z' + narrow.map((p) => shapeToSvgPath(p.outer, p.holes)).join('')} />
+      </clipPath>
+      {draw(width)}
+      <g clipPath={`url(#${id})`}>{draw(wider.width)}</g>
+    </>
+  )
+}
+
 export function LeadLines({ lit }: { lit?: boolean }) {
   const project = useStore((s) => s.project)
-  const w = seamWidth(project.seams)
-  const folds = panelOf(project.width, project.height, project.shape).folds
+  const panel = panelOf(project.width, project.height, project.shape)
   return (
     <g className={lit ? 'leads lit' : 'leads'} style={{ pointerEvents: 'none' }}>
-      {[...folds, ...project.lines].map((l) => (
-        <path key={l.id} d={lineToSvgPath(l)} strokeWidth={w} />
-      ))}
-      <path d={outlinePath(panelOf(project.width, project.height, project.shape).lines)} strokeWidth={w * 2} fill="none" />
-      {lit && (
-        <g className="lead-shine">
-          {project.lines.map((l) => (
-            <path key={l.id} d={lineToSvgPath(l)} strokeWidth={w * 0.25} />
-          ))}
-        </g>
-      )}
+      <Seams
+        draw={(w) => (
+          <>
+            {[...panel.folds, ...project.lines].map((l) => (
+              <path key={l.id} d={lineToSvgPath(l)} strokeWidth={w} />
+            ))}
+            <path d={outlinePath(panel.lines)} strokeWidth={w * 2} fill="none" />
+            {lit && (
+              <g className="lead-shine">
+                {project.lines.map((l) => (
+                  <path key={l.id} d={lineToSvgPath(l)} strokeWidth={w * 0.25} />
+                ))}
+              </g>
+            )}
+          </>
+        )}
+      />
     </g>
   )
 }
@@ -51,19 +80,38 @@ export function LeadLines({ lit }: { lit?: boolean }) {
 export function SolderLines({ lit }: { lit?: boolean }) {
   const project = useStore((s) => s.project)
   const panel = panelOf(project.width, project.height, project.shape)
-  const w = seamWidth(project.seams)
   const c = beadColors(project.solder ?? DEFAULT_SOLDER, lit)
   const seams = [...panel.folds, ...project.lines].map(lineToSvgPath).join('')
   const edge = outlinePath(panel.lines)
-  const up = -w * 0.13 // the light comes from the top left
   return (
     <g className="solder" style={{ pointerEvents: 'none' }}>
-      {([[c.edge, 1, 0], [c.body, 0.74, 0], [c.sheen, 0.24, up]] as const).map(([stroke, k, d]) => (
-        <g key={k} stroke={stroke} transform={d ? `translate(${d} ${d})` : undefined}>
-          <path d={edge} strokeWidth={w * 2 * k} />
-          <path d={seams} strokeWidth={w * k} />
-        </g>
+      <Seams
+        draw={(w) =>
+          // the light comes from the top left
+          ([[c.edge, 1, 0], [c.body, 0.74, 0], [c.sheen, 0.24, -w * 0.13]] as const).map(([stroke, k, d]) => (
+            <g key={k} stroke={stroke} transform={d ? `translate(${d} ${d})` : undefined}>
+              <path d={edge} strokeWidth={w * 2 * k} />
+              <path d={seams} strokeWidth={w * k} />
+            </g>
+          ))
+        }
+      />
+    </g>
+  )
+}
+
+/** While choosing pieces for the second tape: which have it, and every piece's number. */
+export function TapePicks() {
+  const picking = useStore((s) => s.pickTape)
+  const seams = useStore((s) => s.project.seams)
+  const { pieces, assigned } = usePieces()
+  if (!picking) return null
+  return (
+    <g style={{ pointerEvents: 'none' }}>
+      {inSmallTape(pieces, assigned, seams).map((p) => (
+        <path key={p.id} d={shapeToSvgPath(p.outer, p.holes)} fillRule="evenodd" className="tape-pick" />
       ))}
+      <PieceNumbers pieces={pieces} />
     </g>
   )
 }
@@ -141,6 +189,7 @@ export function GlassFills({ highlight, dimUnassigned }: { highlight?: string | 
         </g>
         <rect x={0} y={0} width={W} height={H} fill="url(#backlight)" style={{ mixBlendMode: 'multiply' }} pointerEvents="none" />
         {solder ? <SolderLines lit /> : <LeadLines lit />}
+        <TapePicks />
       </g>
     )
   }
@@ -170,6 +219,7 @@ export function GlassFills({ highlight, dimUnassigned }: { highlight?: string | 
         const size = Math.min(28 * px, Math.sqrt(p.area) * 0.6)
         return <GrainArrow key={p.id} at={{ x: p.label.x, y: p.label.y + size * 0.55 }} angle={grainAngleOf(assigned.get(p.id), g)} size={size} />
       })}
+      <TapePicks />
       {highlight && pieces.find((p) => p.id === highlight) && (
         <path d={shapeToSvgPath(pieces.find((p) => p.id === highlight)!.outer)} className="piece-highlight" />
       )}

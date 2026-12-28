@@ -60,6 +60,7 @@ function readAssignment(v: unknown): PieceAssignment | null {
   const out: PieceAssignment = { id: str(v.id, uid('as_')), seed }
   if (typeof v.glassId === 'string') out.glassId = v.glassId
   if (typeof v.grainAngle === 'number' && Number.isFinite(v.grainAngle)) out.grainAngle = v.grainAngle
+  if (v.smallTape === true) out.smallTape = true
   return out
 }
 
@@ -113,7 +114,9 @@ export function readProject(v: unknown): Project {
   const shape = readShape(v.shape, width, height)
   if (shape) p.shape = shape
   const tape = seams.tape
-  if (typeof tape === 'number' && tape >= TAPE_RANGE.min && tape <= TAPE_RANGE.max) p.seams.tape = tape
+  const fits = (t: unknown): t is number => typeof t === 'number' && t >= TAPE_RANGE.min && t <= TAPE_RANGE.max
+  if (fits(tape)) p.seams.tape = tape
+  if (fits(seams.smallTape)) p.seams.smallTape = seams.smallTape
   if (isHex(v.solder)) p.solder = v.solder
   readStructure(v, p)
   return p

@@ -1,4 +1,4 @@
-import { seamWidth } from '../geometry/seams'
+import { seamPlan } from '../geometry/seams'
 import { DEFAULT_SOLDER } from '../model/solder'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { objectJoints } from '../geometry/assembly'
@@ -48,12 +48,13 @@ export function ObjectView() {
   const inModel = useStore((s) => s.mode === 'model' || s.mode === 'layout' || s.mode === 'print')
   const showSolder = useStore((s) => s.showSolder)
   const solder = useStore((s) => s.project.solder ?? DEFAULT_SOLDER)
-  const solderWidth = useStore((s) => seamWidth(s.project.seams))
-  const metal = useMemo(() => (showSolder ? { color: solder, width: solderWidth } : undefined), [showSolder, solder, solderWidth])
+  const seams = useStore((s) => s.project.seams)
+  const plan = useMemo(() => seamPlan(pieces, assigned, seams), [pieces, assigned, seams])
+  const metal = useMemo(() => (showSolder ? { color: solder, ...plan } : undefined), [showSolder, solder, plan])
   const vp = useMemo(() => {
     const lib = new Map(library.map((g) => [g.id, g]))
-    return viewPieces(pieces, (id) => lib.get(assigned.get(id)?.glassId ?? '')?.color ?? null)
-  }, [pieces, assigned, library])
+    return viewPieces(pieces, (id) => lib.get(assigned.get(id)?.glassId ?? '')?.color ?? null, plan.wider)
+  }, [pieces, assigned, library, plan])
 
   // play: lay it flat, then fold it up
   const raf = useRef(0)

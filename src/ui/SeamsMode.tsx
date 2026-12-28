@@ -8,6 +8,8 @@ import { Canvas } from './Canvas'
 import { InchInput } from './InchInput'
 import { PieceNumbers } from './layers'
 import { NextStep } from './NextStep'
+import { setSmallTape } from '../store/assign'
+import { TapePicks } from './glassLayers'
 import { TapeWidth } from './TapeWidth'
 import { StructurePanel } from './StructurePanel'
 import { AssemblySection } from './AssemblySection'
@@ -50,7 +52,7 @@ export function SeamsMode() {
   const project = useStore((s) => s.project)
   const sel = useStore((s) => s.selectedPiece)
   const { update, set } = useStore.getState()
-  const { pieces } = usePieces()
+  const { pieces, assigned } = usePieces()
   const cutting = useCutting()
   const s = project.seams
   const setSeams = (patch: Partial<typeof s>) => update((p) => ({ ...p, seams: { ...p.seams, ...patch } }))
@@ -67,8 +69,15 @@ export function SeamsMode() {
 
   return (
     <>
-      <Canvas onPieceClick={(pid) => set({ selectedPiece: pid })}>
+      <Canvas
+        onPieceClick={(pid) => {
+          const hit = pieces.find((p) => p.id === pid)
+          if (useStore.getState().pickTape && hit) return setSmallTape([hit], !assigned.get(hit.id)?.smallTape)
+          set({ selectedPiece: pid })
+        }}
+      >
         <SeamsOverlay />
+        <TapePicks />
       </Canvas>
       <div className="side-panel">
         <section>

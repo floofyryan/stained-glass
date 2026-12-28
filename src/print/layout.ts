@@ -7,7 +7,8 @@
 import { flattenLine } from '../geometry/bezier'
 import { bbox, distToPolyBoundary, minAreaRect, pointInShape, rotatedSize, type Poly } from '../geometry/polygon'
 import { labelPoint, type Piece } from '../geometry/regions'
-import type { CuttingPiece } from '../geometry/seams'
+import { widerBand, type CuttingPiece, type SeamPlan } from '../geometry/seams'
+import { fmtIn } from '../model/units'
 import type { GlassSheet, LeadLine, PieceAssignment } from '../model/types'
 import { grainAngleOf } from '../model/glass'
 import { finish, packSteps, turn, type PackPlacement, type PackRoom } from './pack'
@@ -236,6 +237,10 @@ export type PrintSource = {
   library: GlassSheet[]
   /** visual width of the lead / foil line on the pattern */
   leadWidth: number
+  /** pieces in wider tape, whose side of each line is thicker */
+  wider?: SeamPlan['wider']
+  /** pieces to wrap in the second tape, said on the templates */
+  smallTape?: { width: number; ids: Set<string> }
   /** 3D objects: letters on the edges that solder together but are apart in the layout */
   seamTags?: { label: string; at: Pt }[]
 }
@@ -297,6 +302,10 @@ export function patternDrawing(src: PrintSource, o: DrawOptions): Drawing {
     stroke: INK,
     width: w,
   })
+  const wider = src.wider
+  if (wider)
+    for (const p of src.pieces)
+      if (wider.ids.has(p.id)) for (const ring of widerBand(p, wider.width)) prims.push({ kind: 'poly', pts: ring, closed: true, stroke: INK, width: wider.width / 2 })
   for (const p of src.pieces) prims.push(...pieceLabels(p.outer, p.holes, p.number, lib.get(src.assigned.get(p.id)?.glassId ?? ''), src.assigned.get(p.id), o, p.label))
   for (const t of src.seamTags ?? []) {
     prims.push({ kind: 'circle', x: t.at.x, y: t.at.y, r: 0.13, stroke: INK, width: 0.012, fill: '#ffffff' })
@@ -438,7 +447,7 @@ function templateLabels(outer: Poly, holes: Poly[], number: number, name: string
 export type PackedTemplates = { placements: PackPlacement[]; pages: number; tooBig: string[] }
 
 /** what a page's smallest templates had no room for */
-type LeftOff = { names: string[]; arrows: number[] }
+type LeftOff = { names: string[]; arrows: number[]; taped: number[] }
 
 /** clear paper between templates, to cut along */
 const TEMPLATE_GAP = 0.21
@@ -475,19 +484,20 @@ export function templateDrawings(src: PrintSource, o: DrawOptions, spec: PageSpe
     prims.push({ kind: 'poly', pts: outer, closed: true, stroke: INK, width: 0.014 })
     for (const h of holes) prims.push({ kind: 'poly', pts: h, closed: true, stroke: INK, width: 0.014 })
     const labels = templateLabels(outer, holes, number, g?.name, o.grain && g && g.grain !== 'none' ? grainAngleOf(a, g) + angle : undefined)
+    if (src.smallTape?.ids.has(cut.pieceId)) left.taped.push(number)
     if (!labels.named) left.names.push(`${number} ${g!.name}`)
     if (!labels.grained) left.arrows.push(number)
     prims.push(...labels.prims)
     return { prims, bottom: bbox(outer).maxY }
   }
-  const noteOf = ({ names, arrows }: LeftOff) => {
-    const said = [names.length && `Too small for the glass name: ${names.join(', ')}.`, arrows.length && `Too small for the grain arrow: ${arrows.join(', ')}.`].filter(Boolean)
+  const noteOf = ({ names, arrows, taped }: LeftOff) => {
+    const said = [taped.length && `Use ${fmtIn(src.smallTape!.width, 32)} tape on ${taped.join(', ')}.`, names.length && `Too small for the glass name: ${names.join(', ')}.`, arrows.length && `Too small for the grain arrow: ${arrows.join(', ')}.`].filter(Boolean)
     return said.length ? { note: said.join(' ') } : {}
   }
 
   const pages: Drawing[] = []
   for (let i = 0; i < packed.pages; i++) {
-    const left: LeftOff = { names: [], arrows: [] }
+    const left: LeftOff = { names: [], arrows: [], taped: [] }
     const drawn = packed.placements.filter((p) => p.page === i).map((p) => draw(cuts.get(p.id)!, p.angle, p.dx, p.dy, left))
     pages.push({ width: box.w, height: spec.roll ? Math.max(...drawn.map((d) => d.bottom)) : box.h, prims: drawn.flatMap((d) => d.prims), ...noteOf(left) })
   }
@@ -503,7 +513,7 @@ export function templateDrawings(src: PrintSource, o: DrawOptions, spec: PageSpe
       if (n < best.n) best = { angle, n, w, h }
     }
     const bb = bbox(cut.outline.map((p) => turn(p, best.angle)))
-    return { width: best.w, height: best.h, prims: draw(cut, best.angle, -bb.minX, -bb.minY, { names: [], arrows: [] }).prims }
+    return { width: best.w, height: best.h, prims: draw(cut, best.angle, -bb.minX, -bb.minY, { names: [], arrows: [], taped: [] }).prims }
   })
   return { pages, oversize }
 }

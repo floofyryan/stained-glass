@@ -6,9 +6,10 @@ import { pointInPolygon } from '../geometry/polygon'
 import type { Piece } from '../geometry/regions'
 import type { LeadLine, Object3D, ObjectFace, Pt, V3 } from '../model/types'
 import { LEAD, createGlassScene, type GlassScene, type SceneData, type SceneFace } from './viewport/glassScene'
+import { widerBand, type SeamPlan } from '../geometry/seams'
 import type { PointerInfo, ScreenFace, ViewCtx, ViewTool } from './viewport/types'
 
-export type ViewPiece = { id?: string; outer: Pt[]; holes?: Pt[][]; color: string | null }
+export type ViewPiece = { id?: string; outer: Pt[]; holes?: Pt[][]; color: string | null; /** rings that thicken its side of its seams, in wider tape */ bands?: Pt[][] }
 
 const CLEAR = '#dfe8ea'
 
@@ -93,7 +94,7 @@ function shortWay(from: number, to: number) {
 }
 
 /** Finished solder (or lead): its colour, and width in inches. */
-type Metal = { color: string; width: number }
+type Metal = { color: string } & SeamPlan
 
 /** Lead lines and pieces sorted onto the faces they lie on. */
 function sceneFor(faces: ObjectFace[], netFaces: ObjectFace[], pieces: ViewPiece[], lines: LeadLine[], tints?: (string | null)[], metal?: Metal): SceneData {
@@ -106,13 +107,13 @@ function sceneFor(faces: ObjectFace[], netFaces: ObjectFace[], pieces: ViewPiece
       const q = p.outer.reduce((a, b) => ({ x: a.x + b.x / p.outer.length, y: a.y + b.y / p.outer.length }), { x: 0, y: 0 })
       return pointInPolygon(q, net) || p.outer.every((w) => pointInPolygon(w, net))
     })
-    return { net, xyz: f.xyz, pieces: mine.length ? mine : [{ outer: net, color: null }], lines: perFace[i], tint: tints?.[i] ?? null }
+    return { net, xyz: f.xyz, pieces: mine.length ? mine : [{ outer: net, color: null }], lines: perFace[i], bands: metal?.wider && mine.flatMap((p) => p.bands ?? []), tint: tints?.[i] ?? null }
   })
   let size = 1
   const pts = faces.flatMap((f) => f.xyz)
   if (pts.length) size = Math.max(...[0, 1, 2].map((k) => Math.max(...pts.map((p) => p[k])) - Math.min(...pts.map((p) => p[k]))))
   // solder at its real width, but never too thin to see
-  if (metal) return { faces: sf, lead: Math.max(metal.width, size * 0.004), edge: Math.max(metal.width, size * 0.004), metal: metal.color }
+  if (metal) return { faces: sf, lead: Math.max(metal.width, size * 0.004), edge: Math.max(metal.width, size * 0.004), band: metal.wider && metal.wider.width / 2, metal: metal.color }
   return { faces: sf, lead: Math.max(0.07, size * 0.006), edge: Math.max(0.11, size * 0.01) }
 }
 
@@ -637,6 +638,6 @@ function paint2D(g: CanvasRenderingContext2D, cam: ReturnType<typeof camera>, sc
 }
 
 /** Pieces with their glass colours, for the viewer. */
-export function viewPieces(pieces: Piece[], colorOf: (id: string) => string | null): ViewPiece[] {
-  return pieces.map((p) => ({ id: p.id, outer: p.outer, holes: p.holes, color: colorOf(p.id) }))
+export function viewPieces(pieces: Piece[], colorOf: (id: string) => string | null, wider?: SeamPlan['wider']): ViewPiece[] {
+  return pieces.map((p) => ({ id: p.id, outer: p.outer, holes: p.holes, color: colorOf(p.id), ...(wider?.ids.has(p.id) && { bands: widerBand(p, wider.width) }) }))
 }

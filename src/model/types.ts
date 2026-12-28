@@ -32,6 +32,8 @@ export type PieceAssignment = {
   glassId?: string
   /** Desired grain direction in panel coordinates, degrees (0 = horizontal). */
   grainAngle?: number
+  /** wrapped in the second tape (`SeamSettings.smallTape`) */
+  smallTape?: true
 }
 
 export type SeamMethod = 'foil' | 'came'
@@ -41,6 +43,8 @@ export type SeamSettings = {
   foilGap: number
   /** width of the copper tape; absent until the user has said */
   tape?: number
+  /** a second tape, for the pieces marked `smallTape` */
+  smallTape?: number
   cameHeart: number
   borderInset: number
 }

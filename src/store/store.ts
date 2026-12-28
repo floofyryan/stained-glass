@@ -62,6 +62,8 @@ type State = {
   litPreview: boolean
   /** show the finished solder (or lead) in its colour */
   showSolder: boolean
+  /** clicking pieces chooses which get the second tape */
+  pickTape: boolean
   focus: { x: number; y: number; nonce: number } | null
   loaded: boolean
   saveState: 'idle' | 'saving' | 'saved' | 'error'
@@ -157,6 +159,7 @@ export const useStore = create<State & Actions>((set, get) => ({
   showNumbers: true,
   litPreview: false,
   showSolder: false,
+  pickTape: false,
   focus: null,
   loaded: false,
   saveState: 'idle',

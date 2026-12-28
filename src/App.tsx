@@ -16,7 +16,7 @@ import { DrawOverlay } from './ui/layers'
 import { GlassPanel } from './ui/GlassPanel'
 import { GlassFills } from './ui/glassLayers'
 import { usePieces } from './store/analysis'
-import { assignPiece } from './store/assign'
+import { assignPiece, setSmallTape } from './store/assign'
 import { LibraryDialog } from './ui/LibraryDialog'
 import { useState } from 'react'
 import { CheckMode } from './ui/CheckMode'
@@ -161,6 +161,7 @@ function GlassMode() {
         onPieceClick={(pid, _p, mods) => {
           const piece = pieces.find((p) => p.id === pid)
           if (!piece) return set({ selectedPiece: null })
+          if (useStore.getState().pickTape) return setSmallTape([piece], !assigned.get(piece.id)?.smallTape)
           if (mods.shift) return set({ activeGlass: assigned.get(piece.id)?.glassId ?? null, selectedPiece: pid })
           if (active === '') assignPiece(piece, { glassId: undefined })
           else if (active) assignPiece(piece, { glassId: active })

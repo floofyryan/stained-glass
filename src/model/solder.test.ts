@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { detectPieces } from '../geometry/regions'
-import { glassShowing, seamWidth, TAPES } from '../geometry/seams'
+import { assignmentsByPiece } from '../geometry/regions'
+import { glassShowing, inSmallTape, seamPlan, seamWidth, TAPES, widerBand } from '../geometry/seams'
+import { patternDrawing, templateDrawings, templatePageSpec, type PrintSource } from '../print/layout'
+import { cuttingPieces } from '../geometry/seams'
+import { assignMany, assignPiece, setSmallTape } from '../store/assign'
+import { useStore } from '../store/store'
 import { newProject } from './defaults'
 import { exportProject, parseImport } from './fileFormat'
 import { beadColors, SOLDER_FINISHES } from './solder'
@@ -56,5 +61,65 @@ describe('copper tape', () => {
     }
     expect(read(1 / 4)).toBe(1 / 4)
     for (const bad of [undefined, 0, -1, 9, '1/4']) expect(read(bad)).toBeUndefined()
+  })
+})
+
+describe('a smaller tape on chosen pieces', () => {
+  const line = { id: 'l', p0: { x: 1, y: 0 }, p1: { x: 1, y: 2 } }
+  const pieces = detectPieces(4, 2, [line]).pieces
+  const [little, big] = [...pieces].sort((a, b) => a.area - b.area)
+  const seams = { ...newProject().seams, tape: 1 / 4, smallTape: 3 / 16 }
+  const start = () => useStore.getState().loadProject({ ...newProject(), width: 4, height: 2, lines: [line], seams })
+  const now = () => useStore.getState().project
+  const taped = () => inSmallTape(pieces, assignmentsByPiece(pieces, now().assignments), now().seams).map((p) => p.id)
+
+  it('goes on the pieces chosen, and stays there when the glass changes', () => {
+    start()
+    expect(taped()).toEqual([])
+    setSmallTape([little], true)
+    expect(taped()).toEqual([little.id])
+    assignPiece(little, { glassId: 'g_ruby' })
+    assignMany(pieces, 'g_sun')
+    assignMany(pieces, undefined)
+    expect(taped()).toEqual([little.id])
+    useStore.getState().undo()
+    setSmallTape([little], false)
+    expect(taped()).toEqual([])
+    expect(now().assignments.map((a) => a.glassId)).toEqual(['g_sun', 'g_sun'])
+    // without the second tape or in lead came the choice has no effect
+    const chosen = new Map([[little.id, { id: 'a', seed: little.label, smallTape: true as const }]])
+    expect(inSmallTape(pieces, chosen, { ...seams, method: 'came' })).toEqual([])
+    expect(seamPlan(pieces, chosen, { ...seams, smallTape: undefined })).toEqual({ width: 5 / 32 })
+  })
+
+  it('is saved with the project', () => {
+    start()
+    setSmallTape([little], true)
+    const r = parseImport(JSON.stringify(exportProject(now(), [])))
+    if (r.kind !== 'project') throw new Error()
+    expect(r.project.seams.smallTape).toBe(3 / 16)
+    expect(r.project.assignments.map((a) => a.smallTape)).toEqual([true])
+  })
+
+  it('thickens only the other side of a shared seam, whichever tape is wider', () => {
+    const chosen = new Map([[little.id, { id: 'a', seed: little.label, smallTape: true as const }]])
+    const plan = seamPlan(pieces, chosen, seams)
+    expect(plan.width).toBeCloseTo(3 / 32)
+    expect(plan.wider!.width).toBeCloseTo(5 / 32)
+    expect([...plan.wider!.ids]).toEqual([big.id])
+    // the band, stroked half as wide as the seam, covers from the line to half the seam's width
+    const [ring] = widerBand(big, plan.wider!.width)
+    expect(Math.min(...ring.map((p) => p.x)) - 1).toBeCloseTo(plan.wider!.width / 4)
+    expect([...seamPlan(pieces, chosen, { ...seams, smallTape: 5 / 16 }).wider!.ids]).toEqual([little.id])
+  })
+
+  it('is printed: thicker lines beside the others, and the pieces named on the templates', () => {
+    const chosen = new Map([[little.id, { id: 'a', seed: little.label, smallTape: true as const }]])
+    const plan = seamPlan(pieces, chosen, seams)
+    const src: PrintSource = { width: 4, height: 2, lines: [line], pieces, cutting: cuttingPieces(pieces, seams), assigned: chosen, library: [], leadWidth: plan.width, wider: plan.wider, smallTape: { width: 3 / 16, ids: new Set([little.id]) } }
+    const o = { tint: false, glassNames: true, grain: true }
+    const bands = patternDrawing(src, o).prims.filter((p) => p.kind === 'poly' && Math.abs(p.width! - 5 / 64) < 1e-9)
+    expect(bands).toHaveLength(1)
+    expect(templateDrawings(src, o, templatePageSpec()).pages[0].note).toBe(`Use 3/16" tape on ${little.number}.`)
   })
 })

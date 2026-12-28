@@ -14,8 +14,8 @@ import { newell, vcross, vdot, vnorm, vsub } from '../../mesh/v3'
 
 export type ScenePiece = { outer: Pt[]; holes?: Pt[][]; color: string | null }
 /** One face: where it is (net and 3D corners), its pieces, and lead lines on it (net polylines). */
-export type SceneFace = { net: Pt[]; xyz: V3[]; pieces: ScenePiece[]; lines: Pt[][]; tint?: string | null }
-export type SceneData = { faces: SceneFace[]; lead: number; edge: number; clear?: string; /** colour of the lead or solder */ metal?: string }
+export type SceneFace = { net: Pt[]; xyz: V3[]; pieces: ScenePiece[]; lines: Pt[][]; bands?: Pt[][]; tint?: string | null }
+export type SceneData = { faces: SceneFace[]; lead: number; edge: number; clear?: string; /** width of the `bands`, closed rings round pieces in wider tape */ band?: number; /** colour of the lead or solder */ metal?: string }
 
 export const LEAD = '#2a2725'
 
@@ -118,6 +118,7 @@ export function createGlassScene(canvas: HTMLCanvasElement): GlassScene | null {
         lp.push(...q[0], ...q[1], ...q[2], ...q[0], ...q[2], ...q[3])
       }
       for (const line of f.lines) for (let i = 0; i < line.length - 1; i++) ribbon(line[i], line[i + 1], d.lead)
+      for (const ring of f.bands ?? []) ring.forEach((a, i) => ribbon(a, ring[(i + 1) % ring.length], d.band!))
       f.net.forEach((a, i) => ribbon(a, f.net[(i + 1) % f.net.length], d.edge))
     }
     const make = (pos: number[], col: number[] | null, mat: MeshBasicMaterial, order: number) => {
