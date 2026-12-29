@@ -10,7 +10,7 @@ import { uid } from '../model/defaults'
 import { readClip, withoutId } from '../model/fileFormat'
 import type { LeadLine, Project, Pt } from '../model/types'
 import { detect } from './analysis'
-import { deleteMatching, networkIn, twinsNow } from './joints'
+import { deleteMatching, networkIn, twinsNow, unlocked } from './joints'
 import { newLineId, useStore, type Clip } from './store'
 import type { StepMeta } from './timeline'
 
@@ -28,7 +28,7 @@ export const isLoose = (ids: string[]) => {
 
 export function selectAll() {
   const { project, set } = useStore.getState()
-  set({ tool: 'select', selection: project.lines.map((l) => l.id) })
+  set({ tool: 'select', selection: unlocked(project.lines.map((l) => l.id)) })
 }
 
 /** The selected lines and the glass of the pieces they enclose, ready to paste. */
@@ -110,22 +110,23 @@ export function readClipText(s: string): Clip | null {
 // ---- changing the selection
 
 function change(m: Affine, make: (p: Project) => LeadLine[], how: StepMeta | false) {
-  const { project, selection, update } = useStore.getState()
+  const { project, update } = useStore.getState()
+  const selection = unlocked(useStore.getState().selection)
   const lines = make(project)
   const all = changeOf(selection, m, twinsNow(selection))
   update((p) => ({ ...p, lines, assignments: carryGlass(p.assignments, piecesOf(project), piecesOf(p, lines), all) }), how)
 }
 
 function reshape(m: Affine, label: string) {
-  const { selection } = useStore.getState()
+  const selection = unlocked(useStore.getState().selection)
   if (!selection.length) return
   const net = networkIn(useStore.getState().project)
   change(m, () => reshapeLines(net, changeOf(selection, m, twinsNow(selection, net)), isLoose(selection)), { label, kind: 'move' })
 }
 
 const centre = () => middleOf(boxOf(chosen()))
-export const turnSelection = (deg: number) => reshape(turnBy(deg, centre()), 'Turned lines')
-export const flipSelection = (axis: 'x' | 'y') => reshape(flipOver(axis, centre()), 'Flipped lines')
+export const turnSelection = (deg: number) => chosen().length && reshape(turnBy(deg, centre()), 'Turned lines')
+export const flipSelection = (axis: 'x' | 'y') => chosen().length && reshape(flipOver(axis, centre()), 'Flipped lines')
 export function sizeSelection(w: number, h: number) {
   const b = boxOf(chosen())
   const [bw, bh] = [b.maxX - b.minX, b.maxY - b.minY]
@@ -136,7 +137,7 @@ let nudging = ''
 /** Move the selection a little. A run of nudges is one step to undo. */
 export function nudgeSelection(by: Pt) {
   const st = useStore.getState()
-  const { selection } = st
+  const selection = unlocked(st.selection)
   if (!selection.length) return
   const run = selection.join()
   if (nudging !== run || !st.pendingBase || st.pendingMeta?.label !== 'Nudged lines') {
@@ -146,4 +147,19 @@ export function nudgeSelection(by: Pt) {
   const net = networkIn(st.project)
   const twins = twinsNow(selection, net)
   change(moveBy(by), () => (isLoose(selection) ? dragAlone(net.lines, selection, by, twins) : dragLines(net, selection, by, twins)), false)
+}
+
+// ---- the user's own shapes
+
+export function saveShape(name: string) {
+  const clip = clipSelection()
+  if (!clip) return
+  const { motifs, set } = useStore.getState()
+  set({ motifs: [...motifs, { id: uid('shp_'), name: name.trim().slice(0, 60) || `Shape ${motifs.length + 1}`, ...clip }] })
+}
+
+export function placeShape(id: string) {
+  const { motifs, project } = useStore.getState()
+  const m = motifs.find((x) => x.id === id)
+  if (m) placeClip(m, { x: project.width / 2, y: project.height / 2 }, `Placed ${m.name}`)
 }

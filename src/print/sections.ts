@@ -110,7 +110,7 @@ const back = (p: Pt, s: Section): Pt => ({ x: p.x + s.bbox.minX, y: p.y + s.bbox
 
 export type SectionPrint = { build: Page[]; pattern: Page[]; templates: Page[] }
 /** How to lay a section out, where it differs from plain pages of `spec`. */
-export type SectionPaper = { pattern?: (d: Drawing, name: string) => Page[]; templates?: PageSpec; packed?: PackedTemplates }
+export type SectionPaper = { pattern?: (d: Drawing, name: string) => Page[]; templates?: PageSpec; packed?: PackedTemplates; /** what the templates are drawn from, when they are reversed */ cut?: PrintSource }
 
 /** One section's pages. The build sheet is always on plain pages of `spec`. */
 export function sectionPrint(s: SectionSource, o: DrawOptions, spec: PageSpec, project: string, method: SeamMethod, include: { pattern: boolean; templates: boolean }, paper: SectionPaper = {}): SectionPrint {
@@ -120,7 +120,7 @@ export function sectionPrint(s: SectionSource, o: DrawOptions, spec: PageSpec, p
     build: include.pattern || include.templates ? buildSheet(s, project, method, spec) : [],
     pattern: include.pattern ? lay(markStructure(patternDrawing(s.src, o), s.bars), `${project} – ${name} – pattern`) : [],
     templates: include.templates
-      ? templatePages(s.src, o, paper.templates ?? spec, paper.packed).map((p) => ({
+      ? templatePages(paper.cut ?? s.src, o, paper.templates ?? spec, paper.packed).map((p) => ({
           ...p,
           title: `${name}: ${p.title}`,
           prims: p.prims.map((x) => (x.kind === 'text' && /^(Cutting templates|Large template) \d/.test(x.text) ? { ...x, text: `${name}: ${x.text}` } : x)),

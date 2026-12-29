@@ -9,6 +9,7 @@ import { repeatCopies } from '../geometry/object3d'
 import { describe, diffProjects, isEmpty, mapDiff, rebase, type Step, type StepEdit, type StepMeta } from './timeline'
 import { runEdit } from './features'
 import { faceRemap, OBJECT_LABELS } from '../geometry/object3d'
+import type { Motif } from '../model/fileFormat'
 import { SHAPE_LABELS } from '../geometry/outline'
 
 /** When an object's sizes change, later steps' lines and glass follow their faces. */
@@ -34,7 +35,7 @@ function editLabel(e: StepEdit, old: string): string {
 }
 
 export type Mode = 'model' | 'draw' | 'glass' | 'check' | 'seams' | 'layout' | 'print'
-export type Tool = 'select' | 'line' | 'curve' | 'pen' | 'shape' | 'pan' | 'image' | 'fill'
+export type Tool = 'select' | 'line' | 'curve' | 'pen' | 'shape' | 'pan' | 'image' | 'fill' | 'measure'
 
 /** An SVG waiting in the import dialog. */
 export type PendingSvg = { name: string; text: string }
@@ -81,8 +82,12 @@ type State = {
   pendingSvg: PendingSvg | null
   /** lines copied, about their own middle, with their glass */
   clip: Clip | null
+  /** the user's own shapes, kept with the glass library */
+  motifs: Motif[]
   /** lines just pasted: they move freely until something else is selected */
   loose: string[]
+  /** lines a button would add, shown while it is pointed at */
+  ghost: LeadLine[]
   /** show the floating 3D view (3D objects) */
   show3d: boolean
   /** 3D objects: the face under the pointer (in the net or the 3D view), and the face picked in the 3D view */
@@ -120,7 +125,7 @@ type Actions = {
   loadProject: (p: Project) => void
   setLibrary: (fn: (l: GlassSheet[]) => GlassSheet[]) => void
   set: (partial: Partial<State>) => void
-  addLines: (lines: LeadLine[]) => void
+  addLines: (lines: LeadLine[], meta?: StepMeta) => void
   deleteLines: (ids: string[]) => void
   focusOn: (x: number, y: number) => void
 }
@@ -180,7 +185,9 @@ export const useStore = create<State & Actions>((set, get) => ({
   selectedTrace: null,
   pendingSvg: null,
   clip: null,
+  motifs: [],
   loose: [],
+  ghost: [],
   show3d: true,
   hoverFace: null,
   pickedFace: null,
@@ -263,12 +270,12 @@ export const useStore = create<State & Actions>((set, get) => ({
   loadProject: (p) => set({ project: p, start: p, steps: [], cursor: 0, pendingBase: null, pendingMeta: null, editingStep: null, selection: [], loose: [], selectedPiece: null, activeGlass: null, selectedTrace: null }),
   setLibrary: (fn) => set({ library: fn(get().library) }),
   set: (partial) => set(partial),
-  addLines: (lines) => {
+  addLines: (lines, meta) => {
     const { symmetry } = get()
     get().update((p) => {
       const copies = repeatCopies(lines, symmetry, panelOf(p.width, p.height, p.shape), p.lines, newLineId)
       return { ...p, lines: [...p.lines, ...lines, ...copies] }
-    })
+    }, meta ?? true)
   },
   deleteLines: (ids) => {
     if (!ids.length) return

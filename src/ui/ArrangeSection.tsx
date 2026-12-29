@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { boxOf } from '../geometry/arrange'
 import type { LeadLine } from '../model/types'
-import { copySelection, duplicateSelection, flipSelection, pasteLines, sizeSelection, turnSelection } from '../store/arrange'
+import { copySelection, duplicateSelection, flipSelection, pasteLines, saveShape, sizeSelection, turnSelection } from '../store/arrange'
 import { useStore } from '../store/store'
 import { InchInput } from './InchInput'
 
@@ -10,6 +10,8 @@ export function ArrangeSection({ sel }: { sel: LeadLine[] }) {
   const clip = useStore((s) => s.clip)
   const [deg, setDeg] = useState('45')
   const [keep, setKeep] = useState(true)
+  const [name, setName] = useState<string | null>(null)
+  const [saved, setSaved] = useState('')
   const box = useMemo(() => (sel.length ? boxOf(sel) : null), [sel])
   if (!box)
     return clip ? (
@@ -80,6 +82,27 @@ export function ArrangeSection({ sel }: { sel: LeadLine[] }) {
           <input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} /> Keep proportions
         </label>
       )}
+      {name === null ? (
+        <div className="row small">
+          <button onClick={() => setName('')} title="Keep these lines to use again in any design">
+            Save as a shape…
+          </button>
+        </div>
+      ) : (
+        <form
+          className="row small"
+          onSubmit={(e) => {
+            e.preventDefault()
+            saveShape(name)
+            setSaved(name.trim() || 'the shape')
+            setName(null)
+          }}
+        >
+          <input autoFocus value={name} placeholder="Name, like Rose leaf" aria-label="Name of the shape" onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && setName(null)} />
+          <button className="primary">Save</button>
+        </form>
+      )}
+      {saved && name === null && <p className="ok-note">Saved {saved}. It is in the Shapes tool (S), under My shapes.</p>}
       <p className="hint">Lines joined to these stretch to follow. Pasted lines move freely until you select something else.</p>
     </section>
   )

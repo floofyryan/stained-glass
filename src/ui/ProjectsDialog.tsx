@@ -7,7 +7,7 @@ import { SAMPLES, type Sample } from '../model/samples'
 import type { GlassSheet, Project } from '../model/types'
 import { formatFraction } from '../model/units'
 import { stockGlass } from '../model/windowGlass'
-import { deleteProject, flush, listProjects, loadTimeline, saveLibrary, saveProject } from '../store/persist'
+import { deleteProject, flush, listProjects, loadTimeline, saveLibrary, saveProject, saveShapes } from '../store/persist'
 import { useStore } from '../store/store'
 import { InchInput } from './InchInput'
 import { Modal } from './Modal'
@@ -134,6 +134,9 @@ export function ProjectsDialog({ onClose }: { onClose: () => void }) {
       } else {
         // restoring a backup: projects with the same id are replaced, glass merged (backup wins)
         for (const p of res.projects) await saveProject(p)
+        const shapes = new Map([...useStore.getState().motifs, ...(res.shapes ?? [])].map((m) => [m.id, m]))
+        useStore.getState().set({ motifs: [...shapes.values()] })
+        await saveShapes([...shapes.values()])
         const byId = new Map(library.map((g) => [g.id, g]))
         for (const g of res.library) byId.set(g.id, g)
         const lib = [...byId.values()]
@@ -283,7 +286,7 @@ export function ProjectsDialog({ onClose }: { onClose: () => void }) {
         {!projects?.length && yours}
         <section className="home-backup">
           <span className="hint">Everything is saved in this browser automatically. Export a backup now and then, or to move to another computer.</span>
-          <button onClick={async () => downloadJson(`glass-studio-backup-${new Date().toISOString().slice(0, 10)}.json`, exportBackup(await listProjects(), library))}>Export backup</button>
+          <button onClick={async () => downloadJson(`glass-studio-backup-${new Date().toISOString().slice(0, 10)}.json`, exportBackup(await listProjects(), library, useStore.getState().motifs))}>Export backup</button>
         </section>
         <input
           ref={fileRef}

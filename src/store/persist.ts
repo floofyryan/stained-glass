@@ -1,6 +1,6 @@
 /** Autosave the open project and the glass library to IndexedDB, and restore them on start. */
 import { newProject } from '../model/defaults'
-import { readGlass, readProject } from '../model/fileFormat'
+import { readGlass, readMotifs, readProject, type Motif } from '../model/fileFormat'
 import type { GlassSheet, Project } from '../model/types'
 import { dbAll, dbDelete, dbGet, dbPut } from './db'
 import { useStore } from './store'
@@ -75,10 +75,15 @@ export async function saveLibrary(lib: GlassSheet[]) {
   await dbPut('library', 'all', lib)
 }
 
+/** The user's own shapes. */
+export const saveShapes = (shapes: Motif[]) => dbPut('meta', 'shapes', shapes)
+
 /** Save the open project right now (e.g. before switching to another). */
 export async function flush() {
-  const { project, library } = useStore.getState()
+  const { project, library, motifs, loaded } = useStore.getState()
   const jobs: Promise<unknown>[] = [saveLibrary(library)]
+  // never before the saved ones have been read
+  if (loaded) jobs.push(saveShapes(motifs))
   if (worthSaving(project)) jobs.push(saveProject(project), dbPut('meta', 'current', project.id), saveTimeline())
   await Promise.all(jobs)
 }
@@ -90,7 +95,8 @@ export async function initPersistence() {
   started = true
   const { set, loadProject } = useStore.getState()
   try {
-    const [lib, currentId] = await Promise.all([dbGet<unknown[]>('library', 'all'), dbGet<string>('meta', 'current')])
+    const [lib, currentId, shapes] = await Promise.all([dbGet<unknown[]>('library', 'all'), dbGet<string>('meta', 'current'), dbGet<unknown>('meta', 'shapes')])
+    set({ motifs: readMotifs(shapes) })
     if (Array.isArray(lib)) {
       const glass = lib.map(readGlass).filter((g): g is GlassSheet => !!g)
       set({ library: glass })
@@ -127,14 +133,15 @@ export async function initPersistence() {
 
   // autosave
   let timer: ReturnType<typeof setTimeout> | null = null
-  let last = { project: useStore.getState().project, library: useStore.getState().library }
+  let last = { project: useStore.getState().project, library: useStore.getState().library, motifs: useStore.getState().motifs }
   const run = async () => {
     timer = null
-    const { project, library } = useStore.getState()
+    const { project, library, motifs } = useStore.getState()
     const jobs: Promise<unknown>[] = []
+    if (motifs !== last.motifs) jobs.push(saveShapes(motifs))
     if (project !== last.project && worthSaving(project)) jobs.push(saveProject(project), dbPut('meta', 'current', project.id), saveTimeline())
     if (library !== last.library) jobs.push(saveLibrary(library))
-    last = { project, library }
+    last = { project, library, motifs }
     if (!jobs.length) {
       useStore.setState({ saveState: 'idle' })
       return
@@ -148,7 +155,7 @@ export async function initPersistence() {
     }
   }
   useStore.subscribe((s, prev) => {
-    if (s.project === prev.project && s.library === prev.library) return
+    if (s.project === prev.project && s.library === prev.library && s.motifs === prev.motifs) return
     if (s.saveState !== 'saving') useStore.setState({ saveState: 'saving' })
     if (timer) clearTimeout(timer)
     timer = setTimeout(run, SAVE_DELAY)

@@ -1,4 +1,4 @@
-import { disconnectSelection } from '../store/joints'
+import { disconnectSelection, toggleLock } from '../store/joints'
 import { copySelection, duplicateSelection, flipSelection, pasteLines, selectAll, turnSelection } from '../store/arrange'
 /**
  * Ctrl+K: one search box for the whole app. Go to a step, pick a tool, open a
@@ -22,6 +22,7 @@ const TOOL_NAMES: [Tool, string, string][] = [
   ['shape', 'Shapes', 'S'],
   ['fill', 'Background fill', 'B'],
   ['image', 'Pictures', 'I'],
+  ['measure', 'Measure', 'M'],
   ['pan', 'Pan', 'H'],
 ]
 
@@ -52,7 +53,7 @@ export function CommandPalette({ onClose, onLibrary }: { onClose: () => void; on
     const is3d = !!st.project.shape?.object
     const out: Cmd[] = []
     stepsFor(is3d).forEach((m, k) => out.push({ id: `step-${m}`, label: `Go to ${STEP_LABELS[m]}`, group: 'Step', key: String(k + 1), words: STEP_WORDS[m], run: () => set({ mode: m, selectedPiece: null }) }))
-    for (const [t, name, key] of TOOL_NAMES) out.push({ id: `tool-${t}`, label: `${name} tool`, group: 'Draw', key, words: t === 'fill' ? 'diamonds squares bricks rays lattice grid pattern' : undefined, run: () => set({ mode: 'draw', tool: t }) })
+    for (const [t, name, key] of TOOL_NAMES) out.push({ id: `tool-${t}`, label: `${name} tool`, group: 'Draw', key, words: t === 'fill' ? 'diamonds squares bricks rays lattice grid pattern' : t === 'measure' ? 'ruler distance angle length dimension' : undefined, run: () => set({ mode: 'draw', tool: t }) })
     out.push(
       { id: 'projects', label: 'Projects…', group: 'App', words: 'new open sample backup import', run: () => set({ projectsOpen: true }) },
       { id: 'library', label: 'My glass…', group: 'App', words: 'library sheets colours', run: onLibrary },
@@ -64,6 +65,7 @@ export function CommandPalette({ onClose, onLibrary }: { onClose: () => void; on
     if (st.mode === 'draw' && st.selection.length)
       out.push(
         { id: 'copy', label: 'Copy the selected lines', group: 'Draw', key: 'Ctrl C', run: () => void copySelection() },
+        { id: 'lock', label: 'Lock or unlock the selected lines', group: 'Draw', key: 'K', words: 'freeze protect pin', run: toggleLock },
         { id: 'duplicate', label: 'Duplicate the selected lines', group: 'Draw', key: 'Ctrl D', words: 'copy repeat', run: duplicateSelection },
         { id: 'turn', label: 'Turn the selection a quarter turn', group: 'Draw', words: 'rotate 90', run: () => turnSelection(90) },
         { id: 'flip-x', label: 'Flip the selection left to right', group: 'Draw', words: 'mirror horizontal', run: () => flipSelection('x') },

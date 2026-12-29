@@ -2,6 +2,7 @@ import { Section } from './Section'
 import { useSectionPrint } from './SectionPrint'
 import { inTurn, sectionPrint, type SectionPrint } from '../print/sections'
 import { NextStep } from './NextStep'
+import { reverseCutting, reverseDrawing, sayReversed } from '../print/reversed'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   assemblyPages,
@@ -138,6 +139,8 @@ export function PrintMode() {
   const [glassNames, setGlassNames] = useState(true)
   const [grain, setGrain] = useState(true)
   const [busy, setBusy] = useState(false)
+  const [backPattern, setBackPattern] = useState(false)
+  const [backTemplates, setBackTemplates] = useState(false)
   const seamLetters = useStore((s) => s.seamLetters)
   const object = project.shape?.object
   const [withAssembly, setWithAssembly] = useState(true)
@@ -161,20 +164,24 @@ export function PrintMode() {
   const parts = useSectionPrint(whole)
   const src = parts.src
   const o = useMemo(() => ({ tint, glassNames, grain }), [tint, glassNames, grain])
-  const pattern: Drawing = useMemo(() => parts.mark(patternDrawing(src, o)), [parts, src, o])
+  const pattern: Drawing = useMemo(() => ((d) => (backPattern ? reverseDrawing(d) : d))(parts.mark(patternDrawing(src, o))), [parts, src, o, backPattern])
+  // the sources the templates are cut from: each section's, or the whole panel's
+  const cutFrom = useMemo(() => (parts.sections?.map((s) => s.src) ?? [src]).map((s) => (backTemplates ? reverseCutting(s) : s)), [parts, src, backTemplates])
+  const cutSrc = parts.sections && parts.sections.length !== 1 ? undefined : cutFrom[0]
   const drawings = useMemo(() => parts.sections?.map((s) => patternDrawing(s.src, o)) ?? [pattern], [parts, pattern, o])
   const oneSheet = drawings.every(fitsOneSheet)
   const onSheet = patternOn === 'sheet' && oneSheet
   const patternRoll = patternPaper || patternOn === 'sheet' ? 0 : rollOf(patternOn)
   const layPattern = useCallback(
     (d: Drawing, name: string): Page[] => {
+      if (backPattern) name = `${name} (reversed)`
       if (onSheet) return [oneSheetPage(d, name)]
       if (patternPaper) return tiledPages(d, { ...defaultPageSpec(patternPaper), overlap }, name)
       return stripPages(d, patternRoll || ROLL_WIDTHS[1], name, overlap)
     },
-    [onSheet, patternPaper, patternRoll, overlap],
+    [onSheet, patternPaper, patternRoll, overlap, backPattern],
   )
-  const cuttings = useMemo(() => parts.sections?.map((s) => s.src.cutting) ?? [cutting], [parts, cutting])
+  const cuttings = useMemo(() => cutFrom.map((s) => s.cutting), [cutFrom])
   const packed = usePacking(cuttings, templateSpec, withTemplates)
   const arranging = withTemplates && !packed
   // the build and assembly sheets always go on home paper
@@ -182,17 +189,17 @@ export function PrintMode() {
   const bySection: SectionPrint[] | null = useMemo(
     () =>
       parts.sections?.map((s, i) =>
-        sectionPrint(s, o, defaultPageSpec(benchPaper), project.name, project.seams.method, { pattern: withPattern, templates: withTemplates && !!packed }, { pattern: layPattern, templates: templateSpec, packed: packed?.[i] }),
+        sectionPrint(s, o, defaultPageSpec(benchPaper), project.name, project.seams.method, { pattern: withPattern, templates: withTemplates && !!packed }, { pattern: (d, n) => layPattern(backPattern ? reverseDrawing(d) : d, n), templates: templateSpec, packed: packed?.[i], cut: cutFrom[i] }),
       ) ?? null,
-    [parts, o, benchPaper, project.name, project.seams.method, withPattern, withTemplates, packed, layPattern, templateSpec],
+    [parts, o, benchPaper, project.name, project.seams.method, withPattern, withTemplates, packed, layPattern, templateSpec, backPattern, cutFrom],
   )
   const patternPages: Page[] = useMemo(
     () => (bySection ? bySection.flatMap((s) => s.pattern) : withPattern ? layPattern(pattern, `${project.name} – pattern`) : []),
     [bySection, withPattern, layPattern, pattern, project.name],
   )
   const cutPages: Page[] = useMemo(
-    () => (bySection ? bySection.flatMap((s) => s.templates) : withTemplates && packed ? templatePages(src, o, templateSpec, packed[0]) : []),
-    [bySection, withTemplates, packed, src, o, templateSpec],
+    () => ((ps: Page[]) => (backTemplates ? sayReversed(ps) : ps))(bySection ? bySection.flatMap((s) => s.templates) : withTemplates && packed ? templatePages(cutFrom[0], o, templateSpec, packed[0]) : []),
+    [bySection, withTemplates, packed, cutFrom, o, templateSpec, backTemplates],
   )
   const benchPages: Page[] = useMemo(() => {
     if (bySection) return bySection.flatMap((s) => s.build)
@@ -242,7 +249,8 @@ export function PrintMode() {
   }
   const svgPattern = () => download(`${safeName(project.name + parts.suffix)}-pattern.svg`, new Blob([toSvg(pattern, { background: true })], { type: 'image/svg+xml' }))
   const svgTemplates = () => {
-    const tp = templatePages(src, o, templateSpec, cuttings[0] === src.cutting ? packed?.[0] : undefined)
+    const whole = cutSrc ?? (backTemplates ? reverseCutting(src) : src)
+    const tp = templatePages(whole, o, templateSpec, cuttings[0] === whole.cutting ? packed?.[0] : undefined)
     const gap = 0.5
     const h = tp.reduce((t, p) => t + p.height, 0) + gap * Math.max(0, tp.length - 1)
     let y = 0
@@ -351,6 +359,19 @@ export function PrintMode() {
             <span>Cut-apart templates</span>
           </label>
           <p className="hint">Each piece already shrunk for the seam, with its number, glass and grain. Cut them out and trace onto the glass.</p>
+          {withPattern && (
+            <label className="row">
+              <input type="checkbox" checked={backPattern} onChange={(e) => setBackPattern(e.target.checked)} />
+              <span>Reverse the pattern</span>
+            </label>
+          )}
+          {withTemplates && (
+            <label className="row">
+              <input type="checkbox" checked={backTemplates} onChange={(e) => setBackTemplates(e.target.checked)} />
+              <span>Reverse the templates</span>
+            </label>
+          )}
+          {(withPattern || withTemplates) && <p className="hint">Mirror images, with the numbers still readable. Reversed templates are for tracing onto the back of textured glass.</p>}
           {object && (
             <>
               <label className="row">

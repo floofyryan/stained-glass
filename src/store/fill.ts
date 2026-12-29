@@ -10,15 +10,19 @@ import { symmetryMaps } from '../geometry/slivers'
 import { uid } from '../model/defaults'
 import type { LeadLine, Project, Pt } from '../model/types'
 import { detect } from './analysis'
-import { networkIn, twinsNow } from './joints'
+import { networkIn, twinsNow, unlocked } from './joints'
 import { newLineId, useStore } from './store'
 
 const piecesOf = (p: Project, lines = p.lines) => detect(p.width, p.height, lines, p.shape).pieces
 
-export const cornerCount = (p: Project, ids: string[]) => (ids.length < 2 ? 0 : cornersOf(networkIn(p), ids).length)
+export const cornerCount = (p: Project, all: string[]) => {
+  const ids = all.filter((id) => !p.locked?.includes(id))
+  return ids.length < 2 ? 0 : cornersOf(networkIn(p), ids).length
+}
 
 export function roundSelection(radius: number) {
-  const { project, selection, update, set } = useStore.getState()
+  const { project, selection: all, update, set } = useStore.getState()
+  const selection = unlocked(all)
   const net = networkIn(project)
   const { lines, made } = roundCorners(net, selection, radius, newLineId, twinsNow(selection, net))
   if (!made.length) return

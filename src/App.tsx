@@ -1,4 +1,4 @@
-import { deleteMatching, disconnectSelection } from './store/joints'
+import { deleteMatching, disconnectSelection, toggleLock } from './store/joints'
 import { copySelection, cutSelection, duplicateSelection, nudgeSelection, selectAll } from './store/arrange'
 import { LayoutMode } from './ui/LayoutMode'
 import { PrintMode } from './ui/PrintMode'
@@ -81,6 +81,12 @@ const TOOLS: { id: Tool; label: string; key: string; icon: ReactNode }[] = [
       </>
     ),
   },
+  {
+    id: 'measure',
+    label: 'Measure between two points',
+    key: 'M',
+    icon: <path d="M3 16L16 3l5 5L8 21zM7 12l2 2M10 9l3 3M13 6l2 2" />,
+  },
   { id: 'pan', label: 'Pan (or hold Space)', key: 'H', icon: <path d="M12 3v18M3 12h18M12 3l-3 3m3-3l3 3M12 21l-3-3m3 3l3-3M3 12l3-3m-3 3l3 3M21 12l-3-3m3 3l-3 3" /> },
 ]
 
@@ -147,6 +153,7 @@ function useShortcuts() {
         const tool = TOOLS.find((x) => x.key.toLowerCase() === k)
         if (tool) st.set({ tool: tool.id })
         if (k === 'u' && !e.altKey) disconnectSelection()
+        if (k === 'k' && !e.altKey) toggleLock()
       }
       if (k === 'f') window.dispatchEvent(new Event('gs-fit'))
       if (k === '=' || k === '+') window.dispatchEvent(new CustomEvent('gs-zoom', { detail: 1.25 }))

@@ -133,6 +133,17 @@ window that size needs building in sections with reinforcing bars.
     the new pieces keep the glass. Neighbouring fills line up.
   - **Round corners**: select two lines that meet, or a whole shape, and swap the
     corners for curves of any radius.
+  - **Exact sizes**: length and angle show by the pointer as you draw. Type a number
+    while drawing (3 1/2, then Tab for the angle) to place the next point exactly, or
+    type a selected line's length and angle. Measure (M) gives the distance between
+    any two points.
+  - **Parallel copy**: a second line an even distance from the first, on either side or
+    both, or inside and outside a closed shape, for borders, stems and ribbons.
+  - **My shapes**: keep any selected lines (and their glass) as a named shape and place
+    it in any design, from the Shapes tool. They are saved in this browser and go into
+    full backups.
+  - **Lock** (K): locked lines turn grey and can't be moved, changed or deleted by hand,
+    and other lines bend round them. Fixes you run from Check can still change them.
   - **Panel shapes**: rectangle, rounded corners, oval or circle, round arch,
     pointed (gothic) arch, or a polygon (4 sides = diamond, 6, 8…). Everything
     (pieces, snapping, symmetry, borders, checks, printing) follows the outline.
@@ -244,6 +255,8 @@ window that size needs building in sections with reinforcing bars.
   - **Templates** are turned to pack closely, their grain arrows with them, and
     stay whole wherever they fit. They can go on different paper from the
     pattern, including a roll.
+  - **Reversed**: the pattern, the templates or both can print as mirror images with
+    readable numbers, for tracing onto the back of textured glass.
 - **Projects** (top left): open, duplicate, delete, start from one of the
   samples, and export or import project files and full backups.
 

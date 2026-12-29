@@ -9,7 +9,7 @@ import { StructureHint, StructureLayer } from './StructureLayer'
 import { ObjectNetLayer } from './ObjectNetLayer'
 import { applyAffine, IDENTITY, type Affine, shapeFromDrag, symmetryGuides, symmetryTransforms } from '../geometry/shapes'
 import { takeFiles } from './dropIn'
-import { dist, sub } from '../geometry/vec'
+import { add, dist, scale, sub } from '../geometry/vec'
 import type { LeadLine, Pt } from '../model/types'
 import { fmtIn } from '../model/units'
 import { usePieces } from '../store/analysis'
@@ -19,6 +19,9 @@ import { boxOf, linesInBox, middleOf, moveBy, sizeBy, turnBy } from '../geometry
 import type { BBox } from '../geometry/polygon'
 import { constrainAngle, snapPoint, type SnapResult } from './snap'
 import { ViewContext } from './viewContext'
+import { TypedPoint, type Typed } from './TypedPoint'
+import { angleOf, atAngle } from '../geometry/parallel'
+import { parseInches } from '../model/units'
 import { fillAt, fillPiece } from '../store/fill'
 
 type PenAnchor = { p: Pt; hIn: Pt; hOut: Pt }
@@ -32,6 +35,7 @@ type Drag =
   | { type: 'pen'; snapKind: SnapResult['kind']; closing: boolean }
   | { type: 'line'; ids: string[]; start: Pt; net: Network; twins: Twin[]; pieces: Piece[]; moved: boolean; /** freshly pasted: catches on nothing */ loose: boolean; m: Affine; /** started in empty space inside the frame, so a plain click deselects */ inside?: boolean }
   | { type: 'reshape'; how: 'turn' | 'size'; ids: string[]; net: Network; twins: Twin[]; pieces: Piece[]; moved: boolean; loose: boolean; m: Affine; start: Pt; box: BBox; /** the corner that stays put */ fixed: Pt }
+  | { type: 'locked'; start: Pt }
   | { type: 'box'; start: Pt; add: boolean; moved: boolean }
   | { type: 'image'; id: string; start: Pt; orig: Pt; moved: boolean }
   | { type: 'image-resize'; id: string; anchor: Pt; aspect: number }
@@ -57,6 +61,9 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
   const [box, setBox] = useState<{ a: Pt; b: Pt } | null>(null)
   /** the selection made by clicking a corner: its lines are not a group to turn or resize */
   const [corner, setCorner] = useState<string[] | null>(null)
+  /** length and angle being typed for the next point */
+  const [typed, setTyped] = useState<Typed | null>(null)
+  const [measured, setMeasured] = useState<{ a: Pt; b?: Pt } | null>(null)
   /** what a drag has come to so far, said by the pointer */
   const [readout, setReadout] = useState<string | null>(null)
   const [dropping, setDropping] = useState(false)
@@ -175,11 +182,14 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
         e.preventDefault()
       }
       if (e.key === 'Escape' || e.key === 'Enter') {
+        setTyped(null)
+        setMeasured(null)
         setDraft(null)
         setPen([])
         if (drag.current?.type === 'shape') {
           drag.current = null
           setShapeEnd(null)
+          setReadout(null)
         }
         const t = e.target as HTMLElement
         if (e.key === 'Escape' && !drag.current && !t.closest?.('input, textarea, select, [role="dialog"], .modal') && !document.querySelector('.modal-backdrop')) useStore.getState().set({ selection: [] })
@@ -198,6 +208,8 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
     setDraft(null)
     setPen([])
     setShapeEnd(null)
+    setTyped(null)
+    setMeasured(null)
   }, [tool, mode])
 
   // copied lines go to the system clipboard too, so they can be pasted in another tab
@@ -264,6 +276,9 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
     return s
   }
 
+  const isLocked = (id: string) => !!project.locked?.includes(id)
+  const twinsFor = (n: Network, ids: string[]) => twinsOf(n, ids, maps).filter((t) => !isLocked(t.id))
+  const LOCKED = 'Those lines are locked. Press K to unlock them.'
   /** where symmetry repeats whatever is at a point */
   const maps = (at: Pt) => symmetryMaps(at, symmetry, panel)
   /** a joint on a mirror line stays on it, and one brought close to its own mirror image meets it */
@@ -304,6 +319,7 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
   }
 
   const fill = useStore((s) => s.fill)
+  const ghost = useStore((s) => s.ghost)
   const under = drawing && tool === 'fill' && cursor ? pieceAt(pieces, cursor) : undefined
   // rays follow the pointer; the other patterns stay put within a piece
   const aim = under && (fill.kind === 'ray' && fill.from === 'click' ? cursor : under.label)
@@ -313,6 +329,47 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [aim?.x, aim?.y, fill, symmetry, project.lines, project.shape, W, H],
   )
+
+  /** the point the next one is measured from, while drawing lines */
+  const base = !drawing ? null : tool === 'pen' ? (pen.length ? pen[pen.length - 1].p : null) : (tool === 'line' || tool === 'curve') && draft && !draft.p1 ? draft.p0 : null
+  /** where the typed length and angle lead; the pointer gives whatever isn't typed */
+  const typedAt = (() => {
+    if (!typed || !base) return null
+    const toward = cursor && dist(cursor, base) > 1e-6 ? sub(snap?.p ?? cursor, base) : { x: 1, y: 0 }
+    const length = typed.length.trim() ? parseInches(typed.length) : Math.hypot(toward.x, toward.y)
+    const angle = typed.angle.trim() ? Number(typed.angle.replace('°', '')) : null
+    if (!length || length <= 0 || length > 500 || (angle !== null && !Number.isFinite(angle))) return null
+    const way = angle === null ? scale(toward, 1 / Math.hypot(toward.x, toward.y)) : atAngle(angle)
+    return add(base, scale(way, length))
+  })()
+  // a number typed while a line is being drawn is its length, not a step to go to
+  const canType = !!base && !typed
+  useEffect(() => {
+    if (!canType) return
+    const on = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement
+      if (!/^[0-9.]$/.test(e.key) || e.ctrlKey || e.metaKey || e.altKey || t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || document.querySelector('.modal-backdrop, .cmdk')) return
+      e.preventDefault()
+      e.stopPropagation()
+      setTyped({ length: e.key, angle: '' })
+    }
+    window.addEventListener('keydown', on, true)
+    return () => window.removeEventListener('keydown', on, true)
+  }, [canType])
+  const placeTyped = () => {
+    if (!typedAt || !base) return
+    // exactly on other lead when it is as good as there
+    const s = snapPoint(typedAt, { lines: [...panel.folds, ...project.lines], width: W, height: H, border: panel.lines, radius: 0.02 })
+    const closes = s.kind === 'end' || s.kind === 'line' || s.kind === 'border'
+    setTyped(null)
+    if (dist(base, s.p) < 0.02) return
+    if (tool === 'curve') return setDraft({ kind: 'curve', p0: base, p1: s.p })
+    const last = pen[pen.length - 1]
+    const bent = tool === 'pen' && dist(last.hOut, last.p) > 1e-9
+    addLines([{ id: newLineId(), p0: base, p1: s.p, ...(bent ? { c1: last.hOut, c2: s.p } : {}) }])
+    if (tool === 'pen') setPen(closes ? [] : [{ p: s.p, hIn: s.p, hOut: s.p }])
+    else setDraft(closes ? null : { kind: 'line', p0: s.p })
+  }
 
   // ---- pointer handling ----------------------------------------------------
   const onPointerDown = (e: React.PointerEvent) => {
@@ -354,21 +411,34 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
       setShapeEnd(s.p)
       return
     }
+    if (tool === 'measure') {
+      const q = doSnap(p, undefined, e.shiftKey && measured && !measured.b ? measured.a : undefined).p
+      setMeasured(measured && !measured.b ? { a: measured.a, b: q } : { a: q })
+      return
+    }
+    setTyped(null)
     if (tool === 'fill') {
       if (!fillPiece(p)) setToast(pieceAt(pieces, p) ? 'Nothing to draw there: the pattern is bigger than the piece, or far too small. Change its size on the right.' : 'Click inside the panel to fill a piece.')
       return
     }
     if (tool === 'select') {
-      const net = () => networkOf(project.lines, [...panel.lines, ...panel.folds])
-      const startMove = (ids: string[], inside = false) => {
+      const net = () => networkOf(project.lines, [...panel.lines, ...panel.folds], project.locked)
+      const startMove = (all: string[], inside = false) => {
+        const ids = all.filter((id) => !isLocked(id))
+        if (!ids.length) {
+          drag.current = { type: 'locked', start: p }
+          return
+        }
         const n = net()
         checkpoint(isLoose(ids) ? { label: 'Moved pasted lines', kind: 'move' } : undefined)
-        drag.current = { type: 'line', ids, start: p, net: n, twins: twinsOf(n, ids, maps), pieces, moved: false, loose: isLoose(ids), m: IDENTITY, inside }
+        drag.current = { type: 'line', ids, start: p, net: n, twins: twinsFor(n, ids), pieces, moved: false, loose: isLoose(ids), m: IDENTITY, inside }
       }
       if (frame && grips) {
         const k = grips.corners.findIndex((c) => dist(c, p) < HIT_PX * px * 1.4)
         const turning = dist(grips.turn, p) < HIT_PX * px * 1.6
         if (k >= 0 || turning) {
+          const ids = selection.filter((id) => !isLocked(id))
+          if (!ids.length) return setToast(LOCKED)
           const n = net()
           checkpoint({ label: turning ? 'Turned lines' : 'Resized lines', kind: 'move' })
           const fixed = [
@@ -377,12 +447,12 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
             { x: frame.minX, y: frame.minY },
             { x: frame.maxX, y: frame.minY },
           ][Math.max(0, k)]
-          drag.current = { type: 'reshape', how: turning ? 'turn' : 'size', ids: selection, net: n, twins: twinsOf(n, selection, maps), pieces, moved: false, loose: isLoose(selection), m: IDENTITY, start: p, box: frame, fixed }
+          drag.current = { type: 'reshape', how: turning ? 'turn' : 'size', ids, net: n, twins: twinsFor(n, ids), pieces, moved: false, loose: isLoose(ids), m: IDENTITY, start: p, box: frame, fixed }
           return
         }
       }
       // control handles of selected curves
-      for (const id of frame ? [] : selection) {
+      for (const id of frame ? [] : selection.filter((x) => !isLocked(x))) {
         const l = project.lines.find((x) => x.id === id)
         if (l && isCurve(l))
           for (const which of ['c1', 'c2'] as const)
@@ -393,7 +463,7 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
               // handles on other curves at the same joint that are aligned (smooth) stay aligned
               const partners: { id: string; which: 'c1' | 'c2'; len: number }[] = []
               for (const o of project.lines) {
-                if (o.id === l.id || !isCurve(o)) continue
+                if (o.id === l.id || !isCurve(o) || isLocked(o.id)) continue
                 for (const [end, w] of [['p0', 'c1'], ['p1', 'c2']] as const) {
                   if (dist(o[end], anchor) > 1e-6) continue
                   const v = sub(o[w]!, anchor)
@@ -404,7 +474,7 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
                   if (cos < -0.995) partners.push({ id: o.id, which: w, len: lo })
                 }
               }
-              drag.current = { type: 'control', id, which, anchor, partners, twins: twinsOf(net(), [id, ...partners.map((q) => q.id)], maps) }
+              drag.current = { type: 'control', id, which, anchor, partners, twins: twinsFor(net(), [id, ...partners.map((q) => q.id)]) }
               return
             }
       }
@@ -524,6 +594,16 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
       const s = doSnap(p)
       setSnap(s)
       setShapeEnd(s.p)
+      const ls = shapeFromDrag(shape.kind, d.start, s.p, { sides: shape.sides, innerRatio: shape.innerRatio, fromCenter: d.alt, constrain: d.shift }, () => '')
+      const b = ls.length ? boxOf(ls) : null
+      setReadout(b && `${fmtIn(b.maxX - b.minX)} × ${fmtIn(b.maxY - b.minY)}`)
+      return
+    }
+    if (d?.type === 'locked') {
+      if (dist(p, d.start) > 6 * px) {
+        drag.current = null
+        setToast(LOCKED)
+      }
       return
     }
     if (d?.type === 'box') {
@@ -560,20 +640,31 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
     if (d?.type === 'endpoint') {
       const origin = d.net.joints[d.joint].p
       if (!d.moved && dist(p, origin) < 3 * px) return
+      if (!d.moved && d.net.pinned.has(d.joint) && !(e.altKey && !isLocked((d.one ?? endTowards(d.net, d.joint, sub(p, origin))).id))) {
+        drag.current = null
+        setToast(LOCKED)
+        return
+      }
       d.moved = true
+      const say = (lines: LeadLine[], ids: string[]) => {
+        const now = lines.filter((l) => ids.includes(l.id) && !isCurve(l))
+        setReadout(now.length && now.length <= 3 ? now.map((l) => fmtIn(dist(l.p0, l.p1))).join(' · ') : null)
+        return lines
+      }
       if (e.altKey) {
         // one line comes out of the joint; the rest stay as they were
         const one = (d.one ??= endTowards(d.net, d.joint, sub(p, origin)))
+        if (isLocked(one.id)) return
         const s = doSnap(p, [origin], undefined, new Set([one.id]))
         setSnap(s)
-        update((pr) => ({ ...pr, lines: pullEnd(d.net.lines, one.id, one.end, s.p, twinsOf(d.net, [one.id], maps)) }), false)
+        update((pr) => ({ ...pr, lines: say(pullEnd(d.net.lines, one.id, one.end, s.p, twinsFor(d.net, [one.id])), [one.id]) }), false)
         return
       }
       const spots = maps(origin).map((m) => applyAffine(m, origin))
       const ids = d.net.joints.flatMap((j, k) => (k === d.joint || spots.some((q) => dist(q, j.p) < 0.03) ? j.ends.map((r) => r.id) : []))
       const s = doSnap(onAxis(p, origin), [origin], undefined, new Set([...ids, ...restingOn(d.net, ids)]))
       setSnap(s)
-      update((pr) => ({ ...pr, lines: dragJoint(d.net, d.joint, s.p, maps) }), false)
+      update((pr) => ({ ...pr, lines: say(dragJoint(d.net, d.joint, s.p, maps), d.net.joints[d.joint].ends.map((r) => r.id)) }), false)
       return
     }
     if (d?.type === 'pen') {
@@ -614,6 +705,8 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
     }
     if (drawing && tool === 'pen') {
       setSnap(pen.length >= 2 && dist(pen[0].p, p) < SNAP_PX * px ? { p: pen[0].p, kind: 'end' } : doSnap(p))
+    } else if (drawing && tool === 'measure') {
+      setSnap(doSnap(p, undefined, e.shiftKey && measured && !measured.b ? measured.a : undefined))
     } else if (drawing && (tool === 'line' || tool === 'curve')) {
       if (draft?.kind === 'curve' && draft.p1) setSnap(null)
       else setSnap(doSnap(p, undefined, e.shiftKey && draft ? draft.p0 : undefined))
@@ -629,6 +722,7 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
       return
     }
     if (d?.type === 'shape') {
+      setReadout(null)
       const end = shapeEnd ?? d.start
       const lines = shapeFromDrag(shape.kind, d.start, end, { sides: shape.sides, innerRatio: shape.innerRatio, fromCenter: d.alt, constrain: d.shift }, newLineId)
       if (lines.length && dist(d.start, end) > 2 * px) addLines(lines)
@@ -638,7 +732,7 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
     }
     if (d?.type === 'box') {
       if (d.moved && box) {
-        const ids = linesInBox(project.lines, box.a, box.b)
+        const ids = linesInBox(project.lines, box.a, box.b).filter((id) => !isLocked(id))
         set({ selection: d.add ? [...new Set([...selection, ...ids])] : ids })
       } else if (!d.add) set({ selection: [] })
       setBox(null)
@@ -678,7 +772,7 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
       ? 'grab'
       : !drawing
         ? 'pointer'
-        : tool === 'line' || tool === 'curve' || tool === 'pen' || tool === 'shape'
+        : tool === 'line' || tool === 'curve' || tool === 'pen' || tool === 'shape' || tool === 'measure'
           ? 'crosshair'
           : tool === 'image'
             ? 'move'
@@ -687,12 +781,12 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
             : 'default'
 
   let preview: ReactNode = null
-  if (draft && cursor && drawing) {
-    const sp = snap?.p ?? cursor
+  if (draft && (cursor || typedAt) && drawing) {
+    const sp = typedAt ?? snap?.p ?? cursor!
     if (draft.kind === 'line') preview = <path className="draft" d={`M${draft.p0.x} ${draft.p0.y}L${sp.x} ${sp.y}`} />
     else if (!draft.p1) preview = <path className="draft" d={`M${draft.p0.x} ${draft.p0.y}L${sp.x} ${sp.y}`} />
     else {
-      const c = quadControlThrough(draft.p0, draft.p1, cursor)
+      const c = quadControlThrough(draft.p0, draft.p1, cursor ?? draft.p1)
       preview = <path className="draft" d={`M${draft.p0.x} ${draft.p0.y}Q${c.x} ${c.y} ${draft.p1.x} ${draft.p1.y}`} />
     }
   }
@@ -704,8 +798,8 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
     if (dragging && pen.length >= 2) {
       const a = pen[pen.length - 2]
       parts.push(<path key="seg" className="draft" d={`M${a.p.x} ${a.p.y}C${a.hOut.x} ${a.hOut.y} ${last.hIn.x} ${last.hIn.y} ${last.p.x} ${last.p.y}`} />)
-    } else if (!dragging && cursor) {
-      const sp = snap?.p ?? cursor
+    } else if (!dragging && (cursor || typedAt)) {
+      const sp = typedAt ?? snap?.p ?? cursor!
       parts.push(<path key="seg" className="draft" d={`M${last.p.x} ${last.p.y}C${last.hOut.x} ${last.hOut.y} ${sp.x} ${sp.y} ${sp.x} ${sp.y}`} />)
     }
     const hr = 4 * px
@@ -733,6 +827,26 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
       </>
     )
   }
+
+  if (ghost.length && drawing) preview = <path className="draft" d={ghost.map(lineToSvgPath).join('')} />
+
+  const to = measured && (measured.b ?? snap?.p ?? cursor)
+  if (measured && to && drawing && tool === 'measure')
+    preview = (
+      <g className="measure">
+        <line x1={measured.a.x} y1={measured.a.y} x2={to.x} y2={to.y} />
+        <circle cx={measured.a.x} cy={measured.a.y} r={3.5 * px} />
+        <circle cx={to.x} cy={to.y} r={3.5 * px} />
+      </g>
+    )
+
+  // sizes by the pointer, as things are drawn
+  const sizeOf = (a: Pt, b: Pt) => `${fmtIn(dist(a, b))} · ${angleOf(sub(b, a))}°`
+  let said = readout
+  if (typed) said = null
+  else if (base && cursor && dist(base, snap?.p ?? cursor) > 0.02) said = sizeOf(base, snap?.p ?? cursor)
+  else if (measured && to && dist(measured.a, to) > 1e-3) said = `${sizeOf(measured.a, to)}\n${fmtIn(Math.abs(to.x - measured.a.x))} across, ${fmtIn(Math.abs(to.y - measured.a.y))} ${Math.abs(to.y - measured.a.y) < 1e-3 || to.y > measured.a.y ? 'down' : 'up'}`
+  const saidAt = measured?.b ?? cursor
 
   if (fillGhost.length)
     preview = <path className="draft" d={fillGhost.map(lineToSvgPath).join('')} />
@@ -837,13 +951,13 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
                     <path key={l.id} d={lineToSvgPath(l)} className="lead fold" />
                   ))}
                   {project.lines.map((l) => (
-                    <path key={l.id} d={lineToSvgPath(l)} className={selection.includes(l.id) ? 'lead selected' : 'lead'} />
+                    <path key={l.id} d={lineToSvgPath(l)} className={`lead ${selection.includes(l.id) ? 'selected' : ''} ${isLocked(l.id) ? 'locked' : ''}`} />
                   ))}
                 </g>
                 <path className="panel-edge" d={outlineD} />
                 {!frame && selected.map((l) => (
                   <g key={l.id} className="handles">
-                    {isCurve(l) && (
+                    {isCurve(l) && !isLocked(l.id) && (
                       <>
                         <line x1={l.p0.x} y1={l.p0.y} x2={l.c1!.x} y2={l.c1!.y} className="handle-arm" />
                         <line x1={l.p1.x} y1={l.p1.y} x2={l.c2!.x} y2={l.c2!.y} className="handle-arm" />
@@ -877,6 +991,7 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
                 {preview}
                 {preview &&
                   tool !== 'fill' &&
+                  tool !== 'measure' &&
                   ghostTransforms.map((m, i) => (
                     <g key={i} className="ghost" transform={`matrix(${m.join(' ')})`}>
                       {preview}
@@ -913,9 +1028,12 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
           {toast}
         </div>
       )}
-      {drawing && readout && cursor && (
-        <div className="canvas-readout" style={{ left: pan.x + cursor.x * zoom + 16, top: pan.y + cursor.y * zoom + 16 }}>
-          {readout}
+      {drawing && typed && base && (
+        <TypedPoint value={typed} left={pan.x + base.x * zoom + 18} top={pan.y + base.y * zoom + 18} onChange={setTyped} onPlace={placeTyped} onClose={() => setTyped(null)} />
+      )}
+      {drawing && said && saidAt && (
+        <div className="canvas-readout" style={{ left: Math.max(4, Math.min(pan.x + saidAt.x * zoom + 16, size.w - 170)), top: Math.min(pan.y + saidAt.y * zoom + 16, size.h - 50) }}>
+          {said}
         </div>
       )}
       {drawing && tool === 'select' && (selection.length > 0 || box) && (
@@ -927,9 +1045,13 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
               : `Drag to move${symOn ? ', matching lines too' : ''} · Alt-drag to pull it free · U to disconnect · arrow keys nudge`}
         </div>
       )}
-      {drawing && (tool === 'line' || tool === 'curve' || tool === 'pen' || tool === 'shape' || tool === 'image' || tool === 'fill') && (
+      {drawing && (tool === 'line' || tool === 'curve' || tool === 'pen' || tool === 'shape' || tool === 'image' || tool === 'fill' || tool === 'measure') && (
         <div className="canvas-hint">
-          {tool === 'fill'
+          {tool === 'measure'
+            ? measured && !measured.b
+              ? 'Click the second point · Shift = 15° steps'
+              : 'Click two points to measure between them · Esc to clear'
+            : tool === 'fill'
             ? 'Click a piece to fill it · choose the pattern and its size on the right'
             : tool === 'shape'
             ? shape.kind === 'polygon' || shape.kind === 'star'
@@ -951,7 +1073,7 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
                 : 'Move to bend, click to place'
             : !draft
               ? 'Click to start a line'
-              : 'Click to place · ends automatically on lines · Esc to stop · Shift = 15° steps'}
+              : 'Click to place · ends automatically on lines · type a length, like 3 1/2 · Shift = 15° steps · Esc to stop'}
         </div>
       )}
     </div>

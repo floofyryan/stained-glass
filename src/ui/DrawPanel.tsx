@@ -19,8 +19,10 @@ import { takeFiles } from './dropIn'
 import { OpenLead } from './OpenLead'
 import { ArrangeSection } from './ArrangeSection'
 import { FillOptions } from './FillOptions'
+import { MyShapes } from './MyShapes'
+import { LineSize, ParallelSection } from './PreciseSection'
 import { cornerCount, roundSelection } from '../store/fill'
-import { deleteMatching, disconnectOffer, disconnectSelection, splitMatching, toggleCurveMatching } from '../store/joints'
+import { deleteMatching, disconnectOffer, disconnectSelection, setLocked, toggleLock, unlocked, splitMatching, toggleCurveMatching } from '../store/joints'
 
 const lineLength = (l: LeadLine) => {
   const pts = flattenLine(l)
@@ -36,7 +38,29 @@ const useFresh = () => useStore((s) => s.project.lines.length === 0 && !(s.proje
 function useApart() {
   const project = useStore((s) => s.project)
   const selection = useStore((s) => s.selection)
-  return useMemo(() => disconnectOffer(project, selection), [project, selection])
+  return useMemo(() => disconnectOffer(project, unlocked(selection)), [project, selection])
+}
+
+function LockSection() {
+  const lines = useStore((s) => s.project.lines)
+  const locked = useStore((s) => s.project.locked)
+  const selection = useStore((s) => s.selection)
+  const held = lines.filter((l) => locked?.includes(l.id)).map((l) => l.id)
+  if (!selection.length && !held.length) return null
+  const mine = selection.filter((id) => held.includes(id)).length
+  return (
+    <section>
+      <div className="row small">
+        {selection.length > 0 && (
+          <button onClick={toggleLock} title="K">
+            {mine === selection.length ? 'Unlock' : 'Lock'}
+          </button>
+        )}
+        {held.length > 0 && mine < held.length && <button onClick={() => setLocked(held, false)}>Unlock all {held.length}</button>}
+      </div>
+      <p className="hint">{mine === selection.length && mine ? 'Locked: these can’t be moved, changed or deleted by hand.' : held.length ? `${held.length} line${held.length === 1 ? ' is' : 's are'} locked. Lines joined to them bend round them instead of pulling them along.` : 'Lock finished parts so they can’t be moved by accident.'}</p>
+    </section>
+  )
 }
 
 /** Two lines that meet at a corner, or a whole shape: swap its corners for curves. */
@@ -132,7 +156,7 @@ export function DrawPanel() {
       {one && (
         <section>
           <h3>Selected {isCurve(one) ? 'curve' : 'line'}</h3>
-          <p className="stat">Length {fmtIn(lineLength(one))}</p>
+          {isCurve(one) ? <p className="stat">Length {fmtIn(lineLength(one))}</p> : <LineSize line={one} />}
           <div className="row small">
             <button onClick={() => toggleCurveMatching(one.id)}>{isCurve(one) ? 'Make straight' : 'Make curve'}</button>
             <button onClick={() => splitMatching(one.id)}>Split</button>
@@ -151,8 +175,10 @@ export function DrawPanel() {
           </button>
         </section>
       )}
+      <LockSection />
       <RoundSection />
       <ArrangeSection sel={sel} />
+      <ParallelSection />
       {apart && (
         <section>
           <button onClick={disconnectSelection} title="Opens the joint a little, so each end can be dragged by itself (U)">
@@ -170,6 +196,7 @@ export function DrawPanel() {
       )}
 
       {tool === 'shape' && <ShapeOptions />}
+      {tool === 'shape' && <MyShapes />}
       {tool === 'fill' && <FillOptions />}
       <section>
         <h3>Pieces</h3>

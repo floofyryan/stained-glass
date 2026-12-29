@@ -153,6 +153,8 @@ export type Project = {
   shape?: PanelShape
   lines: LeadLine[]
   assignments: PieceAssignment[]
+  /** ids of lines that can't be moved or deleted until unlocked */
+  locked?: string[]
   /** pictures to trace over, bottom first */
   traces?: TraceImage[]
   seams: SeamSettings

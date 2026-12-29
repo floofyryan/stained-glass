@@ -14,7 +14,10 @@ export const FILE_APP = 'glass-studio'
 export const FILE_VERSION = 1
 
 export type ProjectFile = { app: typeof FILE_APP; version: number; kind: 'project'; exportedAt: string; project: Project; glass: GlassSheet[] }
-export type BackupFile = { app: typeof FILE_APP; version: number; kind: 'backup'; exportedAt: string; projects: Project[]; library: GlassSheet[] }
+export type BackupFile = { app: typeof FILE_APP; version: number; kind: 'backup'; exportedAt: string; projects: Project[]; library: GlassSheet[]; /** the user's own shapes */ shapes?: Motif[] }
+
+/** Lines (with their glass) kept to use again, placed about (0, 0). */
+export type Motif = { id: string; name: string; lines: LeadLine[]; glass: Omit<PieceAssignment, 'id'>[] }
 
 export function exportProject(project: Project, library: GlassSheet[]): ProjectFile {
   const used = new Set(project.assignments.map((a) => a.glassId).filter(Boolean) as string[])
@@ -25,8 +28,8 @@ export function exportProject(project: Project, library: GlassSheet[]): ProjectF
   return { app: FILE_APP, version: FILE_VERSION, kind: 'project', exportedAt: new Date().toISOString(), project, glass: library.filter((g) => used.has(g.id)) }
 }
 
-export function exportBackup(projects: Project[], library: GlassSheet[]): BackupFile {
-  return { app: FILE_APP, version: FILE_VERSION, kind: 'backup', exportedAt: new Date().toISOString(), projects, library }
+export function exportBackup(projects: Project[], library: GlassSheet[], shapes: Motif[] = []): BackupFile {
+  return { app: FILE_APP, version: FILE_VERSION, kind: 'backup', exportedAt: new Date().toISOString(), projects, library, ...(shapes.length ? { shapes } : {}) }
 }
 
 export class ImportError extends Error {}
@@ -63,6 +66,13 @@ export function readClip(v: unknown): { lines: LeadLine[]; glass: Omit<PieceAssi
   const lines = v.lines.map(readLine).filter((l): l is LeadLine => !!l)
   const glass = (Array.isArray(v.glass) ? v.glass : []).map(readAssignment).filter((a): a is PieceAssignment => !!a)
   return lines.length ? { lines, glass: glass.map(withoutId) } : null
+}
+
+export function readMotifs(v: unknown): Motif[] {
+  return (Array.isArray(v) ? v : []).flatMap((m): Motif[] => {
+    const clip = readClip(m)
+    return clip && isObj(m) ? [{ id: str(m.id, uid('shp_')), name: str(m.name, 'Shape').slice(0, 60), ...clip }] : []
+  })
 }
 
 function readAssignment(v: unknown): PieceAssignment | null {
@@ -134,6 +144,11 @@ export function readProject(v: unknown): Project {
   if (edge) p.seams.edge = edge.id
   if (smallEdge) p.seams.smallEdge = smallEdge.id
   if (isHex(v.solder)) p.solder = v.solder
+  if (Array.isArray(v.locked)) {
+    const have = new Set(p.lines.map((l) => l.id))
+    const locked = v.locked.filter((x): x is string => typeof x === 'string' && have.has(x))
+    if (locked.length) p.locked = locked
+  }
   readStructure(v, p)
   return p
 }
@@ -293,7 +308,7 @@ export function readGlass(v: unknown): GlassSheet | null {
   return g
 }
 
-export type ImportResult = { kind: 'project'; project: Project; glass: GlassSheet[] } | { kind: 'backup'; projects: Project[]; library: GlassSheet[] }
+export type ImportResult = { kind: 'project'; project: Project; glass: GlassSheet[] } | { kind: 'backup'; projects: Project[]; library: GlassSheet[]; shapes?: Motif[] }
 
 /** Parse a file's text. Accepts project files, backups, and a bare project object. */
 export function parseImport(text: string): ImportResult {
@@ -316,7 +331,8 @@ export function parseImport(text: string): ImportResult {
         /* skip broken entries */
       }
     }
-    return { kind: 'backup', projects, library: glassList(data.library) }
+    const shapes = readMotifs(data.shapes)
+    return { kind: 'backup', projects, library: glassList(data.library), ...(shapes.length ? { shapes } : {}) }
   }
   if (data.kind === 'project') return { kind: 'project', project: readProject(data.project), glass: glassList(data.glass) }
   if (Array.isArray(data.lines)) return { kind: 'project', project: readProject(data), glass: [] }

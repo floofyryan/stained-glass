@@ -41,7 +41,7 @@ export function cornersOf(net: Network, ids: string[]): Corner[] {
   const set = new Set(ids)
   return net.joints.flatMap((j, joint) => {
     const mine = j.ends.filter((e) => set.has(e.id))
-    if (j.host || mine.length !== 2 || mine[0].id === mine[1].id) return []
+    if (j.host || net.pinned.has(joint) || mine.length !== 2 || mine[0].id === mine[1].id) return []
     const [u, v] = mine.map((e) => leaving(net.byId.get(e.id)!, e.end))
     const turn = Math.PI - Math.acos(Math.max(-1, Math.min(1, dot(u, v))))
     return turn < LEAST_TURN || turn > Math.PI - 0.02 ? [] : [{ joint, a: mine[0], b: mine[1], turn }]
@@ -105,6 +105,7 @@ export function roundCorners(net: Network, ids: string[], radius: number, id: ()
     return { ...l, [end]: p, ...(isCurve(l) ? { [c]: add(l[c]!, by) } : {}) }
   }
   net.joints.forEach((j, k) => {
+    if (net.pinned.has(k)) return
     const host = j.host && j.host !== 'edge' ? j.host : null
     const lost = host && short.has(host.id) && nearestOnLine(short.get(host.id)!, j.p).d > JOIN
     const here = curves.filter((c) => c.joint === k || (lost && nearestOnLine(c.line, j.p).d < 2 * radius + 1))

@@ -15,7 +15,7 @@ const JOIN = 0.011
 
 type End = { id: string; end: 'p0' | 'p1' }
 export type Joint = { p: Pt; ends: End[]; /** the line it rests on, or the panel's edge */ host?: LeadLine | 'edge'; /** how far along that line */ t: number }
-export type Network = { lines: LeadLine[]; edge: LeadLine[]; byId: Map<string, LeadLine>; joints: Joint[]; at: Map<string, number> }
+export type Network = { lines: LeadLine[]; edge: LeadLine[]; byId: Map<string, LeadLine>; joints: Joint[]; at: Map<string, number>; /** joints with a locked line in them, which never move */ pinned: Set<number>; locked: Set<string> }
 
 const endKey = (id: string, end: 'p0' | 'p1') => `${id} ${end}`
 const pointOn = (l: LeadLine, t: number): Pt => (isCurve(l) ? cubicAt([l.p0, l.c1!, l.c2!, l.p1], t) : add(l.p0, scale(sub(l.p1, l.p0), t)))
@@ -25,7 +25,7 @@ const mayTouch = (l: LeadLine, p: Pt) => {
 }
 const nearestOf = (ls: LeadLine[], p: Pt) => ls.map((l) => nearestOnLine(l, p)).reduce((a, b) => (b.d < a.d ? b : a), { point: p, t: 0, d: Infinity })
 
-export function networkOf(lines: LeadLine[], edge: LeadLine[]): Network {
+export function networkOf(lines: LeadLine[], edge: LeadLine[], locked: string[] = []): Network {
   const joints: Joint[] = []
   const at = new Map<string, number>()
   for (const l of lines)
@@ -47,7 +47,7 @@ export function networkOf(lines: LeadLine[], edge: LeadLine[]): Network {
     }
     if (!j.host && nearestOf(edge, j.p).d < JOIN) j.host = 'edge'
   }
-  return { lines, edge, byId: new Map(lines.map((l) => [l.id, l])), joints, at }
+  return { lines, edge, byId: new Map(lines.map((l) => [l.id, l])), joints, at, locked: new Set(locked), pinned: new Set(joints.flatMap((j, k) => (j.ends.some((e) => locked.includes(e.id)) ? [k] : []))) }
 }
 
 /** Lines that would be pulled along if these were changed: their ends rest on them. */
@@ -146,6 +146,7 @@ function settle(net: Network, place: (k: number, now: (id: string) => LeadLine) 
   for (let round = 0; round < 8; round++) {
     let changed = false
     net.joints.forEach((j, k) => {
+      if (net.pinned.has(k)) return
       let p: Pt | null = null
       if (held.has(k)) p = place(k, now)
       else if (j.host && j.host !== 'edge') {
@@ -321,6 +322,7 @@ export function disconnect(net: Network, ids: string[], twins: Twin[] = []): Lea
   for (const t of twins) push(groups, t.copy, t.id)
   const free = new Set([...groups.values()].flatMap((g) => endsToFree(net, [...new Set(g)])).map((e) => endKey(e.id, e.end)))
   return net.lines.map((l) => {
+    if (net.locked.has(l.id)) return l
     const pts = flattenLine(l)
     let len = 0
     for (let i = 1; i < pts.length; i++) len += dist(pts[i - 1], pts[i])

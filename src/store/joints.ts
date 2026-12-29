@@ -9,7 +9,13 @@ import { newLineId, useStore } from './store'
 
 export const networkIn = (p: Project): Network => {
   const panel = panelOf(p.width, p.height, p.shape)
-  return networkOf(p.lines, [...panel.lines, ...panel.folds])
+  return networkOf(p.lines, [...panel.lines, ...panel.folds], p.locked)
+}
+
+/** Leaves out locked lines, which nothing may change. */
+export const unlocked = (ids: string[]) => {
+  const { locked } = useStore.getState().project
+  return locked?.length ? ids.filter((id) => !locked.includes(id)) : ids
 }
 
 /** The lines that match these with the symmetry that is on now. */
@@ -17,16 +23,18 @@ export function twinsNow(ids: string[], net = networkIn(useStore.getState().proj
   const { project, symmetry } = useStore.getState()
   if (symmetry.mode === 'off') return []
   const panel = panelOf(project.width, project.height, project.shape)
-  return twinsOf(net, ids, (at) => symmetryMaps(at, symmetry, panel))
+  return twinsOf(net, ids, (at) => symmetryMaps(at, symmetry, panel)).filter((t) => !project.locked?.includes(t.id))
 }
 
 /** Delete lines, and with symmetry on their matching lines. */
-export function deleteMatching(ids: string[]) {
+export function deleteMatching(all: string[]) {
+  const ids = unlocked(all)
   useStore.getState().deleteLines([...new Set([...ids, ...twinsNow(ids).map((t) => t.id)])])
 }
 
 /** Split a line in half, and its matching lines too. */
 export function splitMatching(id: string) {
+  if (!unlocked([id]).length) return
   const { update, set } = useStore.getState()
   const all = new Set([id, ...twinsNow([id]).map((t) => t.id)])
   const halves = [newLineId(), newLineId()]
@@ -36,6 +44,7 @@ export function splitMatching(id: string) {
 
 /** Make a straight line a curve or a curve straight, and its matching lines too. */
 export function toggleCurveMatching(id: string) {
+  if (!unlocked([id]).length) return
   const { project, update } = useStore.getState()
   const l = project.lines.find((x) => x.id === id)
   if (!l) return
@@ -63,9 +72,35 @@ export function disconnectOffer(p: Project, ids: string[]): { joint: boolean; en
 
 /** Pull the selected lines apart where they meet, or away from what they touch. */
 export function disconnectSelection() {
-  const { project, selection, update } = useStore.getState()
+  const { project, selection: all, update } = useStore.getState()
+  const selection = unlocked(all)
   if (!disconnectOffer(project, selection)) return
   const net = networkIn(project)
   const twins = twinsNow(selection, net)
   update((p) => ({ ...p, lines: disconnect(net, selection, twins) }), { label: 'Disconnected lines', kind: 'move' })
+}
+
+/** Lock lines and their matches so nothing moves or deletes them, or unlock them. */
+export function setLocked(ids: string[], on: boolean) {
+  const { project, update } = useStore.getState()
+  const net = networkIn(project)
+  const { symmetry } = useStore.getState()
+  const panel = panelOf(project.width, project.height, project.shape)
+  const all = new Set([...ids, ...(symmetry.mode === 'off' ? [] : twinsOf(net, ids, (at) => symmetryMaps(at, symmetry, panel)).map((t) => t.id))])
+  const n = all.size
+  update(
+    (p) => {
+      const have = new Set(p.lines.map((l) => l.id))
+      const rest = (p.locked ?? []).filter((id) => have.has(id) && !all.has(id))
+      const locked = on ? [...rest, ...all] : rest
+      const { locked: _was, ...bare } = p
+      return locked.length ? { ...bare, locked } : bare
+    },
+    { label: `${on ? 'Locked' : 'Unlocked'} ${n} line${n === 1 ? '' : 's'}`, kind: 'settings' },
+  )
+}
+
+export function toggleLock() {
+  const { project, selection } = useStore.getState()
+  if (selection.length) setLocked(selection, !selection.every((id) => project.locked?.includes(id)))
 }

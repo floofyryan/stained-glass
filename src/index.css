@@ -277,6 +277,75 @@ input[type='checkbox'] {
 .draft-pt {
   fill: var(--accent);
 }
+.lead.locked {
+  stroke: #8b8579;
+}
+.lead.locked.selected {
+  stroke: #7d93b0;
+}
+.my-shapes {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.my-shapes > div {
+  position: relative;
+}
+.my-shapes button:first-child {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  width: 100%;
+  padding: 6px 4px;
+  font-size: 11px;
+}
+.my-shapes span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.my-shapes .remove {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  padding: 0 5px;
+  border: 0;
+  background: none;
+}
+.measure line {
+  stroke: #b4236a;
+  stroke-width: 1.5px;
+  vector-effect: non-scaling-stroke;
+}
+.measure circle {
+  fill: #b4236a;
+}
+.typed-point {
+  position: absolute;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  width: 190px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 3px 14px rgb(0 0 0 / 0.22);
+  font-size: 12px;
+}
+.typed-point label {
+  display: grid;
+  gap: 2px;
+}
+.typed-point input {
+  width: 80px;
+}
+.typed-point span {
+  color: #6b675e;
+  font-size: 11px;
+}
 .sel-frame path,
 .sel-frame line,
 .sel-box {
@@ -298,7 +367,7 @@ input[type='checkbox'] {
 .canvas-readout {
   position: absolute;
   pointer-events: none;
-  white-space: nowrap;
+  white-space: pre;
   padding: 2px 7px;
   border-radius: 5px;
   font-size: 12px;
