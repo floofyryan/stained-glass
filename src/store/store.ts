@@ -61,6 +61,8 @@ type State = {
   /** id of the piece selected in glass/check modes */
   selectedPiece: string | null
   activeGlass: string | null
+  /** catch on corners, lines and edges while drawing and dragging */
+  snapOn: boolean
   snapGrid: boolean
   gridSize: number
   showNumbers: boolean
@@ -79,7 +81,7 @@ type State = {
   fill: FillOptions & { from: 'click' | 'middle' | 'bottom' }
   /** the brush for painted details */
   brush: { width: number; erase: boolean }
-  /** which stage clicking a piece on the bench marks (1 to 4) */
+  /** which stage clicking a piece on the bench marks (1 to 5) */
   stage: number
   /** Shift and Alt pressed on screen, for touch; `step` turns by 15° at a time */
   held: { shift: boolean; alt: boolean; step: boolean }
@@ -179,6 +181,7 @@ export const useStore = create<State & Actions>((set, get) => ({
   selection: [],
   selectedPiece: null,
   activeGlass: null,
+  snapOn: true,
   snapGrid: false,
   gridSize: 0.25,
   showNumbers: true,

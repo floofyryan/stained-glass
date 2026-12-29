@@ -37,7 +37,7 @@ const STEP_WORDS: Record<Mode, string> = {
   seams: 'foil lead width',
   layout: 'sheets nest cut',
   print: 'pdf pattern templates',
-  build: 'workbench checklist progress cut grind foil solder tick done',
+  build: 'workbench checklist progress stencil cut grind foil copper tape solder tick done',
 }
 
 export function CommandPalette({ onClose, onLibrary }: { onClose: () => void; onLibrary: () => void }) {

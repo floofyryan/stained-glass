@@ -122,7 +122,14 @@ window that size needs building in sections with reinforcing bars.
     Alt-drag pulls one line free; U (or *Disconnect*) opens a joint. Drag an end back
     onto a line to join it again. With symmetry on, matching lines do the
     same, and are split, curved and deleted together.
-  - **Select and arrange**: drag a box to the right to select the lines inside it, or
+  - **Move pieces**: with the Select tool, press on a piece and drag it. The pieces
+    round it stretch to fit, and longer lines are cut at its corners so only its own
+    part moves. Double-click takes everything joined to it.
+  - **Snapping**: whatever is drawn or dragged catches on corners, crossings, line
+    middles, lines, the panel's edge and centre, and lines up with other corners. A
+    mark and a label say which. Hold Ctrl (⌘) to place something freely, or turn it off
+    with *Snap on* below the panel.
+  - **Select and arrange**: from the background, or with Shift, drag a box to the right to select the lines inside it, or
     to the left for every line it touches (Ctrl+A for all, Shift adds). Drag the
     frame's corners to resize and its top handle to turn, or type an angle, width or
     height; flip either way. Arrow keys nudge 1/16" (1/2" with Shift). Copy, cut,
@@ -272,8 +279,8 @@ window that size needs building in sections with reinforcing bars.
     pattern, including a roll.
   - **Reversed**: the pattern, the templates or both can print as mirror images with
     readable numbers, for tracing onto the back of textured glass.
-- **Build**: a checklist for the workbench. Tick pieces off as cut, ground, foiled
-  (or leaded) and soldered, on the pattern or by number, and see what is left for
+- **Build**: a checklist for the workbench. Tick pieces off as stencil applied, cut
+  out, ground, copper taped (or leaded) and soldered, on the pattern or by number, and see what is left for
   each glass. A piece redrawn after it was ticked has to be made again.
 - **Projects** (top left): open, duplicate, delete, start from one of the
   samples, and export or import project files and full backups.

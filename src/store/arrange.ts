@@ -25,7 +25,8 @@ const chosen = () => {
 /** Freshly pasted lines pass over the design without catching on it, until something else is selected. */
 export const isLoose = (ids: string[]) => {
   const { loose } = useStore.getState()
-  return ids.length > 0 && ids.every((id) => loose.includes(id))
+  // one part of what was pasted is joined to the rest of it, so only the whole is free
+  return ids.length > 0 && ids.length >= loose.length && ids.every((id) => loose.includes(id))
 }
 
 export function selectAll() {

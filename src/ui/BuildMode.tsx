@@ -82,9 +82,9 @@ export function BuildMode() {
         </section>
         <section>
           <h3>
-            Left to {step.doing}: {left.length}
+            {step.left}: {left.length}
           </h3>
-          {!left.length && <p className="ok">Every piece is {step.done.toLowerCase()}.</p>}
+          {!left.length && <p className="ok">{step.all}</p>}
           {[...byGlass].sort((a, b) => a[0].localeCompare(b[0])).map(([name, ps]) => (
             <div key={name} className="bench-group">
               <b>{name}</b>

@@ -143,8 +143,11 @@ export type PanelShape = {
   object?: Object3D
 }
 
-/** The last stage a piece has finished: 1 cut, 2 ground, 3 foiled or leaded, 4 soldered. */
-export type PieceProgress = { seed: Pt; stage: number; /** size of the finished piece when marked, to notice a redesign (sq in) */ area: number }
+/** What is done to each piece at the bench, in order. Wrapped: copper tape or lead round it. */
+export const BENCH_STEPS = ['stencil', 'cut', 'ground', 'wrapped', 'soldered'] as const
+export type BenchStep = (typeof BENCH_STEPS)[number]
+/** The last step a piece has finished. */
+export type PieceProgress = { seed: Pt; done: BenchStep; /** size of the finished piece when marked, to notice a redesign (sq in) */ area: number }
 
 /** A reinforcing bar fixed across the lead, drawn as a straight line. */
 export type Bar = { id: string; a: Pt; b: Pt }

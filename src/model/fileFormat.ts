@@ -8,7 +8,7 @@ import { TAPE_RANGE } from '../geometry/seams'
 import { edgeShape } from '../geometry/tapeEdge'
 import type { TapeEdge } from './types'
 import { isHex } from './solder'
-import { GLASS_TYPES, type Bar, type GlassSheet, type LeadLine, type Mesh, type MeshFace, type Modifier, type Object3D, type ObjectFace, type ObjectKind, type ObjectParams, type PanelShape, type PathSeg, type V3, type PaintStroke, type PieceAssignment, type PieceProgress, type Project, type Pt, type SectionBreak, type SectionName, type TraceImage } from './types'
+import { BENCH_STEPS, GLASS_TYPES, type BenchStep, type Bar, type GlassSheet, type LeadLine, type Mesh, type MeshFace, type Modifier, type Object3D, type ObjectFace, type ObjectKind, type ObjectParams, type PanelShape, type PathSeg, type V3, type PaintStroke, type PieceAssignment, type PieceProgress, type Project, type Pt, type SectionBreak, type SectionName, type TraceImage } from './types'
 
 export const FILE_APP = 'glass-studio'
 export const FILE_VERSION = 1
@@ -100,6 +100,10 @@ function readPaint(v: unknown): PaintStroke[] {
   })
 }
 
+/** Older projects kept a number, from before stencils were a step: 1 cut, 2 ground, 3 wrapped, 4 soldered. */
+export const benchStep = (x: { done?: unknown; stage?: unknown }): BenchStep =>
+  BENCH_STEPS.find((s) => s === x.done) ?? BENCH_STEPS[Math.max(1, Math.min(4, Math.round(Number(x.stage) || 1)))]
+
 /** Check and repair one project read from a file. Throws ImportError if it isn't a project at all. */
 export function readProject(v: unknown): Project {
   if (!isObj(v)) throw new ImportError('Not a project.')
@@ -167,7 +171,7 @@ export function readProject(v: unknown): Project {
   if (paint.length) p.paint = paint
   const progress = (Array.isArray(v.progress) ? v.progress : []).flatMap((x): PieceProgress[] => {
     const seed = isObj(x) ? pt(x.seed) : null
-    return seed && isObj(x) ? [{ seed, stage: Math.round(num(x.stage, 1, 1, 4)), area: num(x.area, 0, 0, 1e5) }] : []
+    return seed && isObj(x) ? [{ seed, done: benchStep(x), area: num(x.area, 0, 0, 1e5) }] : []
   })
   if (progress.length) p.progress = progress
   readStructure(v, p)

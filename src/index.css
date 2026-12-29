@@ -394,20 +394,67 @@ input[type='checkbox'] {
   vector-effect: non-scaling-stroke;
 }
 .snap {
-  fill: none;
-  stroke-width: 2px;
-  vector-effect: non-scaling-stroke;
+  --snap: #c2187a;
   pointer-events: none;
 }
-.snap-end {
-  stroke: #e0389a;
-}
 .snap-line,
-.snap-border {
-  stroke: #1a9e8f;
+.snap-border,
+.snap-mid {
+  --snap: #0f7d70;
+}
+.snap-align,
+.snap-centre {
+  --snap: #b34700;
 }
 .snap-grid {
-  stroke: #999;
+  --snap: #888;
+}
+.snap * {
+  fill: none;
+  stroke: var(--snap);
+  stroke-width: 2.5px;
+  vector-effect: non-scaling-stroke;
+}
+.snap .snap-spot {
+  fill: #fff;
+}
+.snap .snap-dot {
+  fill: var(--snap);
+}
+.snap .snap-target {
+  stroke-width: 6px;
+  stroke-opacity: 0.4;
+}
+.snap .snap-guide {
+  stroke-width: 1.5px;
+  stroke-dasharray: 5 4;
+}
+.snap-name {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  pointer-events: none;
+  white-space: nowrap;
+  padding: 1px 8px;
+  border-radius: 9px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #fff;
+  background: var(--snap, #c2187a);
+}
+.face {
+  fill: var(--accent);
+  fill-opacity: 0.24;
+  pointer-events: none;
+}
+.face.over {
+  fill-opacity: 0.1;
+}
+.canvas-status button {
+  pointer-events: auto;
+  min-height: 0;
+  margin: -2px -4px;
+  padding: 0 6px;
+  font-size: 12px;
 }
 .piece-tints path {
   stroke: none;
@@ -3914,7 +3961,7 @@ kbd {
 }
 .bench-stages button {
   display: grid;
-  grid-template-columns: 66px minmax(0, 1fr) auto;
+  grid-template-columns: 108px minmax(0, 1fr) auto;
   gap: 8px;
   padding: 9px 10px;
   text-align: left;

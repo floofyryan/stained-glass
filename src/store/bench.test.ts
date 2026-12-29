@@ -168,6 +168,12 @@ describe('the workbench', () => {
     toggleStage(small(), 1, 1)
     expect(S().project.progress).toBeUndefined()
   })
+  it('ticks from before stencils were a step still mean what they did', () => {
+    const p = small()
+    const old = { seed: p.label, area: p.area }
+    const stages = [1, 2, 3, 4].map((stage) => benchOf(found().pieces, found().assigned, [{ ...old, stage } as never]).stage.get(p.id))
+    expect(stages).toEqual([2, 3, 4, 5])
+  })
   it('a piece redrawn since it was ticked has to be made again', () => {
     markPieces([small()], 3)
     S().addLines([{ id: 'cut', p0: { x: 3, y: 4 }, p1: { x: 7, y: 4 } }])

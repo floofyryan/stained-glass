@@ -88,6 +88,7 @@ export function DrawPanel() {
   const project = useStore((s) => s.project)
   const selection = useStore((s) => s.selection)
   const snapGrid = useStore((s) => s.snapGrid)
+  const snapOn = useStore((s) => s.snapOn)
   const gridSize = useStore((s) => s.gridSize)
   const showNumbers = useStore((s) => s.showNumbers)
   const { update, set } = useStore.getState()
@@ -262,7 +263,10 @@ export function DrawPanel() {
       <BorderSection />
       <Section id="snap" title="Snapping & view" defaultOpen={false}>
         <label className="check">
-          <input type="checkbox" checked={snapGrid} onChange={(e) => set({ snapGrid: e.target.checked })} /> Snap to grid
+          <input type="checkbox" checked={snapOn} onChange={(e) => set({ snapOn: e.target.checked })} /> Snap to corners, lines and edges
+        </label>
+        <label className="check">
+          <input type="checkbox" disabled={!snapOn} checked={snapGrid} onChange={(e) => set({ snapGrid: e.target.checked })} /> Snap to grid
         </label>
         {snapGrid && (
           <div className="row">
@@ -273,7 +277,7 @@ export function DrawPanel() {
         <label className="check">
           <input type="checkbox" checked={showNumbers} onChange={(e) => set({ showNumbers: e.target.checked })} /> Show piece numbers
         </label>
-        <p className="hint">Line ends always snap to other ends, to lines and to the panel edge.</p>
+        <p className="hint">A label says what you have caught on. Hold Ctrl (⌘ on a Mac) to place something freely for a moment.</p>
       </Section>
       <NextStep mode="draw" />
     </div>

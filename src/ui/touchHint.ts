@@ -2,7 +2,7 @@ import type { Tool } from '../store/store'
 
 /** What a finger does with each tool. */
 const TOUCH_HINT: Record<Tool, string> = {
-  select: 'Drag a line, corner or end to move it · drag over empty space to select',
+  select: 'Drag a piece, line or corner to move it · drag from the background to select',
   line: 'Drag to draw a line, or tap each end',
   curve: 'Drag from end to end, then drag to bend it',
   pen: 'Tap for a corner, or drag to pull out handles',

@@ -338,7 +338,7 @@ export function disconnect(net: Network, ids: string[], twins: Twin[] = []): Lea
 }
 
 /** The lines round a piece. */
-function sides(p: Piece, lines: LeadLine[]): Set<string> {
+export function sidesOf(p: Piece, lines: LeadLine[]): Set<string> {
   const s = new Set<string>()
   for (const ring of [p.outer, ...p.holes])
     ring.forEach((a, i) => {
@@ -378,7 +378,7 @@ export function carryGlass(assignments: PieceAssignment[], before: Design, after
   const landed = ownPieces(after.pieces, after.lines, change)
   return assignments.map((g) => {
     const from = holds(taken, g.seed)
-    if (from) return { ...g, seed: applyAffine(change.get([...sides(from, before.lines)].find((id) => change.has(id))!)!, g.seed) }
+    if (from) return { ...g, seed: applyAffine(change.get([...sidesOf(from, before.lines)].find((id) => change.has(id))!)!, g.seed) }
     if (!holds(landed, g.seed)) return g
     // covered up: move to the biggest part of the piece it was in that is left
     const was = holds(before.pieces, g.seed)
@@ -399,7 +399,7 @@ export function keepGlass(assignments: PieceAssignment[], before: Design, after:
   const now = after.pieces.filter((p) => !olds.has(key(p)))
   if (was.length !== now.length) return assignments
   // the lines round a piece and those round a hole in it count apart: a shape on its own shares every line with what is behind it
-  const rings = (p: Piece, lines: LeadLine[]) => new Set([...sides({ ...p, holes: [] }, lines), ...p.holes.flatMap((h) => [...sides({ ...p, outer: h, holes: [] }, lines)].map((id) => `hole ${id}`))])
+  const rings = (p: Piece, lines: LeadLine[]) => new Set([...sidesOf({ ...p, holes: [] }, lines), ...p.holes.flatMap((h) => [...sidesOf({ ...p, outer: h, holes: [] }, lines)].map((id) => `hole ${id}`))])
   const a = was.map((p) => rings(p, before.lines))
   const b = now.map((p) => rings(p, after.lines))
   const pairs = was.flatMap((p, i) =>
@@ -432,7 +432,7 @@ export function carryPaint(paint: PaintStroke[] | undefined, before: Design, cha
   return paint.map((s) => {
     const on = wholly(s, own)
     if (!on) return s
-    const m = change.get([...sides(on, before.lines)].find((id) => change.has(id))!)!
+    const m = change.get([...sidesOf(on, before.lines)].find((id) => change.has(id))!)!
     return { ...s, pts: s.pts.map((p) => applyAffine(m, p)) }
   })
 }
