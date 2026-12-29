@@ -6,7 +6,7 @@ import { runFeature } from '../../features/run'
 import type { Feature, FeatureBody } from '../../features/types'
 import { faceVerts } from '../../mesh/mesh'
 import { newell, vdist } from '../../mesh/v3'
-import type { Mesh } from '../../model/types'
+import type { Mesh, V3 } from '../../model/types'
 import { loadSolid } from '../../solid/engine'
 import { buildObject, defaultParams } from '../object3d'
 
@@ -37,4 +37,17 @@ describe('laying joined shapes flat', () => {
           for (let j = i + 1; j < f.net.length; j++) expect(Math.hypot(f.net[i].x - f.net[j].x, f.net[i].y - f.net[j].y)).toBeCloseTo(vdist(f.xyz[i], f.xyz[j]), 5)
     }
   })
+})
+
+it('a face hinged on a tiny edge that tilts a hair out of its plane keeps its size', () => {
+  // a box whose front bottom edge is broken by a speck of an edge, one end of it a hair off the face
+  const verts: V3[] = [[0, 0, 0], [6, 0, 0], [6, 0, 4], [0, 0, 4], [0, 5, 0], [6, 5, 0], [6, 5, 4], [0, 5, 4], [0.003, 0, 4.0003]]
+  const loops = [[0, 1, 2, 8, 3], [4, 7, 6, 5], [3, 8, 2, 6, 7], [1, 0, 4, 5], [0, 3, 7, 4], [2, 1, 5, 6]]
+  const mesh = { verts, faces: loops.map((loop, i) => ({ id: `f${i + 1}`, loop })) }
+  const b = buildObject({ ...defaultParams('mesh'), kind: 'mesh', mesh })
+  for (const f of b.shape.object!.faces)
+    f.net.forEach((p, i) => f.net.forEach((q, j) => {
+      const real = Math.hypot(...f.xyz[i].map((c, k) => c - f.xyz[j][k]))
+      expect(Math.abs(Math.hypot(p.x - q.x, p.y - q.y) - real)).toBeLessThan(1e-3)
+    }))
 })

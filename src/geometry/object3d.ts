@@ -331,6 +331,12 @@ function customSolid(p: ObjectParams): Solid {
 
 const area2 = (f: Pt[]) => f.reduce((s, a, i) => s + a.x * f[(i + 1) % f.length].y - f[(i + 1) % f.length].x * a.y, 0)
 /** A face drawn in a hair, so faces side by side don't count as overlapping. */
+/** A direction as it runs in a face's own plane: a tiny edge can tilt out of it, which would lay the whole face out too narrow. */
+const within = (d: V3, n: V3): V3 => {
+  const k = vdot(d, n)
+  return vnorm(vsub(d, [n[0] * k, n[1] * k, n[2] * k]))
+}
+
 function shrink(f: Pt[]): Pt[] {
   const s = Math.sign(area2(f)) || 1
   const n = f.length
@@ -413,7 +419,7 @@ function unfoldGreedy(s: Solid, prefer: number[] = s.parent, strict = false, apa
     if (at < 0) return null
     const U = cf[at], W = cf[(at + 1) % cf.length]
     const pu = net[par]![k0], pw = net[par]![k1]
-    const e3 = vnorm(vsub(W, U))
+    const e3 = within(vsub(W, U), faceNormal(cf))
     const l = Math.hypot(pw.x - pu.x, pw.y - pu.y)
     const e2 = P((pw.x - pu.x) / l, (pw.y - pu.y) / l)
     // which side is out follows from how the neighbour is wound, so L-shaped and notched faces keep their shape
@@ -438,7 +444,7 @@ function unfoldGreedy(s: Solid, prefer: number[] = s.parent, strict = false, apa
   const putRoot = (i: number) => {
     const ps = s.faces[i].xyz
     const o = ps[0]
-    const ex = vnorm(vsub(ps[1], o))
+    const ex = within(vsub(ps[1], o), faceNormal(ps))
     const ey = vcross(ex, faceNormal(ps))
     put(i, ps.map((q) => P(vdot(vsub(q, o), ex), vdot(vsub(q, o), ey))), parts++)
   }
