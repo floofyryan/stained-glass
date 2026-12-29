@@ -277,6 +277,35 @@ input[type='checkbox'] {
 .draft-pt {
   fill: var(--accent);
 }
+.sel-frame path,
+.sel-frame line,
+.sel-box {
+  fill: none;
+  stroke: #2b6cc4;
+  stroke-width: 1px;
+  stroke-dasharray: 4 3;
+  vector-effect: non-scaling-stroke;
+}
+.sel-box {
+  fill: rgb(43 108 196 / 0.08);
+  stroke-dasharray: none;
+}
+.sel-box.touch {
+  fill: rgb(63 143 58 / 0.1);
+  stroke: #3f8f3a;
+  stroke-dasharray: 4 3;
+}
+.canvas-readout {
+  position: absolute;
+  pointer-events: none;
+  white-space: nowrap;
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: #fff;
+  background: rgb(30 34 40 / 0.86);
+}
 .handle {
   fill: #fff;
   stroke: var(--accent);

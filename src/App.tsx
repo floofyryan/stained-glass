@@ -1,4 +1,5 @@
 import { deleteMatching, disconnectSelection } from './store/joints'
+import { copySelection, cutSelection, duplicateSelection, nudgeSelection, selectAll } from './store/arrange'
 import { LayoutMode } from './ui/LayoutMode'
 import { PrintMode } from './ui/PrintMode'
 import { ProjectsDialog } from './ui/ProjectsDialog'
@@ -105,7 +106,25 @@ function useShortcuts() {
         st.redo()
         return
       }
+      if (mod && st.mode === 'draw' && !e.shiftKey && !e.altKey && !window.getSelection()?.toString()) {
+        // copy and cut carry on to the browser, which puts the lines on the system clipboard; paste is the canvas's
+        const c = e.key.toLowerCase()
+        if (c === 'c') copySelection()
+        else if (c === 'x') cutSelection()
+        else if (c === 'd' || c === 'a') {
+          e.preventDefault()
+          if (c === 'd') duplicateSelection()
+          else selectAll()
+        }
+      }
       if (mod) return
+      const arrow = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key]
+      if (arrow && st.mode === 'draw' && st.selection.length && !e.defaultPrevented) {
+        e.preventDefault()
+        const by = e.shiftKey ? 0.5 : 1 / 16
+        nudgeSelection({ x: arrow[0] * by, y: arrow[1] * by })
+        return
+      }
       if ((e.key === 'Delete' || e.key === 'Backspace') && st.mode === 'draw') {
         deleteMatching(st.selection)
         return

@@ -1,7 +1,7 @@
 import { panelOf } from '../geometry/outline'
 import { create } from 'zustand'
 import { newProject, starterLibrary, uid } from '../model/defaults'
-import type { GlassSheet, LeadLine, Project } from '../model/types'
+import type { GlassSheet, LeadLine, PieceAssignment, Project } from '../model/types'
 import { type ShapeKind, type Symmetry } from '../geometry/shapes'
 import { followLines } from '../geometry/sections'
 import { repeatCopies } from '../geometry/object3d'
@@ -38,6 +38,9 @@ export type Tool = 'select' | 'line' | 'curve' | 'pen' | 'shape' | 'pan' | 'imag
 /** An SVG waiting in the import dialog. */
 export type PendingSvg = { name: string; text: string }
 
+/** Lines and the glass in their pieces, placed about (0, 0). */
+export type Clip = { lines: LeadLine[]; glass: Omit<PieceAssignment, 'id'>[] }
+
 type State = {
   project: Project
   library: GlassSheet[]
@@ -73,6 +76,10 @@ type State = {
   /** picture selected for moving / resizing */
   selectedTrace: string | null
   pendingSvg: PendingSvg | null
+  /** lines copied, about their own middle, with their glass */
+  clip: Clip | null
+  /** lines just pasted: they move freely until something else is selected */
+  loose: string[]
   /** show the floating 3D view (3D objects) */
   show3d: boolean
   /** 3D objects: the face under the pointer (in the net or the 3D view), and the face picked in the 3D view */
@@ -168,6 +175,8 @@ export const useStore = create<State & Actions>((set, get) => ({
   shape: { kind: 'rect', sides: 6, innerRatio: 0.5 },
   selectedTrace: null,
   pendingSvg: null,
+  clip: null,
+  loose: [],
   show3d: true,
   hoverFace: null,
   pickedFace: null,
@@ -247,7 +256,7 @@ export const useStore = create<State & Actions>((set, get) => ({
     get().commitPending()
     set({ steps: get().steps.slice(0, get().cursor) })
   },
-  loadProject: (p) => set({ project: p, start: p, steps: [], cursor: 0, pendingBase: null, pendingMeta: null, editingStep: null, selection: [], selectedPiece: null, activeGlass: null, selectedTrace: null }),
+  loadProject: (p) => set({ project: p, start: p, steps: [], cursor: 0, pendingBase: null, pendingMeta: null, editingStep: null, selection: [], loose: [], selectedPiece: null, activeGlass: null, selectedTrace: null }),
   setLibrary: (fn) => set({ library: fn(get().library) }),
   set: (partial) => set(partial),
   addLines: (lines) => {

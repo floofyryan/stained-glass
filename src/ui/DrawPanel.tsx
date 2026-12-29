@@ -17,6 +17,7 @@ import { applyBorder, applyObject, applyShape } from '../store/features'
 import { useMemo, useState } from 'react'
 import { takeFiles } from './dropIn'
 import { OpenLead } from './OpenLead'
+import { ArrangeSection } from './ArrangeSection'
 import { deleteMatching, disconnectOffer, disconnectSelection, splitMatching, toggleCurveMatching } from '../store/joints'
 
 const lineLength = (l: LeadLine) => {
@@ -101,7 +102,7 @@ export function DrawPanel() {
     })
   }
 
-  const sel = project.lines.filter((l) => selection.includes(l.id))
+  const sel = useMemo(() => project.lines.filter((l) => selection.includes(l.id)), [project.lines, selection])
   const one = sel.length === 1 ? sel[0] : null
 
   const apart = useApart()
@@ -124,12 +125,13 @@ export function DrawPanel() {
       {sel.length > 1 && (
         <section>
           <h3>{sel.length} lines selected</h3>
-          <p className="hint">Drag any selected line to move them together; lines that touch them stretch to follow. Shift-click adds or removes lines.</p>
+          <p className="hint">Drag any selected line to move them together; lines that touch them stretch to follow. Shift-click or Shift-drag a box to add more.</p>
           <button className="danger" onClick={() => deleteMatching(selection)}>
             Delete
           </button>
         </section>
       )}
+      <ArrangeSection sel={sel} />
       {apart && (
         <section>
           <button onClick={disconnectSelection} title="Opens the joint a little, so each end can be dragged by itself (U)">

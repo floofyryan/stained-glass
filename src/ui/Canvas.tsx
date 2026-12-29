@@ -1,19 +1,22 @@
 import { outlinePath, panelOf } from '../geometry/outline'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { isCurve, lineToSvgPath, nearestOnLine, quadControlThrough, quadToCubic } from '../geometry/bezier'
 import { detectPieces, pieceAt, type Piece } from '../geometry/regions'
-import { bendTwins, dragAlone, dragJoint, dragLines, endTowards, keepGlass, networkOf, pullEnd, restingOn, twinsOf, type Network, type Twin } from '../geometry/joints'
+import { bendTwins, carryGlass, changeOf, dragAlone, dragJoint, dragLines, endTowards, keepGlass, networkOf, reshapeLines, pullEnd, restingOn, twinsOf, type Network, type Twin } from '../geometry/joints'
 import { symmetryMaps } from '../geometry/slivers'
 import { faceAt } from '../geometry/object3d'
 import { StructureHint, StructureLayer } from './StructureLayer'
 import { ObjectNetLayer } from './ObjectNetLayer'
-import { applyAffine, shapeFromDrag, symmetryGuides, symmetryTransforms } from '../geometry/shapes'
+import { applyAffine, IDENTITY, type Affine, shapeFromDrag, symmetryGuides, symmetryTransforms } from '../geometry/shapes'
 import { takeFiles } from './dropIn'
 import { dist, sub } from '../geometry/vec'
 import type { LeadLine, Pt } from '../model/types'
 import { fmtIn } from '../model/units'
 import { usePieces } from '../store/analysis'
 import { newLineId, useStore } from '../store/store'
+import { clipText, isLoose, pasteLines, readClipText } from '../store/arrange'
+import { boxOf, linesInBox, middleOf, moveBy, sizeBy, turnBy } from '../geometry/arrange'
+import type { BBox } from '../geometry/polygon'
 import { constrainAngle, snapPoint, type SnapResult } from './snap'
 import { ViewContext } from './viewContext'
 
@@ -26,7 +29,9 @@ type Drag =
   | { type: 'endpoint'; net: Network; joint: number; pieces: Piece[]; /** the line to pull out with Alt */ one: { id: string; end: 'p0' | 'p1' } | null; moved: boolean }
   | { type: 'control'; id: string; which: 'c1' | 'c2'; anchor: Pt; twins: Twin[]; partners: { id: string; which: 'c1' | 'c2'; len: number }[] }
   | { type: 'pen'; snapKind: SnapResult['kind']; closing: boolean }
-  | { type: 'line'; ids: string[]; start: Pt; net: Network; twins: Twin[]; pieces: Piece[]; moved: boolean }
+  | { type: 'line'; ids: string[]; start: Pt; net: Network; twins: Twin[]; pieces: Piece[]; moved: boolean; /** freshly pasted: catches on nothing */ loose: boolean; m: Affine; /** started in empty space inside the frame, so a plain click deselects */ inside?: boolean }
+  | { type: 'reshape'; how: 'turn' | 'size'; ids: string[]; net: Network; twins: Twin[]; pieces: Piece[]; moved: boolean; loose: boolean; m: Affine; start: Pt; box: BBox; /** the corner that stays put */ fixed: Pt }
+  | { type: 'box'; start: Pt; add: boolean; moved: boolean }
   | { type: 'image'; id: string; start: Pt; orig: Pt; moved: boolean }
   | { type: 'image-resize'; id: string; anchor: Pt; aspect: number }
   | { type: 'shape'; start: Pt; alt: boolean; shift: boolean }
@@ -48,9 +53,16 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
   const [pen, setPen] = useState<PenAnchor[]>([])
   const [spaceDown, setSpaceDown] = useState(false)
   const [shapeEnd, setShapeEnd] = useState<Pt | null>(null)
+  const [box, setBox] = useState<{ a: Pt; b: Pt } | null>(null)
+  /** the selection made by clicking a corner: its lines are not a group to turn or resize */
+  const [corner, setCorner] = useState<string[] | null>(null)
+  /** what a drag has come to so far, said by the pointer */
+  const [readout, setReadout] = useState<string | null>(null)
   const [dropping, setDropping] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
   const drag = useRef<Drag>(null)
+  /** where the pointer is right now, for pasting */
+  const pointer = useRef<Pt | null>(null)
 
   const project = useStore((s) => s.project)
   const mode = useStore((s) => s.mode)
@@ -168,6 +180,8 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
           drag.current = null
           setShapeEnd(null)
         }
+        const t = e.target as HTMLElement
+        if (e.key === 'Escape' && !drag.current && !t.closest?.('input, textarea, select, [role="dialog"], .modal') && !document.querySelector('.modal-backdrop')) useStore.getState().set({ selection: [] })
       }
     }
     const up = (e: KeyboardEvent) => e.code === 'Space' && setSpaceDown(false)
@@ -185,14 +199,41 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
     setShapeEnd(null)
   }, [tool, mode])
 
-  // paste a picture or SVG from the clipboard while drawing
+  // copied lines go to the system clipboard too, so they can be pasted in another tab
+  useEffect(() => {
+    if (!drawing) return
+    const onCopy = (e: ClipboardEvent) => {
+      const t = e.target as HTMLElement
+      const { clip } = useStore.getState()
+      if (!clip || t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || window.getSelection()?.toString()) return
+      e.clipboardData?.setData('text/plain', clipText(clip))
+      e.preventDefault()
+    }
+    window.addEventListener('copy', onCopy)
+    window.addEventListener('cut', onCopy)
+    return () => {
+      window.removeEventListener('copy', onCopy)
+      window.removeEventListener('cut', onCopy)
+    }
+  }, [drawing])
+
+  // paste a picture, SVG or copied lines from the clipboard while drawing
   useEffect(() => {
     if (!drawing) return
     const onPaste = (e: ClipboardEvent) => {
       const t = e.target as HTMLElement
       if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement) return
       const files = Array.from(e.clipboardData?.files ?? [])
-      if (!files.length) return
+      if (!files.length) {
+        if (t.closest?.('[role="dialog"], .modal')) return
+        const clip = readClipText(e.clipboardData?.getData('text/plain') ?? '')
+        const st = useStore.getState()
+        // the same lines as were copied here
+        const same = clip && st.clip && clipText(clip) === clipText(st.clip)
+        if (clip && !same) st.set({ clip })
+        pasteLines(pointer.current, same ? st.clip : clip ?? st.clip)
+        return
+      }
       e.preventDefault()
       void takeFiles(files).then((msg) => msg && setToast(msg))
     }
@@ -244,6 +285,23 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
     return best
   }
 
+  /** the frame round several selected lines (not the ones that merely meet at the corner just clicked) */
+  const frame = useMemo(() => {
+    if (!drawing || tool !== 'select' || selection.length < 2 || selection === corner) return null
+    const ls = project.lines.filter((l) => selection.includes(l.id))
+    return ls.length < 2 ? null : boxOf(ls)
+  }, [drawing, tool, selection, corner, project.lines])
+  const FRAME_PAD = 14
+  const grips = frame && {
+    corners: [
+      { x: frame.minX - FRAME_PAD * px, y: frame.minY - FRAME_PAD * px },
+      { x: frame.maxX + FRAME_PAD * px, y: frame.minY - FRAME_PAD * px },
+      { x: frame.maxX + FRAME_PAD * px, y: frame.maxY + FRAME_PAD * px },
+      { x: frame.minX - FRAME_PAD * px, y: frame.maxY + FRAME_PAD * px },
+    ],
+    turn: { x: (frame.minX + frame.maxX) / 2, y: frame.minY - (FRAME_PAD + 22) * px },
+  }
+
   // ---- pointer handling ----------------------------------------------------
   const onPointerDown = (e: React.PointerEvent) => {
     const p = toWorld(e)
@@ -286,8 +344,29 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
     }
     if (tool === 'select') {
       const net = () => networkOf(project.lines, [...panel.lines, ...panel.folds])
+      const startMove = (ids: string[], inside = false) => {
+        const n = net()
+        checkpoint(isLoose(ids) ? { label: 'Moved pasted lines', kind: 'move' } : undefined)
+        drag.current = { type: 'line', ids, start: p, net: n, twins: twinsOf(n, ids, maps), pieces, moved: false, loose: isLoose(ids), m: IDENTITY, inside }
+      }
+      if (frame && grips) {
+        const k = grips.corners.findIndex((c) => dist(c, p) < HIT_PX * px * 1.4)
+        const turning = dist(grips.turn, p) < HIT_PX * px * 1.6
+        if (k >= 0 || turning) {
+          const n = net()
+          checkpoint({ label: turning ? 'Turned lines' : 'Resized lines', kind: 'move' })
+          const fixed = [
+            { x: frame.maxX, y: frame.maxY },
+            { x: frame.minX, y: frame.maxY },
+            { x: frame.minX, y: frame.minY },
+            { x: frame.maxX, y: frame.minY },
+          ][Math.max(0, k)]
+          drag.current = { type: 'reshape', how: turning ? 'turn' : 'size', ids: selection, net: n, twins: twinsOf(n, selection, maps), pieces, moved: false, loose: isLoose(selection), m: IDENTITY, start: p, box: frame, fixed }
+          return
+        }
+      }
       // control handles of selected curves
-      for (const id of selection) {
+      for (const id of frame ? [] : selection) {
         const l = project.lines.find((x) => x.id === id)
         if (l && isCurve(l))
           for (const which of ['c1', 'c2'] as const)
@@ -315,6 +394,7 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
       }
       // endpoints (moves every coincident end)
       let endHit: Pt | null = null
+      let endOf = ''
       let bestD = HIT_PX * px * 1.2
       for (const l of project.lines)
         for (const q of [l.p0, l.p1]) {
@@ -322,15 +402,22 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
           if (d < bestD) {
             bestD = d
             endHit = q
+            endOf = l.id
           }
         }
+      // several lines in a frame move as one, wherever they are picked up
+      if (endHit && frame && !e.shiftKey && selection.includes(endOf)) return startMove(selection)
       if (endHit) {
         const n = net()
         const joint = n.joints.findIndex((j) => j.ends.some((r) => n.byId.get(r.id)![r.end] === endHit))
         const refs = n.joints[joint].ends
         checkpoint({ label: refs.length > 1 ? 'Moved a joint' : 'Moved a line end', kind: 'move' })
         drag.current = { type: 'endpoint', net: n, joint, pieces, one: (selection.length === 1 && refs.find((r) => r.id === selection[0])) || null, moved: false }
-        if (!e.shiftKey && !(e.altKey && drag.current.one)) set({ selection: [...new Set(refs.map((r) => r.id))] })
+        if (!e.shiftKey && !(e.altKey && drag.current.one)) {
+          const ids = [...new Set(refs.map((r) => r.id))]
+          setCorner(ids)
+          set({ selection: ids })
+        }
         return
       }
       const l = hitLine(p)
@@ -339,12 +426,12 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
         if (e.shiftKey) next = selection.includes(l.id) ? selection.filter((x) => x !== l.id) : [...selection, l.id]
         else if (!selection.includes(l.id)) next = [l.id]
         set({ selection: next })
-        checkpoint()
         // dragging a selected line moves the whole selection
-        const ids = next.includes(l.id) ? next : [l.id]
-        const n = net()
-        drag.current = { type: 'line', ids, start: p, net: n, twins: twinsOf(n, ids, maps), pieces, moved: false }
-      } else set({ selection: [] })
+        startMove(next.includes(l.id) ? next : [l.id])
+        return
+      }
+      if (frame && !e.shiftKey && p.x > frame.minX && p.x < frame.maxX && p.y > frame.minY && p.y < frame.maxY) return startMove(selection, true)
+      drag.current = { type: 'box', start: p, add: e.shiftKey, moved: false }
       return
     }
     if (tool === 'pen') {
@@ -391,6 +478,7 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
   const onPointerMove = (e: React.PointerEvent) => {
     const p = toWorld(e)
     setCursor(p)
+    pointer.current = p
     const obj = project.shape?.object
     if (obj && !drag.current) {
       const f = faceAt(obj, p)
@@ -420,6 +508,37 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
       const s = doSnap(p)
       setSnap(s)
       setShapeEnd(s.p)
+      return
+    }
+    if (d?.type === 'box') {
+      if (!d.moved && dist(p, d.start) < 3 * px) return
+      d.moved = true
+      setBox({ a: d.start, b: p })
+      return
+    }
+    if (d?.type === 'reshape') {
+      if (!d.moved && dist(p, d.start) < 3 * px) return
+      d.moved = true
+      const c = middleOf(d.box)
+      if (d.how === 'turn') {
+        const a = (q: Pt) => (Math.atan2(q.y - c.y, q.x - c.x) * 180) / Math.PI
+        let deg = a(p) - a(d.start)
+        if (e.shiftKey) deg = Math.round(deg / 15) * 15
+        deg = Math.round((((deg + 540) % 360) - 180) * 10) / 10
+        d.m = turnBy(deg, c)
+        setReadout(`${deg}°`)
+      } else {
+        const [w, h] = [d.box.maxX - d.box.minX, d.box.maxY - d.box.minY]
+        const from = sub(d.start, d.fixed)
+        const to = sub(p, d.fixed)
+        const least = (s: number, full: number) => Math.max(s, 0.1 / Math.max(full, 0.1))
+        const f = (from.x * to.x + from.y * to.y) / (from.x ** 2 + from.y ** 2)
+        const sx = w < 1e-6 ? 1 : least(e.shiftKey ? to.x / from.x : f, w)
+        const sy = h < 1e-6 ? 1 : least(e.shiftKey ? to.y / from.y : f, h)
+        d.m = sizeBy(sx, sy, d.fixed)
+        setReadout(`${fmtIn(w * sx)} × ${fmtIn(h * sy)}`)
+      }
+      update((pr) => ({ ...pr, lines: reshapeLines(d.net, changeOf(d.ids, d.m, d.twins), e.altKey || d.loose) }), false)
       return
     }
     if (d?.type === 'endpoint') {
@@ -472,8 +591,9 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
       const delta = sub(p, d.start)
       if (!d.moved && Math.hypot(delta.x, delta.y) < 3 * px) return
       d.moved = true
+      d.m = moveBy(delta)
       // Alt: only these lines, leaving everything they touch where it is
-      update((pr) => ({ ...pr, lines: e.altKey ? dragAlone(d.net.lines, d.ids, delta, d.twins) : dragLines(d.net, d.ids, delta, d.twins) }), false)
+      update((pr) => ({ ...pr, lines: e.altKey || d.loose ? dragAlone(d.net.lines, d.ids, delta, d.twins) : dragLines(d.net, d.ids, delta, d.twins) }), false)
       return
     }
     if (drawing && tool === 'pen') {
@@ -500,10 +620,21 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
       setSnap(null)
       return
     }
-    if ((d?.type === 'line' || d?.type === 'endpoint') && d.moved)
+    if (d?.type === 'box') {
+      if (d.moved && box) {
+        const ids = linesInBox(project.lines, box.a, box.b)
+        set({ selection: d.add ? [...new Set([...selection, ...ids])] : ids })
+      } else if (!d.add) set({ selection: [] })
+      setBox(null)
+      return
+    }
+    setReadout(null)
+    if (d?.type === 'line' && d.inside && !d.moved) set({ selection: [] })
+    if ((d?.type === 'line' || d?.type === 'endpoint' || d?.type === 'reshape') && d.moved)
       update((pr) => {
         const now = detectPieces(W, H, panel.folds.length ? [...panel.folds, ...pr.lines] : pr.lines, panel.rect ? {} : { outline: panel.lines })
-        return { ...pr, assignments: keepGlass(pr.assignments, { pieces: d.pieces, lines: d.net.lines }, { pieces: now.pieces, lines: pr.lines }) }
+        const [before, after] = [{ pieces: d.pieces, lines: d.net.lines }, { pieces: now.pieces, lines: pr.lines }]
+        return { ...pr, assignments: d.type === 'endpoint' ? keepGlass(pr.assignments, before, after) : carryGlass(pr.assignments, before, after, changeOf(d.ids, d.m, d.twins)) }
       }, false)
     // a drag becomes one timeline step (one that changed nothing is dropped)
     useStore.getState().commitPending()
@@ -636,6 +767,7 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
         onPointerUp={onPointerUp}
         onPointerLeave={() => {
           setCursor(null)
+          pointer.current = null
           if (useStore.getState().hoverFace !== null) set({ hoverFace: null })
         }}
         onDoubleClick={() => {
@@ -688,7 +820,7 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
                   ))}
                 </g>
                 <path className="panel-edge" d={outlineD} />
-                {selected.map((l) => (
+                {!frame && selected.map((l) => (
                   <g key={l.id} className="handles">
                     {isCurve(l) && (
                       <>
@@ -702,6 +834,25 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
                     <rect x={l.p1.x - handleR} y={l.p1.y - handleR} width={handleR * 2} height={handleR * 2} className="handle" />
                   </g>
                 ))}
+                {frame && grips && (
+                  <g className="sel-frame">
+                    <path d={`M${grips.corners.map((c) => `${c.x} ${c.y}`).join('L')}Z`} />
+                    <line x1={grips.turn.x} y1={grips.turn.y} x2={grips.turn.x} y2={grips.corners[0].y} />
+                    {grips.corners.map((c, i) => (
+                      <rect key={i} className="handle" x={c.x - handleR} y={c.y - handleR} width={handleR * 2} height={handleR * 2} style={{ cursor: i % 2 ? 'nesw-resize' : 'nwse-resize' }} />
+                    ))}
+                    <circle className="handle turn" cx={grips.turn.x} cy={grips.turn.y} r={handleR * 1.2} style={{ cursor: 'grab' }} />
+                  </g>
+                )}
+                {box && (
+                  <rect
+                    className={`sel-box ${box.b.x < box.a.x ? 'touch' : ''}`}
+                    x={Math.min(box.a.x, box.b.x)}
+                    y={Math.min(box.a.y, box.b.y)}
+                    width={Math.abs(box.b.x - box.a.x)}
+                    height={Math.abs(box.b.y - box.a.y)}
+                  />
+                )}
                 {preview}
                 {preview &&
                   ghostTransforms.map((m, i) => (
@@ -740,7 +891,20 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
           {toast}
         </div>
       )}
-      {drawing && tool === 'select' && selection.length > 0 && <div className="canvas-hint">Drag to move{symOn ? ', matching lines too' : ''} · Alt-drag to pull it free · U to disconnect</div>}
+      {drawing && readout && cursor && (
+        <div className="canvas-readout" style={{ left: pan.x + cursor.x * zoom + 16, top: pan.y + cursor.y * zoom + 16 }}>
+          {readout}
+        </div>
+      )}
+      {drawing && tool === 'select' && (selection.length > 0 || box) && (
+        <div className="canvas-hint">
+          {box
+            ? 'Drag right to select lines wholly inside the box, or left to select every line it touches'
+            : frame
+              ? `Drag to move${symOn ? ', matching lines too' : ''} · corners resize (Shift = stretch) · top handle turns (Shift = 15° steps) · arrow keys nudge`
+              : `Drag to move${symOn ? ', matching lines too' : ''} · Alt-drag to pull it free · U to disconnect · arrow keys nudge`}
+        </div>
+      )}
       {drawing && (tool === 'line' || tool === 'curve' || tool === 'pen' || tool === 'shape' || tool === 'image') && (
         <div className="canvas-hint">
           {tool === 'shape'

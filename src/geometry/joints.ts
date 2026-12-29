@@ -7,7 +7,7 @@ import type { LeadLine, PieceAssignment, Pt } from '../model/types'
 import { cubicAt, flattenLine, isCurve, nearestOnLine, splitLine } from './bezier'
 import { pointInShape } from './polygon'
 import type { Piece } from './regions'
-import { applyAffine, transformLine, type Affine } from './shapes'
+import { applyAffine, invert, multiply, transformLine, type Affine } from './shapes'
 import { add, cross, dist, dot, norm, scale, segmentIntersection, sub } from './vec'
 
 /** in: closer than this is joined (the piece finder joins within 0.01) */
@@ -121,7 +121,7 @@ function meet(from: Pt, dir: Pt, path: Pt[], want: Pt, ok: (p: Pt) => boolean = 
 }
 
 /** The lines after some joints have moved, with everything resting on them brought along. */
-function settle(net: Network, place: (k: number, now: (id: string) => LeadLine) => Pt | null, held: Set<number>): LeadLine[] {
+function settle(net: Network, place: (k: number, now: (id: string) => LeadLine) => Pt | null, held: Set<number>, shaped?: Map<string, Affine>): LeadLine[] {
   const pos = new Map<number, Pt>()
   const shift = (id: string, end: 'p0' | 'p1'): Pt | null => {
     const k = net.at.get(endKey(id, end))!
@@ -132,8 +132,14 @@ function settle(net: Network, place: (k: number, now: (id: string) => LeadLine) 
     const l = net.byId.get(id)!
     const a = shift(id, 'p0')
     const b = shift(id, 'p1')
-    if (!a && !b) return l
     const o = { x: 0, y: 0 }
+    const m = isCurve(l) ? shaped?.get(id) : undefined
+    if (m) {
+      // turned, flipped or resized: the bend goes with it
+      const [p0, p1] = [add(l.p0, a ?? o), add(l.p1, b ?? o)]
+      return { ...l, p0, p1, c1: add(applyAffine(m, l.c1!), sub(p0, applyAffine(m, l.p0))), c2: add(applyAffine(m, l.c2!), sub(p1, applyAffine(m, l.p1))) }
+    }
+    if (!a && !b) return l
     return { ...l, p0: add(l.p0, a ?? o), p1: add(l.p1, b ?? o), ...(isCurve(l) ? { c1: add(l.c1!, a ?? o), c2: add(l.c2!, b ?? o) } : {}) }
   }
   // what rests on a line that moved moves too, and so on along the chain
@@ -193,6 +199,33 @@ export function dragLines(net: Network, ids: string[], by: Pt, twins: Twin[] = [
       return nearestOf(paths, want).point
     },
     held,
+  )
+}
+
+/** What happens to each line when some are moved, turned, flipped or resized by a map: twins get the matching change. */
+export function changeOf(ids: string[], m: Affine, twins: Twin[] = []): Map<string, Affine> {
+  const own = new Set(ids)
+  const out = new Map(ids.map((id) => [id, m]))
+  if (!twins.some((t) => own.has(t.id))) for (const t of twins) if (!out.has(t.id)) out.set(t.id, multiply(t.m, multiply(m, invert(t.m))))
+  return out
+}
+
+/** Turn, flip or resize lines. Lines joined to them stretch to follow, unless they are changed alone. */
+export function reshapeLines(net: Network, change: Map<string, Affine>, alone = false): LeadLine[] {
+  if (alone)
+    return net.lines.map((l) => {
+      const m = change.get(l.id)
+      return m ? { ...l, ...transformLine(l, m, l.id) } : l
+    })
+  const held = new Set([...change.keys()].flatMap((id) => [net.at.get(endKey(id, 'p0'))!, net.at.get(endKey(id, 'p1'))!]))
+  return settle(
+    net,
+    (k) => {
+      const j = net.joints[k]
+      return mean(j.ends.flatMap((e) => (change.has(e.id) ? [applyAffine(change.get(e.id)!, j.p)] : [])))
+    },
+    held,
+    change,
   )
 }
 
@@ -301,27 +334,67 @@ export function disconnect(net: Network, ids: string[], twins: Twin[] = []): Lea
   })
 }
 
+/** The lines round a piece. */
+function sides(p: Piece, lines: LeadLine[]): Set<string> {
+  const s = new Set<string>()
+  for (const ring of [p.outer, ...p.holes])
+    ring.forEach((a, i) => {
+      const b = ring[(i + 1) % ring.length]
+      const m = scale(add(a, b), 0.5)
+      for (const l of lines) if (!s.has(l.id) && mayTouch(l, m) && nearestOnLine(l, m).d < 0.02) s.add(l.id)
+    })
+  return s
+}
+
+/** Pieces with nothing but these lines round them: they belong to the lines, wherever those go. */
+export function ownPieces(pieces: Piece[], lines: LeadLine[], ids: { has: (id: string) => boolean }): Piece[] {
+  const mine = lines.filter((l) => ids.has(l.id))
+  if (!mine.length) return []
+  return pieces.filter((p) => {
+    if (p.edgeKinds.includes('border') || p.holeEdgeKinds.some((h) => h.includes('border'))) return false
+    return [p.outer, ...p.holes].every((ring) =>
+      ring.every((a, i) => {
+        const m = scale(add(a, ring[(i + 1) % ring.length]), 0.5)
+        return mine.some((l) => mayTouch(l, m) && nearestOnLine(l, m).d < 0.02)
+      }),
+    )
+  })
+}
+
+type Design = { pieces: Piece[]; lines: LeadLine[] }
+
+/**
+ * Glass after lines were moved, turned or resized (`change`), or added (with nothing in `before`).
+ * Pieces made only of those lines take their glass along; what they land on keeps its own.
+ */
+export function carryGlass(assignments: PieceAssignment[], before: Design, after: Design, change: Map<string, Affine>): PieceAssignment[] {
+  if (!assignments.length) return assignments
+  if (before.pieces.length === after.pieces.length) return keepGlass(assignments, before, after)
+  const holds = (ps: Piece[], q: Pt) => ps.find((p) => pointInShape(q, p.outer, p.holes))
+  const taken = ownPieces(before.pieces, before.lines, change)
+  const landed = ownPieces(after.pieces, after.lines, change)
+  return assignments.map((g) => {
+    const from = holds(taken, g.seed)
+    if (from) return { ...g, seed: applyAffine(change.get([...sides(from, before.lines)].find((id) => change.has(id))!)!, g.seed) }
+    if (!holds(landed, g.seed)) return g
+    // covered up: move to the biggest part of the piece it was in that is left
+    const was = holds(before.pieces, g.seed)
+    const left = was && after.pieces.filter((p) => !landed.includes(p) && pointInShape(p.label, was.outer, was.holes)).sort((a, b) => b.area - a.area)[0]
+    return left ? { ...g, seed: left.label } : g
+  })
+}
+
 /**
  * Keep each piece's glass when its outline was dragged: a glass choice is held at a
  * point, which a line may have passed over. Pieces are matched by the lines round them.
  */
-export function keepGlass(assignments: PieceAssignment[], before: { pieces: Piece[]; lines: LeadLine[] }, after: { pieces: Piece[]; lines: LeadLine[] }): PieceAssignment[] {
+export function keepGlass(assignments: PieceAssignment[], before: Design, after: Design): PieceAssignment[] {
   if (!assignments.length || before.pieces.length !== after.pieces.length) return assignments
   const key = (p: Piece) => `${p.area.toFixed(4)} ${p.label.x.toFixed(3)} ${p.label.y.toFixed(3)}`
   const [olds, news] = [new Set(before.pieces.map(key)), new Set(after.pieces.map(key))]
   const was = before.pieces.filter((p) => !news.has(key(p)))
   const now = after.pieces.filter((p) => !olds.has(key(p)))
   if (was.length !== now.length) return assignments
-  const sides = (p: Piece, lines: LeadLine[]) => {
-    const s = new Set<string>()
-    for (const ring of [p.outer, ...p.holes])
-      ring.forEach((a, i) => {
-        const b = ring[(i + 1) % ring.length]
-        const m = scale(add(a, b), 0.5)
-        for (const l of lines) if (!s.has(l.id) && mayTouch(l, m) && nearestOnLine(l, m).d < 0.02) s.add(l.id)
-      })
-    return s
-  }
   const a = was.map((p) => sides(p, before.lines))
   const b = now.map((p) => sides(p, after.lines))
   const pairs = was.flatMap((p, i) =>

@@ -13,7 +13,7 @@ export const networkIn = (p: Project): Network => {
 }
 
 /** The lines that match these with the symmetry that is on now. */
-function twinsNow(ids: string[], net = networkIn(useStore.getState().project)): Twin[] {
+export function twinsNow(ids: string[], net = networkIn(useStore.getState().project)): Twin[] {
   const { project, symmetry } = useStore.getState()
   if (symmetry.mode === 'off') return []
   const panel = panelOf(project.width, project.height, project.shape)

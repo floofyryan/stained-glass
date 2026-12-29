@@ -122,6 +122,12 @@ window that size needs building in sections with reinforcing bars.
     Alt-drag pulls one line free; U (or *Disconnect*) opens a joint. Drag an end back
     onto a line to join it again. With symmetry on, matching lines do the
     same, and are split, curved and deleted together.
+  - **Select and arrange**: drag a box to the right to select the lines inside it, or
+    to the left for every line it touches (Ctrl+A for all, Shift adds). Drag the
+    frame's corners to resize and its top handle to turn, or type an angle, width or
+    height; flip either way. Arrow keys nudge 1/16" (1/2" with Shift). Copy, cut,
+    paste and duplicate (Ctrl+C, X, V, D) take the glass along, and work between
+    projects and browser tabs. Pasted lines move freely until something else is selected.
   - **Panel shapes**: rectangle, rounded corners, oval or circle, round arch,
     pointed (gothic) arch, or a polygon (4 sides = diamond, 6, 8…). Everything
     (pieces, snapping, symmetry, borders, checks, printing) follows the outline.

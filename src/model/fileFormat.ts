@@ -55,6 +55,16 @@ function readLine(v: unknown): LeadLine | null {
   return out
 }
 
+export const withoutId = <T extends { id: string }>({ id: _id, ...rest }: T): Omit<T, 'id'> => rest
+
+/** Lines copied to the clipboard or kept as a shape, with their glass. */
+export function readClip(v: unknown): { lines: LeadLine[]; glass: Omit<PieceAssignment, 'id'>[] } | null {
+  if (!isObj(v) || !Array.isArray(v.lines)) return null
+  const lines = v.lines.map(readLine).filter((l): l is LeadLine => !!l)
+  const glass = (Array.isArray(v.glass) ? v.glass : []).map(readAssignment).filter((a): a is PieceAssignment => !!a)
+  return lines.length ? { lines, glass: glass.map(withoutId) } : null
+}
+
 function readAssignment(v: unknown): PieceAssignment | null {
   if (!isObj(v)) return null
   const seed = pt(v.seed)

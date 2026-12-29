@@ -1,4 +1,5 @@
 import { disconnectSelection } from '../store/joints'
+import { copySelection, duplicateSelection, flipSelection, pasteLines, selectAll, turnSelection } from '../store/arrange'
 /**
  * Ctrl+K: one search box for the whole app. Go to a step, pick a tool, open a
  * recent project, or (in Model) run any modelling command.
@@ -59,6 +60,18 @@ export function CommandPalette({ onClose, onLibrary }: { onClose: () => void; on
       { id: 'fit', label: 'Fit to screen', group: 'View', key: 'F', run: () => window.dispatchEvent(new Event('gs-fit')) },
     )
     if (st.mode === 'draw' && st.selection.length) out.push({ id: 'disconnect', label: 'Disconnect the selected lines', group: 'Draw', key: 'U', words: 'joint vertex corner separate detach split apart', run: disconnectSelection })
+    if (st.mode === 'draw' && st.selection.length)
+      out.push(
+        { id: 'copy', label: 'Copy the selected lines', group: 'Draw', key: 'Ctrl C', run: () => void copySelection() },
+        { id: 'duplicate', label: 'Duplicate the selected lines', group: 'Draw', key: 'Ctrl D', words: 'copy repeat', run: duplicateSelection },
+        { id: 'turn', label: 'Turn the selection a quarter turn', group: 'Draw', words: 'rotate 90', run: () => turnSelection(90) },
+        { id: 'flip-x', label: 'Flip the selection left to right', group: 'Draw', words: 'mirror horizontal', run: () => flipSelection('x') },
+        { id: 'flip-y', label: 'Flip the selection top to bottom', group: 'Draw', words: 'mirror vertical', run: () => flipSelection('y') },
+      )
+    if (st.mode === 'draw') {
+      if (st.clip) out.push({ id: 'paste', label: 'Paste the copied lines', group: 'Draw', key: 'Ctrl V', run: () => pasteLines() })
+      out.push({ id: 'all', label: 'Select every line', group: 'Draw', key: 'Ctrl A', words: 'all', run: selectAll })
+    }
     out.push({ id: 'solder', label: st.showSolder ? 'Hide the solder' : 'Show the solder', group: 'View', words: 'finished lead came patina colour silver black copper', run: () => set(useStore.getState().showSolder ? { showSolder: false } : { showSolder: true, ...(is3d ? {} : { mode: 'glass' as const }) }) })
     if (is3d) out.push({ id: '3d', label: st.show3d ? 'Hide the 3D view' : 'Show the 3D view', group: 'View', run: () => set({ show3d: !useStore.getState().show3d }) })
     if (st.mode === 'model') for (const o of OPERATORS) if (md.edit || !o.edit) out.push({ id: `op-${o.id}`, label: o.label, group: `Model · ${o.group}`, key: o.key, words: o.hint, run: o.run })
@@ -76,7 +89,7 @@ export function CommandPalette({ onClose, onLibrary }: { onClose: () => void; on
           },
         })
     return out
-  }, [st.project, st.mode, st.selection, st.show3d, st.showSolder, md.edit, projects, onLibrary])
+  }, [st.project, st.mode, st.selection, st.clip, st.show3d, st.showSolder, md.edit, projects, onLibrary])
 
   const list = useMemo(() => {
     const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean)
