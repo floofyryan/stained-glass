@@ -1,6 +1,7 @@
 /** Running a step: a shape and settings in, the new shape out. Nothing here touches the screen or the store. */
 import type { Frame, Mesh, MeshFace, Pt, Sketch, SketchCurve, V3 } from '../model/types'
 import { edgeEnds, edgeKey, edges, faceLabel, faceParts, faceVerts, flatness, meshBounds, weld } from '../mesh/mesh'
+import { faceClashes } from '../mesh/clash'
 import { newell, rotateAbout, vadd, vcross, vdist, vdot, vmean, vnorm, vscale, vsub } from '../mesh/v3'
 import { offsetPolygon } from '../geometry/offset'
 import { pointInPolygon } from '../geometry/polygon'
@@ -24,7 +25,20 @@ const isErr = (x: unknown): x is SolidError => !!x && typeof x === 'object' && '
 /** Steps that need the solid engine to be loaded. */
 export const needsSolid = (f: Feature) => !['erase', 'trim', 'hardware', 'unhardware', 'remove', 'rename', 'sketch', 'imprint', 'ridge', 'move', 'border', 'open'].includes(f.kind) && !(f.kind === 'shape' && f.op === 'new') || (f.kind === 'move' && !!f.connect)
 
+/** Steps that work on solids, which should leave solids. */
+const SOLID_STEPS: Feature['kind'][] = ['shape', 'pull', 'loft', 'revolve', 'combine', 'slice', 'repeat', 'border', 'bevel']
+
 export function runFeature(m: Mesh, f: Feature, ctx: RunContext = {}): RunOut {
+  const r = runStep(m, f, ctx)
+  if (isErr(r) || r.mesh === m || !SOLID_STEPS.includes(f.kind)) return r
+  // better to say no than to leave a part that can't be worked on any more
+  const every = (x: Mesh, ok: (b: Mesh) => unknown) => bodyIds(x).every((id) => ok(takeBody(x, id)))
+  const worse = (ok: (b: Mesh) => unknown) => every(m, ok) && !every(r.mesh, ok)
+  // (a shape added may come with openings of its own; those are closed as it goes in)
+  return worse(whole) || (f.kind !== 'shape' && worse(isClosed)) ? { error: 'That only just touches or misses a corner there, which leaves glass that doesn’t join up. Make it a little bigger, smaller or further along.' } : r
+}
+
+function runStep(m: Mesh, f: Feature, ctx: RunContext): RunOut {
   if (needsSolid(f) && !solid()) return NOT_READY
   try {
     switch (f.kind) {
@@ -264,7 +278,7 @@ function onRim(m: Mesh, face: MeshFace, frame: Frame, f: FeatureOf<'sketch'>): F
   const c = f.sketch.curve
   if (!f.pins) {
     const pins = pinned(c).map((p): Pin | null => {
-      const s = sides.find(([a, b]) => far(a, p) + far(p, b) - far(a, b) < 1e-5)
+      const s = sides.find(([a, b]) => segDist(p, a, b) < 1e-4)
       return s ? { a: part(s[0]), b: part(s[1]), t: far(s[0], p) / far(s[0], s[1]) } : null
     })
     return { ...f, pins }
@@ -279,11 +293,13 @@ function onRim(m: Mesh, face: MeshFace, frame: Frame, f: FeatureOf<'sketch'>): F
     }
     return best
   })
+  // still where it was drawn: nothing to bring along
+  const was = pinned(c)
+  if (at.every((p, i) => !p || far(p, was[i]) < 1e-3)) return f
   let curve = c
   if (c.kind === 'path' || c.kind === 'curve') curve = { ...c, pts: c.pts.map((p, i) => at[i] ?? p) }
   else if (c.kind === 'arc') curve = { ...c, a: at[0] ?? c.a, b: at[1] ?? c.b }
   else if (c.kind === 'rect') {
-    const was = pinned(c)
     const pair = at[0] && at[1] ? [at[0], at[1]] : at[2] && at[3] ? [at[2], at[3]] : null
     const one = at.findIndex((p) => p)
     if (pair && Math.abs(pair[0].x - pair[1].x) > 0.02 && Math.abs(pair[0].y - pair[1].y) > 0.02) curve = { ...c, x: (pair[0].x + pair[1].x) / 2, y: (pair[0].y + pair[1].y) / 2, w: Math.abs(pair[0].x - pair[1].x), h: Math.abs(pair[0].y - pair[1].y) }
@@ -497,12 +513,27 @@ function runEdge(m: Mesh, f: FeatureOf<'edge'>): RunOut {
     if (!keys.includes(k)) keys.push(k)
   }
   if (Math.abs(f.d) < 1e-6) return { mesh: m, sel: [], edges: f.edges }
-  const r = pullEdges(m, keys, f.way, f.d, f.key)
-  if ('error' in r) return r
+  const mine = [...new Set(keys.map((k) => bodyId(m.faces[E.get(k)!.faces[0]])))]
+  // as neatly as it will go, without glass passing through glass
+  const tried = [true, false].map((slide) => {
+    const r = pullEdges(m, keys, f.way, f.d, f.key, slide)
+    if ('error' in r) return r
+    const t = tidy(r)
+    const spoilt = mine.some((id) => {
+      const a = takeBody(m, id), b = takeBody(t, id)
+      if ((whole(a) && !whole(b)) || (isClosed(a) && !isClosed(b))) return true
+      const x = faceClashes(a), y = faceClashes(b)
+      return y.crossing.length > x.crossing.length || y.doubled.length > x.doubled.length
+    })
+    return spoilt ? { error: 'That’s too far: glass would pass through other glass of the same part. Go less far, or another way.' } : { r, t }
+  })
+  const good = tried.find((x) => !('error' in x)) ?? tried[0]
+  if ('error' in good) return good
+  const { r, t } = good
   const now = keys.map((k) => edgeEnds(k)).map(([a, b]) => ({ a: r.verts[a], b: r.verts[b] }))
-  let mesh = keepHardware(m, tidy(r))
+  let mesh = keepHardware(m, t)
   const joins: string[] = []
-  if (f.connect && f.d) for (const body of new Set(keys.map((k) => bodyId(m.faces[E.get(k)!.faces[0]])))) {
+  if (f.connect && f.d) for (const body of mine) {
     const all = bodyIds(mesh).includes(body) && bodyIds(mesh).length > 1 ? ready(mesh, body) : null
     if (!all || isErr(all)) continue
     const c = connect(mesh, body, all, m)
@@ -785,7 +816,9 @@ function runBorder(m: Mesh, f: FeatureOf<'border'>): RunOut {
     const fr = faceFrame(m, face)
     const ps = faceVerts(m, face).map((p) => to2(fr, p))
     const inner = f.w > 1e-6 ? offsetPolygon(ps, f.w) : null
-    const simple = inner && inner.every((p) => pointInPolygon(p, ps)) && !crosses(inner)
+    // clear of the edge all the way round, not only at its corners
+    const room = (a: Pt[], b: Pt[]) => a.every((p) => b.every((c, i) => segDist(p, c, b[(i + 1) % b.length]) > f.w * 0.98))
+    const simple = inner && inner.every((p) => pointInPolygon(p, ps)) && !crosses(inner) && room(inner, ps) && room(ps, inner)
     if (!inner || !simple) return { error: `A border ${Math.round(f.w * 1000) / 1000}" wide doesn’t fit inside ${faceLabel(face)}.` }
     const il = inner.map((p) => verts.push(to3(fr, p)) - 1)
     const loops = il.length === face.loop.length ? face.loop.map((v, i) => [v, face.loop[(i + 1) % il.length], il[(i + 1) % il.length], il[i]]) : splitHoles(verts, face.loop, [wind(inner, true) === inner ? [...il].reverse() : il], fr.n, 'corners')
@@ -793,6 +826,11 @@ function runBorder(m: Mesh, f: FeatureOf<'border'>): RunOut {
     faces = faces.flatMap((x) => (x === face ? [{ ...x, loop: il }, ...loops.map((loop): MeshFace => ({ id: `${f.key}.in${k++}`, loop, ...(x.body ? { body: x.body } : {}) }))] : [x]))
   }
   return { mesh: tidy({ ...m, verts, faces }), sel }
+}
+const segDist = (p: Pt, a: Pt, b: Pt) => {
+  const x = b.x - a.x, y = b.y - a.y
+  const t = Math.max(0, Math.min(1, ((p.x - a.x) * x + (p.y - a.y) * y) / (x * x + y * y || 1)))
+  return Math.hypot(a.x + t * x - p.x, a.y + t * y - p.y)
 }
 const crosses = (ps: Pt[]) => {
   const side = (a: Pt, b: Pt, c: Pt) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)

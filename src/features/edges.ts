@@ -1,7 +1,7 @@
 /** Pushing and pulling an edge: the glass on both sides follows, and only what can no longer lie flat is divided. */
 import { edgeEnds, edges, faceLabel, faceVerts, flatness, type EdgeKey } from '../mesh/mesh'
 import { triangulate2D } from '../mesh/ops'
-import { flatten2D, newell, vadd, vcross, vdot, vnorm, vscale, vsub } from '../mesh/v3'
+import { flatten2D, newell, vadd, vcross, vdist, vdot, vnorm, vscale, vsub } from '../mesh/v3'
 import { pointInPolygon } from '../geometry/polygon'
 import type { Mesh, MeshFace, V3 } from '../model/types'
 import type { EdgeWay } from './types'
@@ -32,7 +32,7 @@ export function edgeDir(m: Mesh, k: EdgeKey, way: EdgeWay, E = edges(m)): V3 {
 }
 
 /** Move edges by a distance. */
-export function pullEdges(m: Mesh, keys: EdgeKey[], way: EdgeWay, d: number, key: string): Mesh | { error: string } {
+export function pullEdges(m: Mesh, keys: EdgeKey[], way: EdgeWay, d: number, key: string, slide = true): Mesh | { error: string } {
   const E = edges(m)
   const at = new Map<number, { u: V3; n: V3; k: EdgeKey }[]>()
   for (const k of keys) {
@@ -53,9 +53,11 @@ export function pullEdges(m: Mesh, keys: EdgeKey[], way: EdgeWay, d: number, key
       const ends = m.faces.filter((f) => f.loop.includes(v) && !E.get(es[0].k)!.faces.includes(m.faces.indexOf(f)))
       const ns = ends.map((f) => newell(faceVerts(m, f)))
       const g = ns[0] && vdot(es[0].u, ns[0])
-      if (g && ends.some((f) => f.loop.length > 3) && ns.every((n) => vdot(n, ns[0]) > 1 - 1e-6) && Math.abs(g) > 0.2) {
+      if (slide && g && ends.some((f) => f.loop.length > 3) && ns.every((n) => vdot(n, ns[0]) > 1 - 1e-6) && Math.abs(g) > 0.2) {
         const t = -vdot(mv, ns[0]) / g
-        if (Math.abs(t) < 3 * Math.abs(d)) mv = vadd(mv, vscale(es[0].u, t))
+        // but not so far that the edge itself all but goes
+        const [a, b] = edgeEnds(es[0].k)
+        if (Math.abs(t) < Math.min(3 * Math.abs(d), vdist(m.verts[a], m.verts[b]) / 4)) mv = vadd(mv, vscale(es[0].u, t))
       }
     }
     verts[v] = vadd(m.verts[v], mv)

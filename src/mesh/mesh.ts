@@ -75,9 +75,14 @@ export function nextFaceId(m: Mesh): () => string {
 /** What a face is called on screen: its own name, or one from how it was made (x3.s1 → Side 2). */
 export function faceLabel(f: MeshFace): string {
   if (f.name) return f.name
-  const [id, part] = f.id.split('~')
+  const [whole, tail] = f.id.split('~')
+  // (a face divided when an edge was pulled has the step in front and its number behind: x5.x3.s1.2)
+  const [, id, piece] = /^(.*?\.(?:.*\.)?[a-z]+\d*[a-z]?|f\d+|.*?\.f\d+)\.(\d+)$/.exec(whole) ?? ['', whole, '']
+  const part = [piece, tail].filter(Boolean).join('.')
   const made = /\.([a-z]+)(\d*)$/.exec(id)
-  const base = made ? `${{ s: 'Side', cap: 'End', base: 'Base', in: 'Border', cut: 'Cut face', lid: 'Opening', b: 'Bevel', r: 'Panel' }[made[1]] ?? 'Face'}${made[2] ? ` ${Number(made[2]) + 1}` : ''}` : `Face ${id.replace(/^f/, '')}`
+  const kind = made && { s: 'Side', cap: 'End', base: 'Base', in: 'Border', cut: 'Cut face', lid: 'Opening', b: 'Bevel', r: 'Panel' }[made[1]]
+  const plain = /(?:^|\.)f(\d+)$/.exec(id)
+  const base = kind ? `${kind}${made[2] ? ` ${Number(made[2]) + 1}` : ''}` : plain ? `Face ${plain[1]}` : /\./.test(id) ? 'Face' : `Face ${id}`
   return part ? `${base} (${part})` : base
 }
 

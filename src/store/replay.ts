@@ -13,6 +13,7 @@ import { uid } from '../model/defaults'
 import type { Mesh, Project, V3 } from '../model/types'
 import { meshBounds } from '../mesh/mesh'
 import { applyFeature, applyObject, meshOf, runEdit } from './features'
+import { findEdge, refEdge } from '../features/refs'
 import { applyDiff, diffProjects, mapDiff, type Step } from './timeline'
 
 const newLineId = () => uid('ln_')
@@ -32,6 +33,15 @@ export function movePoints(a: Mesh, b: Mesh, now: Mesh): Mesh | null {
   const map = (v: V3) => v.map((x, i) => q.min[i] + (x - p.min[i]) * k[i]) as V3
   if (!a.verts.every((v, i) => map(v).every((x, j) => Math.abs(x - now.verts[i][j]) < 1e-5))) return null
   return { ...b, ...extra, verts: b.verts.map(map) }
+}
+
+/** Edges in a step from before their faces were kept: looked up in the shape the step was made on. */
+function knowEdges(f: Feature, m: Mesh | null | undefined): Feature {
+  if ((f.kind !== 'edge' && f.kind !== 'bevel') || !m || f.edges.every((e) => e.by)) return f
+  return { ...f, edges: f.edges.map((e) => {
+    const k = e.by ? null : findEdge(m, e)
+    return k ? { ...e, by: refEdge(m, k).by } : e
+  }) }
 }
 
 /** Finds an earlier modelling step among steps already run. */
@@ -60,10 +70,10 @@ export function replay(steps: Step[], was: Project, now: Project, done: { start:
     let step: Step = s
     const e = s.edit
     if (e?.kind === 'feature') {
-      const r = applyFeature(prev, e.feature, { source: lookup })
+      const r = applyFeature(prev, knowEdges(e.feature, meshOf(oldBefore)), { source: lookup })
       next = 'error' in r ? r : r.project
       if (!('error' in r)) {
-        const feature = r.result.feature ?? e.feature
+        const feature = r.result.feature ?? knowEdges(e.feature, meshOf(oldBefore))
         step = { ...s, label: featureName(feature, r.result.op), edit: feature === e.feature ? e : { ...e, feature } }
       }
     } else if (e?.kind === 'object' && e.params.kind === 'mesh' && !e.fresh) {

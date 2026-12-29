@@ -360,7 +360,7 @@ function shrink(f: Pt[]): Pt[] {
  * and keeping the first place where it overlaps nothing. Faces that fit nowhere
  * go to their preferred neighbour (and the net is reported as overlapping).
  */
-function unfoldGreedy(s: Solid, prefer: number[] = s.parent, strict = false): { net: Pt[][]; parts: number } {
+function unfoldGreedy(s: Solid, prefer: number[] = s.parent, strict = false, apart = false): { net: Pt[][]; parts: number } {
   s = { ...s, parent: prefer }
   // which separate part of the layout each face is in
   const part: number[] = s.faces.map(() => -1)
@@ -398,12 +398,15 @@ function unfoldGreedy(s: Solid, prefer: number[] = s.parent, strict = false): { 
     const pk = keys[par], ck = keys[i]
     const cf = s.faces[i].xyz
     // the edge they share, and which way the neighbour runs along it
-    let at = -1, k0 = -1, k1 = -1
-    for (let j = 0; j < ck.length && at < 0; j++) {
+    // (the longest, if there are several: a tiny one says little about direction)
+    let at = -1, k0 = -1, k1 = -1, long = 0
+    for (let j = 0; j < ck.length; j++) {
       const a = ck[j], b = ck[(j + 1) % ck.length]
       const k = pk.findIndex((x, q) => (x === b && pk[(q + 1) % pk.length] === a) || (x === a && pk[(q + 1) % pk.length] === b))
-      if (k < 0) continue
+      const l = vlen(vsub(cf[(j + 1) % cf.length], cf[j]))
+      if (k < 0 || l <= long * (1 + 1e-6)) continue
       at = j
+      long = l
       const n = (k + 1) % pk.length
       ;[k0, k1] = pk[k] === a ? [k, n] : [n, k]
     }
@@ -438,6 +441,10 @@ function unfoldGreedy(s: Solid, prefer: number[] = s.parent, strict = false): { 
     const ex = vnorm(vsub(ps[1], o))
     const ey = vcross(ex, faceNormal(ps))
     put(i, ps.map((q) => P(vdot(vsub(q, o), ex), vdot(vsub(q, o), ey))), parts++)
+  }
+  if (apart) {
+    s.faces.forEach((_, i) => putRoot(i))
+    return { net: packParts(net as Pt[][], part, parts), parts }
   }
   // root: the preferred root nearest the middle of the list
   const roots = s.parent.map((p, i) => (p < 0 ? i : -1)).filter((i) => i >= 0)
@@ -774,6 +781,12 @@ function layOut(p: ObjectParams): BuiltObject {
       const u = unfoldGreedy(solid, pref, false)
       return { ...buildFrom(p, solid, u.net, u.parts > 1), parts: u.parts }
     })
+    // whatever the shape, every piece laid out on its own always works
+    if (tries.every((t) => t.overlaps)) {
+      const u = unfoldGreedy(solid, solid.parent, false, true)
+      const b = buildFrom(p, solid, u.net, true)
+      tries.push({ ...b, overlaps: false, parts: u.parts })
+    }
     const score = (t: (typeof tries)[0]) => (t.overlaps ? 1e9 : 0) + (t.parts === 1 ? 0 : 1e5 * t.parts) + t.width * t.height
     tries.sort((a, b) => score(a) - score(b))
     return tries[0]

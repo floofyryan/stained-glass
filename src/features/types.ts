@@ -11,7 +11,7 @@ export type FaceRef = { id: string; at: V3; n: V3 }
 export type RegionRef = { sketch: string; at: Pt; curves: string[] }
 export type SolidOp = 'auto' | 'join' | 'cut' | 'intersect' | 'new'
 export type Extent = { to: 'distance' } | { to: 'all' } | { to: 'face'; face: FaceRef }
-export type EdgeRef = { a: V3; b: V3 }
+export type EdgeRef = { a: V3; b: V3; /** the two faces it lies between. Not set in steps from before this was kept */ by?: [string, string] }
 /** Which way an edge is pulled: away from both its faces, up, or level. */
 export type EdgeWay = 'out' | 'up' | 'level'
 

@@ -10,7 +10,7 @@
  */
 import type { Manifold } from 'manifold-3d'
 import type { Mesh, MeshFace, V3 } from '../model/types'
-import { cleanup, edgeEnds, edgeKey, edges, type EdgeInfo } from '../mesh/mesh'
+import { cleanup, edgeEnds, edgeKey, edges, weld, type EdgeInfo } from '../mesh/mesh'
 import { newell, vcross, vdist, vdot, vlen, vnorm, vsub } from '../mesh/v3'
 import { solid } from './engine'
 import { splitHoles, type HoleStyle } from './splitHoles'
@@ -22,6 +22,8 @@ export type SolidError = { error: string }
 /** Corners closer than this are the same corner (in). */
 const WELD = 1e-5
 const FLAT = 1 - 1e-9
+/** Shorter than this is no edge at all: glass can't be cut to it (in). */
+const SPECK = 2e-3
 
 export const NOT_READY: SolidError = { error: 'Still getting ready to join and cut shapes. Try again in a moment.' }
 
@@ -207,7 +209,7 @@ function regroup(verts0: V3[], tris0: [number, number, number][], faceOf0: numbe
       const [u, v] = e.split('>').map(Number)
       if (!inside.has(`${v}>${u}`)) next.set(u, [...(next.get(u) ?? []), v])
     }
-    const loops = trace(verts, next, n)
+    const loops = trace(verts, next, n).flatMap(simple)
     const signed = loops.map((l) => ({ l, s: loopArea(verts, l, n) }))
     const outers = signed.filter((x) => x.s > 1e-9), holes = signed.filter((x) => x.s < -1e-9)
     const mine = src[best].tool ? (o.rename?.get(src[best].f.id) ?? src[best].f) : src[best].f
@@ -250,8 +252,28 @@ function regroup(verts0: V3[], tris0: [number, number, number][], faceOf0: numbe
   }
   for (const f of faces) if (f.name === undefined) delete f.name
   let mesh: Mesh = cleanup(stitch({ ...(a.bodies ? { bodies: a.bodies } : {}), ...(a.sketches ? { sketches: a.sketches } : {}), ...(a.hardware ? { hardware: a.hardware } : {}), verts, faces })).mesh
+  // corners a hair apart, left where cuts only just miss each other, are one corner
+  const specks = (m: Mesh) => [...edges(m).values()].some((e) => vdist(m.verts[e.a], m.verts[e.b]) < SPECK)
+  if (specks(mesh)) for (const tol of [SPECK, SPECK * 1.5, SPECK * 2]) {
+    const m = cleanup(stitch(weld(mesh, tol))).mesh
+    if (!isClosed(m)) continue
+    mesh = m
+    if (!specks(m)) break
+  }
   mesh = { ...mesh, seams: carrySeams([a, b], mesh) }
   return mesh
+}
+
+/** An outline that comes back to a corner it has been at is really two that touch there. */
+function simple(loop: number[]): number[][] {
+  const out: number[][] = [], path: number[] = []
+  for (const v of loop) {
+    const i = path.indexOf(v)
+    if (i >= 0) out.push(path.splice(i))
+    path.push(v)
+  }
+  out.push(path)
+  return out.filter((l) => l.length > 2)
 }
 
 /** Boundary edges into closed loops, turning as tightly as possible where several meet at a corner. */
