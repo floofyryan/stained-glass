@@ -10,9 +10,10 @@ import { solid } from '../solid/engine'
 import { splitHoles } from '../solid/splitHoles'
 import { stitch } from '../solid/stitch'
 import { curveProblem, trimAt } from './curves'
+import { pullEdges } from './edges'
 import { faceFrame, to2, to3 } from './frame'
 import { areasOf, findRegion, inRegion, isClosedCurve, regionsOn, segmentsIn, wind, type Region } from './regions'
-import { bodyId, bodyIds, findEdge, findFace, goneFace, isHiddenBody, mapMesh, nameBody, putBody, shiftMesh, takeBody } from './refs'
+import { bodyId, bodyIds, bodyName, findEdge, findFace, goneFace, isHiddenBody, mapMesh, nameBody, putBody, shiftMesh, takeBody } from './refs'
 import { closeRims, halfSpace, loftSolid, outward, prism, regionLoops, regionPrism, revolveSolid } from './solids'
 import type { Feature, FeatureOf, Pin, RunContext, RunOut, RunResult, SolidOp } from './types'
 
@@ -20,7 +21,7 @@ const AXES: V3[] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
 const isErr = (x: unknown): x is SolidError => !!x && typeof x === 'object' && 'error' in x
 
 /** Steps that need the solid engine to be loaded. */
-export const needsSolid = (f: Feature) => !['erase', 'trim', 'hardware', 'unhardware', 'remove', 'rename', 'sketch', 'imprint', 'ridge', 'move', 'border', 'open'].includes(f.kind) && !(f.kind === 'shape' && f.op === 'new')
+export const needsSolid = (f: Feature) => !['erase', 'trim', 'hardware', 'unhardware', 'remove', 'rename', 'sketch', 'imprint', 'ridge', 'move', 'border', 'open'].includes(f.kind) && !(f.kind === 'shape' && f.op === 'new') || (f.kind === 'move' && !!f.connect)
 
 export function runFeature(m: Mesh, f: Feature, ctx: RunContext = {}): RunOut {
   if (needsSolid(f) && !solid()) return NOT_READY
@@ -31,6 +32,7 @@ export function runFeature(m: Mesh, f: Feature, ctx: RunContext = {}): RunOut {
       case 'pull': return runPull(m, f)
       case 'imprint': return runImprint(m, f)
       case 'ridge': return runRidge(m, f)
+      case 'edge': return runEdge(m, f)
       case 'loft': {
         const a = findRegion(m, f.a), b = findRegion(m, f.b)
         if (isErr(a)) return a
@@ -94,16 +96,42 @@ function joined(m: Mesh, body: string, tool: Mesh): Mesh | null {
   return faceParts(r.mesh).length < faceParts(a).length + faceParts(tool).length ? r.mesh : null
 }
 
+/** Two parts made into one, under the first one's name. */
+function merge(m: Mesh, body: string, id: string, seam = false): { mesh: Mesh } | SolidError {
+  const other = ready(m, id)
+  if (isErr(other)) return other
+  return solidOp(putBody(m, id, null), body, other, 'join', { seam })
+}
+
+/** What was just added to a part reaches others: they become one with it. Parts that only lay beside it already are left as they were. */
+function connect(m: Mesh, body: string, added: Mesh, before: Mesh, seam = false): { mesh: Mesh; joins: string[] } | SolidError {
+  const joins: string[] = []
+  const had = ready(before, body)
+  for (const id of live(m)) {
+    if (id === body || !joined(m, id, added)) continue
+    const other = ready(m, id)
+    if (isErr(other)) continue
+    if (!isErr(had) && joined(before, id, had) && isErr(combine(other, added, 'intersect'))) continue
+    const r = merge(m, body, id, seam)
+    if (isErr(r)) return r
+    joins.push(bodyName(before, id))
+    m = r.mesh
+  }
+  return { mesh: m, joins }
+}
+
 const live = (m: Mesh) => bodyIds(m).filter((id) => !isHiddenBody(m, id))
 const have = (m: Mesh, ids: string[]) => ids.filter((id) => m.faces.some((f) => f.id === id))
 const madeBy = (m: Mesh, key: string, what = '') => m.faces.filter((f) => f.id.startsWith(`${key}.${what}`)).map((f) => f.id)
 
 /** Put a finished solid in: joined to what it touches, cut out of what it meets, or on its own. */
-function addTool(m: Mesh, tool: Mesh, op: SolidOp, body: string | null, key: string): RunOut {
-  const bodies = body !== null ? [body] : live(m)
+function addTool(m: Mesh, tool: Mesh, op: SolidOp, body: string | string[] | null, key: string, name?: string): RunOut {
+  // several parts it may go with, the first of them for choice; none that it touches leaves it on its own
+  const bodies = Array.isArray(body) ? body : body !== null ? [body] : live(m)
+  if (Array.isArray(body)) body = null
   const alone = (): RunResult => {
     const id = bodyIds(m).length ? key : ''
-    const mesh = nameBody(putBody(m, id, tool), id)
+    const mesh = nameBody(putBody(m, id, tool), id, name)
     return { mesh, sel: madeBy(mesh, key, 'cap'), op: 'new', tools: [{ mesh: tool, body: id }] }
   }
   if (op === 'new' || !m.faces.length) return op === 'cut' || op === 'intersect' ? { error: 'There is nothing here to cut yet.' } : alone()
@@ -259,6 +287,7 @@ function runPull(m0: Mesh, f: FeatureOf<'pull'>): RunOut {
   const tools: NonNullable<RunResult['tools']> = []
   let did: RunResult['op']
   const note: string[] = []
+  const joins: string[] = []
   // whole faces: neighbours in one plane go together
   const faces: MeshFace[] = []
   for (const r of f.faces ?? []) {
@@ -301,8 +330,14 @@ function runPull(m0: Mesh, f: FeatureOf<'pull'>): RunOut {
       continue
     }
     const rename = new Map(now.map((x, i) => [`${key}.cap${i || ''}`, x]))
-    const r = solidOp(m, body, tool, op, { rename: op === 'intersect' ? undefined : rename, seam: f.seam && op === 'join' })
+    let r = solidOp(m, body, tool, op, { rename: op === 'intersect' ? undefined : rename, seam: f.seam && op === 'join' })
     if (isErr(r)) return r
+    if (f.connect && op === 'join') {
+      const c = connect(r.mesh, body, tool, m, f.seam)
+      if (isErr(c)) return c
+      joins.push(...c.joins)
+      r = c
+    }
     // what's drawn on the face goes with it
     m = drawn.length && now.some((x) => r.mesh.faces.some((y) => y.id === x.id)) ? { ...r.mesh, sketches: r.mesh.sketches?.map((s) => (drawn.includes(s.id) ? { ...s, frame: { ...s.frame, o: vadd(s.frame.o, vscale(n, d)) } } : s)) } : r.mesh
     tools.push({ mesh: tool, body })
@@ -342,11 +377,17 @@ function runPull(m0: Mesh, f: FeatureOf<'pull'>): RunOut {
       if (isErr(r)) return r
       m = r.mesh
       did = r.op
+      if (f.connect && r.op === 'join' && on) {
+        const c = connect(m, bodyId(on), tool, before)
+        if (isErr(c)) return c
+        joins.push(...c.joins)
+        m = c.mesh
+      }
       tools.push(...(r.tools ?? []))
       sel.push(...r.sel)
     }
   }
-  return { mesh: m, sel, op: did, tools, ...(note.length ? { note: note.join(' ') } : {}) }
+  return { mesh: m, sel, op: did, tools, ...(note.length ? { note: note.join(' ') } : {}), ...(joins.length ? { joins } : {}) }
 }
 
 // ---- lines on the glass -----------------------------------------------------
@@ -420,6 +461,30 @@ function runImprint(m: Mesh, f: FeatureOf<'imprint'>): RunOut {
   return { mesh: { ...mesh, sketches: mesh.sketches?.map((s) => (ids.has(s.id) ? { ...s, used: true } : s)) }, sel: opened }
 }
 
+function runEdge(m: Mesh, f: FeatureOf<'edge'>): RunOut {
+  const E = edges(m)
+  const keys: string[] = []
+  for (const e of f.edges) {
+    const k = findEdge(m, e)
+    if (!k || !E.has(k)) return { error: 'An edge this pulled is gone. Pick others, or delete this step.' }
+    if (!keys.includes(k)) keys.push(k)
+  }
+  if (Math.abs(f.d) < 1e-6) return { mesh: m, sel: [], edges: f.edges }
+  const r = pullEdges(m, keys, f.way, f.d, f.key)
+  if ('error' in r) return r
+  const now = keys.map((k) => edgeEnds(k)).map(([a, b]) => ({ a: r.verts[a], b: r.verts[b] }))
+  let mesh = keepHardware(m, tidy(r))
+  const joins: string[] = []
+  if (f.connect && f.d) for (const body of new Set(keys.map((k) => bodyId(m.faces[E.get(k)!.faces[0]])))) {
+    const all = bodyIds(mesh).includes(body) && bodyIds(mesh).length > 1 ? ready(mesh, body) : null
+    if (!all || isErr(all)) continue
+    const c = connect(mesh, body, all, m)
+    if (isErr(c)) return c
+    joins.push(...c.joins)
+    mesh = c.mesh
+  }
+  return { mesh, sel: [], edges: now, ...(joins.length ? { joins } : {}) }
+}
 function runRidge(m: Mesh, f: FeatureOf<'ridge'>): RunOut {
   const s = (m.sketches ?? []).find((x) => x.id === f.sketch)
   if (!s) return { error: 'The line this ridge was made from is gone.' }
@@ -568,7 +633,24 @@ function runMove(m: Mesh, f: FeatureOf<'move'>): RunOut {
     sketches: m.sketches?.map((s) => (f.body === null || onBody(m, s, f.body) ? { ...s, frame: { o: go(s.frame.o), u: dir(s.frame.u), v: dir(s.frame.v), n: dir(s.frame.n) } } : s)),
   }
   if (!mesh.sketches) delete mesh.sketches
-  return { mesh: keepHardware(m, mesh), sel: m.faces.filter((x) => f.body === null || bodyId(x) === f.body).map((x) => x.id) }
+  const sel = m.faces.filter((x) => f.body === null || bodyId(x) === f.body).map((x) => x.id)
+  let out = keepHardware(m, mesh)
+  if (f.body === null || !solid() || bodyIds(m).length < 2) return { mesh: out, sel }
+  const body = f.body
+  const own = ready(out, body)
+  if (isErr(own)) return { mesh: out, sel }
+  if (!f.connect) {
+    const touches = live(out).filter((id) => id !== body && joined(out, id, own)).map((id) => bodyName(out, id))
+    return { mesh: out, sel, ...(touches.length ? { touches } : {}) }
+  }
+  const joins: string[] = []
+  for (const id of live(out).filter((x) => x !== body && joined(out, x, own))) {
+    const r = merge(out, body, id)
+    if (isErr(r)) return r
+    joins.push(bodyName(m, id))
+    out = r.mesh
+  }
+  return { mesh: out, sel: have(out, sel), ...(joins.length ? { joins } : {}) }
 }
 /** Is a drawing on this face (its middle, at least)? */
 function liesOn(m: Mesh, x: MeshFace, s: Sketch): boolean {
@@ -600,31 +682,56 @@ function runRepeat(m: Mesh, f: FeatureOf<'repeat'>, ctx: RunContext): RunOut {
     if (area && !isErr(area)) drawnOn = area.frame
     op = r.op
   } else {
-    tools = live(m).map((id) => ({ mesh: takeBody(m, id), body: id }))
+    if (f.part !== undefined && !bodyIds(m).includes(f.part)) return { error: 'The part this repeats is gone.' }
+    tools = (f.part !== undefined ? [f.part] : live(m)).map((id) => ({ mesh: takeBody(m, id), body: id }))
     op = 'join'
   }
   if (typeof f.axis === 'string' && !drawnOn) return { error: 'This wasn’t drawn on a face, so choose one of the other directions.' }
   const axis = typeof f.axis === 'string' ? drawnOn![f.axis] : AXES[f.axis]
   const along = (p: V3) => vdot(p, axis)
   const n = Math.max(2, Math.min(48, Math.round(f.count)))
-  const whole = f.of === null ? meshBounds(m) : null
+  const whole = f.of === null ? meshBounds(f.part !== undefined ? takeBody(m, f.part) : m) : null
+  // one part goes round, or across to the other side of, what it sits with
+  const rest = f.part !== undefined ? m.faces.filter((x) => bodyId(x) !== f.part && live(m).includes(bodyId(x))) : []
+  const hub = rest.length ? meshBounds({ verts: rest.flatMap((x) => faceVerts(m, x)), faces: [] }).centre : null
+  const middle: V3 = hub ?? [0, 0, 0]
+  if (whole && f.part !== undefined && f.how === 'round') {
+    const off = vsub(whole.centre, middle)
+    if (Math.hypot(...vsub(off, vscale(axis, vdot(off, axis)))) < 1e-3) return { error: 'This part is right in the middle of the turn, so every copy would land on it. Move it out to one side first, or repeat it in a row.' }
+  }
+  const across = hub && whole && (along(whole.min) > along(hub) - 1e-6 || along(whole.max) < along(hub) + 1e-6) ? along(hub) : null
   let out = m
   const step = (k: number, body: string, tb: ReturnType<typeof meshBounds>): { fn: (p: V3) => V3; flip: boolean } => {
     const about = whole ?? (bodyIds(m).includes(body) ? meshBounds(takeBody(m, body)) : tb)
     if (f.how === 'row') return { fn: (p) => vadd(p, vscale(axis, k * (f.of === null ? along(tb.max) - along(tb.min) + f.gap : f.gap))), flip: false }
-    if (f.how === 'round') return { fn: (p) => rotateAbout(p, f.of === null ? [0, 0, 0] : about.centre, axis, (2 * Math.PI * k) / n), flip: false }
-    const c = f.of === null ? along(about.min) : along(about.centre)
+    if (f.how === 'round') return { fn: (p) => rotateAbout(p, f.of === null ? middle : about.centre, axis, (2 * Math.PI * k) / n), flip: false }
+    const c = f.of === null ? (across ?? along(about.min)) : along(about.centre)
     return { fn: (p) => vadd(p, vscale(axis, 2 * (c - along(p)))), flip: true }
   }
   for (let t = 0; t < tools.length; t++) {
     const { mesh: tool, body } = tools[t]
     const tb = meshBounds(tool)
+    // the parts a copy may become one with: where it was made and the copies before it
+    let family = [body]
     for (let k = 1; k < (f.how === 'mirror' ? 2 : n); k++) {
       const { fn, flip } = step(k, body, tb)
       const key = `${f.key}c${k}${t ? `t${t}` : ''}`
       const c = mapMesh({ verts: tool.verts, faces: tool.faces.map((x, i) => ({ ...x, id: `${key}.r${i}`, body: undefined })) }, fn, flip)
       const closed = closeRims(c, key)
       if (!closed || !isClosed(closed)) return { error: 'This part has no clear inside, so it can’t be repeated as a solid.' }
+      if (f.roll !== undefined) {
+        const adds = op === 'join' || op === 'new'
+        const mine = family.filter((id) => bodyIds(out).includes(id))
+        const others = f.roll ? live(out).filter((id) => !mine.includes(id)) : []
+        const r = addTool(out, closed, adds ? 'auto' : op, [...mine, ...others], key, f.of === null ? bodyName(m, body) : undefined)
+        if (isErr(r)) {
+          if (op === 'cut' && /reach/.test(r.error)) continue
+          return r
+        }
+        out = r.mesh
+        if (adds && r.tools) family = [...new Set([...mine, r.tools[0].body])]
+        continue
+      }
       const r = op === 'new' ? addTool(out, closed, 'auto', null, key) : addTool(out, closed, op === 'join' && f.of === null ? 'join' : op, bodyIds(out).includes(body) ? body : null, key)
       if (isErr(r)) {
         // a copy that misses the shape has nothing to cut

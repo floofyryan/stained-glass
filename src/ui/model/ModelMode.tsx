@@ -33,7 +33,7 @@ function barFor(s: ReturnType<typeof useModel.getState>, open: boolean, lid: boo
   if (s.regions.length) return [['pull', 'Push/Pull'], ['hw-door', lid ? 'Make it a lid' : 'Make it a door'], ['glass-cut', 'Cut the glass'], ['opening', 'Opening'], ...(s.sketch ? [['sk-offset', 'Offset'], ['sk-mirror', 'Mirror']] as [string, string][] : [])]
   if (s.curves.length) return [['pull', 'Ridge'], ['glass-cut', 'Cut the glass'], ['to-lead', 'Lead line'], ...(s.sketch ? [['sk-offset', 'Offset'], ['sk-mirror', 'Mirror']] as [string, string][] : [])]
   if (s.body !== null) return [['move', 'Move'], ['rotate', 'Turn'], ['mirror', 'Mirror']]
-  if (s.selectMode === 'edge') return [['bevel', 'Bevel'], ['seam', 'Seam']]
+  if (s.selectMode === 'edge') return [['pull', 'Push/Pull'], ['bevel', 'Bevel'], ['seam', 'Seam']]
   if (s.selectMode === 'vert') return [['move', 'Move'], ['merge', 'Merge'], ['connect', 'Connect']]
   return [...(open || s.sketch || s.sel.faces.length !== 1 ? [] : [['sketch', 'Draw on it'] as [string, string]]), ['pull', 'Push/Pull'], ...(open || s.sketch || s.sel.faces.length !== 1 ? [] : [door ? ['door-swing', 'Open it'] : ['hw-door', lid ? 'Make it a lid' : 'Make it a door']] as [string, string][]), ['border', 'Border'], ...(open || s.sketch ? [] : [['bevel', 'Bevel'] as [string, string]]), open ? ['glass-back', 'Put glass back'] : ['no-glass', 'No glass']]
 }

@@ -30,6 +30,7 @@ export function featureName(f: Feature, op?: RunResult['op']): string {
     }
     case 'imprint': return f.as === 'opening' ? 'Opening' : 'Glass cut'
     case 'ridge': return `Ridge ${inch(f.d)}`
+    case 'edge': return `${f.d < 0 ? 'Push' : 'Pull'} edge${f.edges.length > 1 ? 's' : ''} ${inch(f.d)}`
     case 'loft': return 'Loft'
     case 'revolve': return `Revolve, ${f.sides} sides`
     case 'combine': return { join: 'Join parts', cut: 'Cut part away', intersect: 'Keep the overlap' }[f.op]
@@ -100,18 +101,25 @@ export function fieldsOf(f: Feature): Field[] {
       { key: 'op', label: 'How', type: 'choice', value: f.op, options: OPS('auto', 'join', 'cut', 'intersect', 'new') },
       { key: 'extent', label: 'How far', type: 'choice', value: f.extent.to, options: [['distance', 'Distance'], ['all', 'Right through'], ...(f.extent.to === 'face' ? [['face', 'Level with a face'] as [string, string]] : [])] },
       ...(f.faces?.length ? [{ key: 'seam', label: 'Keep the seam', type: 'check', value: f.seam } as Field] : []),
+      ...(f.op === 'auto' || f.op === 'join' ? [{ key: 'connect', label: 'Join parts it reaches', type: 'check', value: !!f.connect } as Field] : []),
     ]
     case 'ridge': return [{ key: 'd', label: 'Lift', type: 'in', value: f.d, min: -100 }]
+    case 'edge': return [
+      { key: 'd', label: 'Distance', type: 'in', value: f.d, min: -500 },
+      { key: 'way', label: 'Which way', type: 'choice', value: f.way, options: [['out', 'Straight out'], ['up', 'Up / down'], ['level', 'Level']] },
+      { key: 'connect', label: 'Join parts it reaches', type: 'check', value: !!f.connect },
+    ]
     case 'loft': return [{ key: 'op', label: 'How', type: 'choice', value: f.op, options: OPS('auto', 'join', 'cut', 'new') }]
     case 'revolve': return [{ key: 'sides', label: 'Sides', type: 'num', value: f.sides, min: 3, max: 64, step: 1 }, { key: 'axis', label: 'Round its', type: 'choice', value: f.axis, options: [['left', 'left edge'], ['middle', 'middle'], ['right', 'right edge']] }, { key: 'op', label: 'How', type: 'choice', value: f.op, options: OPS('auto', 'join', 'cut', 'new') }]
     case 'combine': return [{ key: 'op', label: 'How', type: 'choice', value: f.op, options: [['join', 'Join'], ['cut', 'Cut away'], ['intersect', 'Keep the overlap']] }, { key: 'keep', label: 'Keep the other part too', type: 'check', value: f.keep }]
     case 'slice': return [{ key: 'keep', label: 'Result', type: 'choice', value: f.keep, options: [['seam', 'Cut lines in the glass'], ['both', 'Two parts'], ['above', 'Keep the near side'], ['below', 'Keep the far side']] }, ...(f.keep === 'seam' ? [] : [{ key: 'open', label: 'Leave the cut open', type: 'check', value: f.open } as Field])]
-    case 'move': return [...(['X', 'Up', 'Z'] as const).map((l, i): Field => ({ key: `d${i}`, label: l, type: 'in', value: f.d[i], min: -500 })), ...(f.turn ? [{ key: 'angle', label: 'Turn', type: 'deg', value: f.turn.angle, min: -360, max: 360 } as Field] : []), ...(f.scale !== 1 ? [{ key: 'scale', label: 'Scale', type: 'num', value: f.scale, min: 0.01, max: 100, step: 0.05 } as Field] : [])]
+    case 'move': return [...(['X', 'Up', 'Z'] as const).map((l, i): Field => ({ key: `d${i}`, label: l, type: 'in', value: f.d[i], min: -500 })), ...(f.turn ? [{ key: 'angle', label: 'Turn', type: 'deg', value: f.turn.angle, min: -360, max: 360 } as Field] : []), ...(f.scale !== 1 ? [{ key: 'scale', label: 'Scale', type: 'num', value: f.scale, min: 0.01, max: 100, step: 0.05 } as Field] : []), ...(f.body !== null ? [{ key: 'connect', label: 'Join parts it touches', type: 'check', value: !!f.connect } as Field] : [])]
     case 'repeat': return [
       { key: 'how', label: 'How', type: 'choice', value: f.how, options: [['row', 'In a row'], ['round', 'Round the middle'], ['mirror', 'Mirror']] },
       { key: 'axis', label: f.how === 'round' ? 'Round' : 'Along', type: 'choice', value: String(f.axis), options: f.of === null ? AXIS : [...AXIS, ['u', 'across the face'], ['v', 'up the face']] },
       ...(f.how === 'mirror' ? [] : [{ key: 'count', label: 'Total', type: 'num', value: f.count, min: 2, max: 48, step: 1 } as Field]),
       ...(f.how === 'row' ? [{ key: 'gap', label: f.of === null ? 'Gap' : 'Spacing', type: 'in', value: f.gap, min: -500 } as Field] : []),
+      { key: 'roll', label: 'Rolling: carry on to the next part', type: 'check', value: !!f.roll },
     ]
     case 'bevel': return [{ key: 'w', label: 'Width', type: 'in', value: f.w }, { key: 'flats', label: 'Flat sections', type: 'num', value: f.flats ?? 1, min: 1, max: 8, step: 1 }]
     case 'border': return [{ key: 'w', label: 'Width', type: 'in', value: f.w }]

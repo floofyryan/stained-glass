@@ -255,7 +255,20 @@ export function repeat(how: 'row' | 'round' | 'mirror') {
   const m = currentMesh()
   if (!m?.faces.length) return toast('There is nothing to repeat yet.')
   const drawnOnWall = src && src.edit?.kind === 'feature' && src.edit.feature.kind === 'pull' && !!src.edit.feature.regions?.length
-  const f: FeatureBody = { kind: 'repeat', of, how, axis: how === 'round' ? 1 : how === 'row' && drawnOnWall ? 'u' : 0, count: how === 'round' ? 4 : how === 'mirror' ? 2 : 3, gap: of ? 2 : 0 }
+  // with several parts, only the one picked is copied, not what it sits on
+  const s = md()
+  const face = m.faces.find((x) => s.sel.faces.includes(x.id))
+  const part = !of && bodyIds(m).length > 1 ? (s.body ?? (s.selectMode === 'face' && face ? bodyId(face) : undefined)) : undefined
+  // far enough apart that the copies clear each other
+  let spacing = part !== undefined ? 1 : 0
+  if (of) {
+    const own = m.faces.filter((x) => x.id.startsWith(`${of}.`)).flatMap((x) => faceVerts(m, x))
+    const made = src && src.edit?.kind === 'feature' ? src.edit.feature : null
+    const sk = made?.kind === 'pull' ? m.sketches?.find((x) => x.id === made.regions?.[0]?.sketch) : undefined
+    const at = own.map((p) => (drawnOnWall && sk ? vdot(p, sk.frame.u) : p[0]))
+    spacing = at.length ? Math.max(2, Math.ceil((Math.max(...at) - Math.min(...at) + 1) * 4 - 1e-6) / 4) : 2
+  }
+  const f: FeatureBody = { kind: 'repeat', of, how, axis: how === 'round' ? 1 : how === 'row' && drawnOnWall ? 'u' : 0, count: how === 'round' ? 4 : how === 'mirror' ? 2 : 3, gap: spacing, roll: false, ...(part !== undefined ? { part } : {}) }
   if (make(f) && of) toast(`Repeating: ${src && src.edit?.kind === 'feature' ? featureName(src.edit.feature) : 'that step'}. Change how on the card.`)
 }
 

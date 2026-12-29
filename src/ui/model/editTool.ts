@@ -795,7 +795,7 @@ export function makeEditTool(opts: EditToolOpts): EditTool3D {
         loopHover = e && edgeRing(m, e.key).faces.length ? e.key : null
         return true
       }
-      if (!dragging && m && ['select', 'move', 'rotate', 'scale', 'extrude'].includes(md().tool)) {
+      if (!dragging && m && ['select', 'move', 'rotate', 'scale', 'extrude', 'pull'].includes(md().tool)) {
         const sm = opts.kind ? opts.kind(ctx, m, p.q) : mode()
         if (sm === 'vert') {
           const v = pickVert(ctx, m, p.q)

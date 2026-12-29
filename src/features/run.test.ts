@@ -364,3 +364,178 @@ describe('the lantern', () => {
     expect(refused).toBeLessThan(done / 4)
   }, 30000)
 })
+
+describe('parts that meet', () => {
+  const LEFT: V3 = [-1, 0, 0]
+  const parts = (m: Mesh) => new Set(m.faces.map((f) => f.body ?? '')).size
+  const cube = (m: Mesh, at: V3, name = 'Cube') => run(m, { kind: 'shape', name, mesh: primitive('cube'), at, op: 'new' }).mesh
+  /** a 4 × 4 × 4 box in the middle and another part of the same height 6" to its right */
+  const pair = (h = 4) => {
+    const a = box(4, 4, 4)
+    const b = pull(rect(a, null, 8, 0, 4, 4), h, { op: 'new' }).mesh
+    expect(parts(b)).toBe(2)
+    return b
+  }
+  const right = (m: Mesh) => refFace(m, m.faces.filter((f) => !f.body).find((f) => vdot(newell(faceVerts(m, f)), RIGHT) > 0.999)!)
+  const go = (m: Mesh, d: number, o = {}) => run(m, { kind: 'pull', faces: [right(m)], d, extent: { to: 'distance' }, op: 'auto', seam: false, connect: true, ...o })
+
+  it('a face pulled to another part makes them one, with no wall or seam between', () => {
+    const r = go(pair(), 4)
+    expect(parts(r.mesh)).toBe(1)
+    expect(r.joins).toEqual(['Part 2'])
+    sound(r.mesh, 12 * 4 * 4)
+    expect(r.mesh.faces.length).toBe(6)
+  })
+  it('pulled into it or right through it is one part too; short of it, both are left alone', () => {
+    sound(go(pair(), 6).mesh, 192)
+    const past = go(pair(6), 10).mesh
+    expect(parts(past)).toBe(1)
+    sound(past, 14 * 16 + 4 * 4 * 2)
+    const short = go(pair(), 3).mesh
+    expect(parts(short)).toBe(2)
+    sound(short, 7 * 16 + 64)
+  })
+  it('stays joined to a part that meets it at another height, and to several at once', () => {
+    const m = go(pair(7), 4).mesh
+    expect(parts(m)).toBe(1)
+    sound(m, 8 * 16 + 7 * 16)
+    const three = pull(rect(pair(), null, 16, 0, 4, 4), 4, { op: 'new' }).mesh
+    const all = go(three, 12)
+    expect(parts(all.mesh)).toBe(1)
+    expect(all.joins!.length).toBe(2)
+    sound(all.mesh, 20 * 16)
+  })
+  it('can be told not to, and steps saved before this work as they did', () => {
+    expect(parts(go(pair(), 4, { connect: false }).mesh)).toBe(2)
+    expect(parts(go(pair(), 4, { connect: undefined }).mesh)).toBe(2)
+  })
+  it('stopped at the other part’s face, it follows when that part is somewhere else', () => {
+    const m = pair()
+    const facing = refFace(m, m.faces.filter((f) => f.body).find((f) => vdot(newell(faceVerts(m, f)), LEFT) > 0.999)!)
+    const f = { extent: { to: 'face', face: facing } as const }
+    sound(go(m, 0, f).mesh, 192)
+    const far = run(m, { kind: 'move', body: m.faces.find((x) => x.body)!.body!, d: [3, 0, 0], turn: null, scale: 1 }).mesh
+    const r = go(far, 0, f).mesh
+    expect(parts(r)).toBe(1)
+    sound(r, 15 * 16)
+  })
+  it('growing beside a part it already lay against leaves that one apart', () => {
+    const m = pull(rect(box(4, 4, 4), null, 4, 0, 4, 4), 8, { op: 'new' }).mesh
+    const top = m.faces.filter((f) => !f.body).find((f) => vdot(newell(faceVerts(m, f)), UP) > 0.999)!
+    const r = run(m, { kind: 'pull', faces: [refFace(m, top)], d: 2, extent: { to: 'distance' }, op: 'auto', seam: false, connect: true })
+    expect(parts(r.mesh)).toBe(2)
+  })
+  it('an area drawn on a wall and pulled to another part bridges them', () => {
+    const m = rect(pair(), RIGHT, 0, 0, 2, 2)
+    // drawn on the far part’s wall when that is further right, so draw on the near one by hand
+    const on = right(m)
+    const n = run(pair(), { kind: 'sketch', on, sketch: { name: 'Rectangle', frame: FLOOR, curve: { kind: 'rect', x: 0, y: 0, w: 2, h: 2 } } }).mesh
+    const r = run(n, { kind: 'pull', regions: [region(n)], d: 4, extent: { to: 'distance' }, op: 'auto', seam: false, connect: true })
+    expect(parts(r.mesh)).toBe(1)
+    sound(r.mesh, 64 * 2 + 2 * 2 * 4)
+  })
+  it('a part moved up against another says so, and joins when asked', () => {
+    const m = pair()
+    const body = m.faces.find((x) => x.body)!.body!
+    const mv = { kind: 'move', body, d: [-4, 0, 0] as V3, turn: null, scale: 1 } as const
+    expect(run(m, mv).touches).toEqual(['Part 1'])
+    expect(parts(run(m, mv).mesh)).toBe(2)
+    const r = run(m, { ...mv, connect: true })
+    expect(parts(r.mesh)).toBe(1)
+    sound(r.mesh, 128)
+  })
+
+  it('a part repeated is copied without what it sits with', () => {
+    const m = cube(box(20, 4, 1), [-8, 1, 0])
+    const part = m.faces.find((x) => x.body)!.body!
+    const one = volume(m) - 80
+    const row = run(m, { kind: 'repeat', of: null, part, how: 'row', axis: 0, count: 3, gap: 1, roll: false })
+    expect(volume(row.mesh)).toBeCloseTo(80 + 3 * one, 3)
+    expect(parts(row.mesh)).toBe(4)
+    // rolling: the copies become part of the board they land on
+    const roll = run(m, { kind: 'repeat', of: null, part, how: 'row', axis: 0, count: 3, gap: 1, roll: true })
+    expect(volume(roll.mesh)).toBeCloseTo(80 + 3 * one, 3)
+    expect(parts(roll.mesh)).toBeLessThan(4)
+  })
+  it('a part goes round, and across to the other side of, the part it’s with', () => {
+    const m = pair()
+    const part = m.faces.find((x) => x.body)!.body!
+    const round = run(m, { kind: 'repeat', of: null, part, how: 'round', axis: 1, count: 4, gap: 0, roll: false }).mesh
+    expect(parts(round)).toBe(5)
+    sound(round, 64 * 5)
+    const mir = run(m, { kind: 'repeat', of: null, part, how: 'mirror', axis: 0, count: 2, gap: 0, roll: false }).mesh
+    expect(parts(mir)).toBe(3)
+    expect(meshBounds(mir).min[0]).toBeCloseTo(-10, 5)
+  })
+  it('copies that don’t touch are parts of their own; a repeat rolls on to the next part only when asked', () => {
+    // a bump on the first box, repeated along to the second
+    const base = pair()
+    const n = run(base, { kind: 'sketch', on: refFace(base, base.faces.filter((f) => !f.body).find((f) => vdot(newell(faceVerts(base, f)), FRONT) > 0.999)!), sketch: { name: 'Rectangle', frame: FLOOR, curve: { kind: 'rect', x: 0, y: 0, w: 2, h: 2 } } }).mesh
+    const bump = run(n, { kind: 'pull', regions: [region(n)], d: -1, extent: { to: 'distance' }, op: 'auto', seam: false })
+    const src = () => ({ mesh: n, feature: bump.feature })
+    const rep = (roll: boolean) => run(bump.mesh, { kind: 'repeat', of: bump.feature.key, how: 'row', axis: 0, count: 2, gap: 8, roll }, src)
+    expect(volume(rep(true).mesh)).toBeCloseTo(128 - 8, 3)
+    expect(() => rep(false)).toThrow(/reach/)
+    const out = run(n, { kind: 'pull', regions: [region(n)], d: 1, extent: { to: 'distance' }, op: 'auto', seam: false })
+    const srcOut = () => ({ mesh: n, feature: out.feature })
+    const outRep = (roll: boolean) => run(out.mesh, { kind: 'repeat', of: out.feature.key, how: 'row', axis: 0, count: 2, gap: 8, roll }, srcOut).mesh
+    expect(parts(outRep(true))).toBe(2)
+    expect(parts(outRep(false))).toBe(3)
+  })
+})
+
+describe('pulling an edge', () => {
+  const edgeAt = (m: Mesh, a: V3, b: V3) => ({ a, b, m })
+  const go = (m: Mesh, e: { a: V3; b: V3 }[], d: number, way: 'out' | 'up' | 'level' = 'out', o = {}) => run(m, { kind: 'edge', edges: e.map(({ a, b }) => ({ a, b })), d, way, connect: true, ...o })
+  it('up makes a sloping top, level leans the front, straight out does both, and all stay flat', () => {
+    const m = box(6, 4, 8)
+    const e = [edgeAt(m, [-3, 8, 2], [3, 8, 2])]
+    const up = go(m, e, 2, 'up')
+    sound(up.mesh, 192 + (2 * 4 * 6) / 2)
+    expect(up.mesh.faces.length).toBe(6)
+    expect(meshBounds(up.mesh).max).toEqual([3, 10, 2])
+    sound(go(m, e, 2, 'level').mesh, 192 + (2 * 8 * 6) / 2)
+    const out = go(m, e, Math.SQRT2)
+    expect(out.mesh.faces.length).toBe(6)
+    expect(meshBounds(out.mesh).max.map((x) => Math.round(x * 1e6) / 1e6)).toEqual([3, 9, 3])
+    sound(out.mesh)
+    // and it is found again where it went
+    sound(go(out.mesh, out.edges!, -1).mesh)
+  })
+  it('pushed right down it is a wedge, and further is refused', () => {
+    const m = box(6, 4, 8)
+    const e = [edgeAt(m, [-3, 8, 2], [3, 8, 2])]
+    const w = go(m, e, -8, 'up').mesh
+    sound(w, 96)
+    expect(w.faces.length).toBe(5)
+    expect(() => go(m, e, -9, 'up')).toThrow(/too far/)
+  })
+  it('an upright corner, all four top edges at once, and a tapered shape', () => {
+    const m = box(6, 4, 8)
+    sound(go(m, [edgeAt(m, [3, 0, 2], [3, 8, 2])], 1).mesh)
+    const y = 8, c: V3[] = [[-3, y, 2], [3, y, 2], [3, y, -2], [-3, y, -2]]
+    const rim = go(m, c.map((a, i) => ({ a, b: c[(i + 1) % 4] })), 1, 'level').mesh
+    sound(rim)
+    expect(rim.faces.length).toBe(6)
+    expect(meshBounds(rim).max).toEqual([4, 8, 3])
+    // a lampshade, closed and as it comes, open top and bottom
+    const open = primitive('frustum'), f = closeRims(open)!
+    for (const way of ['out', 'up', 'level'] as const) {
+      for (const k of edges(f).keys()) sound(go(f, [refEdge(f, k)], 0.25, way).mesh)
+      for (const k of edges(open).keys()) {
+        const r = go(open, [refEdge(open, k)], 0.25, way).mesh
+        expect(flat(r)).toBe(true)
+        expect(checkMesh(r).filter((i) => ['crossing', 'doubled', 'flipped', 'nonmanifold'].includes(i.kind))).toEqual([])
+        expect(meshBounds(r)).not.toEqual(meshBounds({ verts: [], faces: [] }))
+      }
+    }
+  })
+  it('pulled into another part, they become one', () => {
+    const a = pull(rect(box(4, 4, 4), null, 6, 0, 4, 4), 4, { op: 'new' }).mesh
+    const r = go(a, [edgeAt(a, [2, 4, 2], [2, 4, -2])], 3, 'level')
+    expect(new Set(r.mesh.faces.map((f) => f.body ?? '')).size).toBe(1)
+    expect(r.joins).toEqual(['Part 2'])
+    expect(isClosed(r.mesh)).toBe(true)
+    expect(flat(r.mesh)).toBe(true)
+  })
+})

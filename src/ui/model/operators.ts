@@ -70,7 +70,7 @@ const FORM: Operator[] = [
   { id: 'guide', label: 'Guide line', group: 'Draw', edit: false, hint: 'A line only for lining things up', run: () => drawGuidesNow() },
   ...KINDS.map((k) => cmd(`hw-${k}`, HARDWARE[k].name, 'Hardware', HARDWARE[k].hint)),
   cmd('door-swing', 'Open or close the lid or door', 'Hardware', 'Swing it, to see it open'),
-  cmd('pull', 'Push/Pull', 'Form', 'Pull a face or a drawn area out to add, push it in to cut'),
+  cmd('pull', 'Push/Pull', 'Form', 'Pull a face, a drawn area or an edge out, or push it in'),
   cmd('move', 'Move', 'Form', 'Moves what’s selected; X, Y, Z lock a direction'),
   cmd('rotate', 'Turn', 'Form'),
   cmd('scale', 'Scale', 'Form'),
@@ -87,9 +87,9 @@ const FORM: Operator[] = [
   { id: 'join', label: 'Join parts', group: 'Cut and join', edit: false, hint: 'Make two parts one', run: () => combineParts('join') },
   { id: 'cut-away', label: 'Cut one part from the other', group: 'Cut and join', edit: false, run: () => combineParts('cut') },
   { id: 'overlap', label: 'Keep only the overlap', group: 'Cut and join', edit: false, run: () => combineParts('intersect') },
-  { id: 'mirror', label: 'Mirror', group: 'Repeat', edit: false, hint: 'Of the last thing made here, or of the whole model', run: () => repeat('mirror') },
+  { id: 'mirror', label: 'Mirror', group: 'Repeat', edit: false, hint: 'Of the last thing made here, the part picked, or the whole model', run: () => repeat('mirror') },
   { id: 'array-radial', label: 'Repeat round', group: 'Repeat', edit: false, hint: 'The same again on every side', run: () => repeat('round') },
-  { id: 'array-line', label: 'Repeat in a row', group: 'Repeat', edit: false, hint: 'Copies along the face, or beside the model', run: () => repeat('row') },
+  { id: 'array-line', label: 'Repeat in a row', group: 'Repeat', edit: false, hint: 'Copies along the face, or of the part picked beside it', run: () => repeat('row') },
   cmd('measure', 'Measure', 'Show', 'Between corners, edges or faces, and the angle between faces'),
 ]
 

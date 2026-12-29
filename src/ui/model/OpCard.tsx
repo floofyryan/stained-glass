@@ -45,6 +45,8 @@ export function OpCard({ at, w, h }: { at: { x: number; y: number } | null; w: n
       <div className="op-card-head">
         <b>{featureName(s.feature, op)}</b>
         {s.live && s.note && <span className="op-note">{s.note}</span>}
+        {!!s.out?.joins?.length && <span className="op-note">joins {s.out.joins.join(', ')}</span>}
+        {!!s.out?.touches?.length && <span className="op-note">touches {s.out.touches.join(', ')}</span>}
         {!s.live && (
           <button className="link" aria-label="Close" onClick={closeCard}>
             ✕
@@ -84,7 +86,7 @@ function LiveFields({ feature, typed, op }: { feature: Feature; typed: { field: 
   return (
     <dl className="op-live">
       {list.map((x, i) =>
-        x.type === 'check' && !x.value ? null : (x.key === 'x' || x.key === 'y' || x.key === 'lift' || x.key === 'turn' || x.key === 'extent') ? null : (
+        (x.type === 'check' && !x.value) || x.key === 'connect' ? null : (x.key === 'x' || x.key === 'y' || x.key === 'lift' || x.key === 'turn' || x.key === 'extent') ? null : (
           <div key={x.key} className={typed?.field === i ? 'typing' : ''}>
             <dt>{x.label}</dt>
             <dd>{typed?.field === i ? `${typed.text}▏` : x.key === 'op' && x.type === 'choice' && x.value === 'auto' && op ? { join: 'Join', cut: 'Cut', intersect: 'Intersect', new: 'Separate part' }[op] : show(x)}</dd>

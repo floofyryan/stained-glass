@@ -58,7 +58,11 @@ and join them. Every face is one flat piece of glass.
   glass it makes and any problem it would cause. Tab changes between join, cut,
   intersect and a separate part; Ctrl keeps the seam; pointing at a face stops
   level with it; double-click repeats the last distance. A line pulls up into a
-  ridge.
+  ridge. Pulled on to another part, it stops at that part and the two become
+  one, with no wall between (untick *Join parts it reaches* to keep them apart).
+- **Pull an edge**: the same tool, on an edge. The glass on both sides follows;
+  Tab changes between straight out, up or down, and level. Glass that could no
+  longer lie flat is divided into flat pieces.
 - **Joint angles**: click an edge to see its length and the angle to set a jig
   to. The two pieces of glass are tinted, an arc runs between them, and the side
   panel draws the joint seen end on. Under *Jigs*, list the angles you own
@@ -71,7 +75,11 @@ and join them. Every face is one flat piece of glass.
   with no seam left between them. A face with a hole is split into pieces that
   can really be cut.
 - **More ways to make a shape**: loft between two drawn areas, turn a drawn
-  outline into a round shape, mirror, repeat round or in a row.
+  outline into a round shape, mirror, repeat round or in a row. A repeat copies
+  only the thing or the part picked, not what it sits on, and stays with the
+  part it was made on; tick *Rolling* to carry on to the next part it reaches.
+- **Parts moved together** say what they touch; tick *Join parts it touches* on
+  the card to make them one.
 - **Drawings as glass**: cut the glass along a drawing, make an opening with no
   glass, or turn it into lead lines.
 - **Everything can be changed later.** Each step is on the timeline with its

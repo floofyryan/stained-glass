@@ -6,10 +6,11 @@
  */
 import { findRegion, isClosedCurve, refRegion, segmentsIn, type Region } from '../../features/regions'
 import { curvePoints, trimAt } from '../../features/curves'
+import { edgeDir } from '../../features/edges'
 import { samePlane, to2, to3 } from '../../features/frame'
-import { bodyId, bodyIds, refFace } from '../../features/refs'
-import type { Feature, FeatureBody, FeatureOf, RegionRef } from '../../features/types'
-import { pointInPolygon } from '../../geometry/polygon'
+import { bodyId, bodyIds, bodyName, findEdge, isHiddenBody, refEdge, refFace } from '../../features/refs'
+import type { EdgeWay, Feature, FeatureBody, FeatureOf, RegionRef } from '../../features/types'
+import { pointInPolygon, polygonsOverlap } from '../../geometry/polygon'
 import { edgeAngle, edgeEnds, edges, meshBounds, faceArea, faceCentre, faceLabel, faceVerts } from '../../mesh/mesh'
 import { noSel, selFrom } from '../../mesh/ops'
 import { newell, vadd, vcross, vdist, vdot, vlerp, vmean, vnorm, vscale, vsub } from '../../mesh/v3'
@@ -55,7 +56,7 @@ const PRESS: EditTool[] = ['pull', 'inset', 'bevel']
 
 /** What a pointer-led step follows. */
 type Lead = {
-  kind: 'pull' | 'ridge' | 'border' | 'bevel'
+  kind: 'pull' | 'ridge' | 'edge' | 'border' | 'bevel'
   /** where it starts and which way it goes */
   at: V3
   n: V3
@@ -64,11 +65,13 @@ type Lead = {
   drag: boolean
   moved: boolean
   /** heights to stop level with, and what's there */
-  stops: { d: number; label: string }[]
+  stops: Stop[]
   /** the far side of the shape, going in */
   far: number
 }
-type Target = { faces: string[]; regions: RegionRef[]; curve: string | null }
+/** part: another part's face in the way, which the pull would join on to */
+type Stop = { d: number; label: string; part?: { body: string; face: MeshFace } }
+type Target = { faces: string[]; regions: RegionRef[]; curve: string | null; edges?: string[] }
 
 let sidesUsed = 8
 let flatsUsed = 6
@@ -124,7 +127,7 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
   }
   const base = makeEditTool({
     kind: (ctx, m, p) => kindAt(ctx, m, p),
-    arrows: () => ['move', 'rotate', 'scale'].includes(md().tool) || (md().tool === 'select' && (md().selectMode !== 'face' || md().body !== null)),
+    arrows: () => !lead && (['move', 'rotate', 'scale'].includes(md().tool) || (md().tool === 'select' && (md().selectMode !== 'face' || md().body !== null))),
     quiet: () => !!lead || !!md().session?.live || !!start || !!path.length || ![...PRESS, 'select', 'move', 'rotate', 'scale', 'extrude'].includes(md().tool) || !!hoverRegion || !!hoverCurve,
   })
 
@@ -133,7 +136,7 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
     const f = md().filter
     if (f === 'body') return 'face'
     if (f !== 'auto') return f
-    if (PRESS.includes(md().tool)) return md().tool === 'bevel' && base.pickEdge(ctx, m, p, 12) ? 'edge' : 'face'
+    if (PRESS.includes(md().tool) && (md().tool !== 'pull' || md().sketch)) return md().tool === 'bevel' && base.pickEdge(ctx, m, p, 12) ? 'edge' : 'face'
     const face = base.pickFace(ctx, p)
     // on a face that's small on screen, stay clear of its corners and edges
     let room = 1
@@ -143,6 +146,7 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
       const w = Math.max(...s.map((a) => a.x)) - Math.min(...s.map((a) => a.x)), h = Math.max(...s.map((a) => a.y)) - Math.min(...s.map((a) => a.y))
       room = Math.min(1, Math.min(w, h) / 60)
     }
+    if (md().tool === 'pull') return base.pickEdge(ctx, m, p, 6 * room) ? 'edge' : 'face'
     if (base.pickVert(ctx, m, p, 8 * room) !== null) return 'vert'
     if (base.pickEdge(ctx, m, p, 6 * room)) return 'edge'
     return 'face'
@@ -156,10 +160,17 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
     if (s.body !== null) return null
     if (s.regions.length) return { faces: [], regions: s.regions, curve: null }
     if (s.curves.length === 1) return { faces: [], regions: [], curve: s.curves[0] }
+    if (s.selectMode === 'edge' && s.sel.edges.length && !s.points) return { faces: [], regions: [], curve: null, edges: s.sel.edges }
     const faces = facesChosen()
     return faces.length ? { faces, regions: [], curve: null } : null
   }
   function handleOf(m: Mesh, t: Target): { at: V3; n: V3 } | null {
+    if (t.edges?.length) {
+      const k = t.edges[t.edges.length - 1], E = edges(m)
+      if (!E.has(k)) return null
+      const [a, b] = edgeEnds(k)
+      return { at: vlerp(m.verts[a], m.verts[b], 0.5), n: edgeDir(m, k, 'out', E) }
+    }
     if (t.regions.length) {
       const r = findRegion(m, t.regions[t.regions.length - 1])
       return 'error' in r ? null : { at: to3(r.frame, r.at), n: r.frame.n }
@@ -187,18 +198,68 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
     }
     return [...seen].map(([d, label]) => ({ d, label }))
   }
+  /** The nearest face of each other part that's straight ahead of what's being pulled. */
+  function partsAhead(m: Mesh, t: Target, at: V3, n: V3): Stop[] {
+    const u = vnorm(Math.abs(n[1]) > 0.9 ? vcross(n, [1, 0, 0]) : vcross(n, [0, 1, 0])), v = vcross(n, u)
+    const down = (p: V3) => ({ x: vdot(p, u), y: vdot(p, v) })
+    const mine = m.faces.filter((f) => t.faces.includes(f.id))
+    const shapes = [...mine.map((f) => faceVerts(m, f).map(down)), ...t.regions.flatMap((r) => {
+      const x = findRegion(m, r)
+      return 'error' in x ? [] : [x.outer.map((p) => down(to3(x.frame, p)))]
+    })]
+    // drawn on a face: that face's part isn't another one
+    const own = new Set(mine.map(bodyId))
+    if (t.regions.length) for (const f of m.faces) {
+      const ps = faceVerts(m, f)
+      if (Math.abs(vdot(newell(ps), n)) > 1 - 1e-6 && Math.abs(vdot(vsub(ps[0], at), n)) < 2e-3 && pointInPolygon(down(at), ps.map(down))) own.add(bodyId(f))
+    }
+    if (!own.size) return []
+    const best = new Map<string, Stop>()
+    for (const f of m.faces) {
+      const body = bodyId(f), ps = faceVerts(m, f)
+      if (own.has(body) || isHiddenBody(m, body) || vdot(newell(ps), n) > -1 + 1e-6) continue
+      const d = vdot(vsub(ps[0], at), n)
+      if (d < 1e-4 || (best.get(body)?.d ?? Infinity) <= d) continue
+      const p2 = ps.map(down)
+      // drawn in a little, so parts that would only share an edge don't count
+      if (!shapes.some((s) => polygonsOverlap(shrink(s), shrink(p2)))) continue
+      best.set(body, { d, label: bodyName(m, body), part: { body, face: f } })
+    }
+    return [...best.values()]
+  }
+  const shrink = (ps: Pt[]) => {
+    const c = { x: ps.reduce((s, p) => s + p.x, 0) / ps.length, y: ps.reduce((s, p) => s + p.y, 0) / ps.length }
+    return ps.map((p) => ({ x: c.x + (p.x - c.x) * 0.999, y: c.y + (p.y - c.y) * 0.999 }))
+  }
 
   function startPull(ctx: ViewCtx, t: Target, drag: boolean): boolean {
     const m = currentMesh()
     const h = m && handleOf(m, t)
     if (!m || !h) return false
-    const f: FeatureBody = t.curve ? { kind: 'ridge', sketch: t.curve, d: 0 } : { kind: 'pull', ...(t.faces.length ? { faces: m.faces.filter((x) => t.faces.includes(x.id)).map((x) => refFace(m, x)) } : {}), ...(t.regions.length ? { regions: t.regions } : {}), d: 0, extent: { to: 'distance' }, op: 'auto', seam: false }
+    const f: FeatureBody = t.edges?.length ? { kind: 'edge', edges: t.edges.map((k) => refEdge(m, k)), d: 0, way: 'out', connect: true } : t.curve ? { kind: 'ridge', sketch: t.curve, d: 0 } : { kind: 'pull', ...(t.faces.length ? { faces: m.faces.filter((x) => t.faces.includes(x.id)).map((x) => refFace(m, x)) } : {}), ...(t.regions.length ? { regions: t.regions } : {}), d: 0, extent: { to: 'distance' }, op: 'auto', seam: false, connect: true }
     if (!begin(f)) return false
     const deep = m.verts.length ? Math.min(...m.verts.map((p) => vdot(vsub(p, h.at), h.n))) : 0
-    lead = { kind: t.curve ? 'ridge' : 'pull', ...h, q0: q, drag, moved: false, stops: stopsFor(m, h.at, h.n), far: deep }
+    lead = { kind: t.edges?.length ? 'edge' : t.curve ? 'ridge' : 'pull', ...h, q0: q, drag, moved: false, stops: t.edges?.length ? [] : [...partsAhead(m, t, h.at, h.n), ...stopsFor(m, h.at, h.n)], far: deep }
     ctxNow = ctx
     hints()
     return true
+  }
+  /** Pull the edge another way: out, up or level. */
+  function turnEdge(back: boolean) {
+    const s = md().session, L = lead
+    if (!L || s?.feature.kind !== 'edge') return
+    const f = s.feature, order: EdgeWay[] = ['out', 'up', 'level']
+    const k = findEdge(s.base, f.edges[f.edges.length - 1])
+    if (!k) return
+    const was = L.n
+    let way = f.way
+    // an upright edge has only one way to go
+    do way = order[(order.indexOf(way) + (back ? 2 : 1)) % 3]
+    while (way !== f.way && Math.abs(vdot(edgeDir(s.base, k, way), was)) > 1 - 1e-6)
+    L.n = edgeDir(s.base, k, way)
+    L.stops = way === 'out' ? [] : stopsFor(s.base, L.at, L.n)
+    change({ way } as Partial<Feature>)
+    if (L.moved) queued = { ctrl: false, shift: false }
   }
   function startWidth(ctx: ViewCtx, kind: 'border' | 'bevel', drag: boolean): boolean {
     const m = currentMesh()
@@ -218,6 +279,7 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
     const f = md().session?.feature
     const h: [string, string][] = [[lead?.drag ? 'Let go' : 'Click / Enter', 'done'], ['0–9', 'type a size'], ['Esc', 'cancel']]
     if (f?.kind === 'pull') h.push(['Tab', 'join / cut / intersect / separate'], ['Point at a face', 'level with it'], ...(f.faces ? ([['Ctrl', 'keep the seam']] as [string, string][]) : []))
+    if (f?.kind === 'edge') h.push(['Tab', 'out / up / level'])
     if (f?.kind === 'bevel') h.push(['↑ ↓', `flat sections (${f.flats ?? 1})`])
     h.push(['Shift', 'fine'])
     md().set({ hints: h })
@@ -251,13 +313,22 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
     const f = s.feature as FeatureOf<'pull'>
     // pointing at a face that faces the same way: level with it
     const m = s.base
-    const near = shift ? undefined : L.stops.filter((x) => Math.abs(x.d - raw) < ipp * 7).sort((a, b) => Math.abs(a.d - raw) - Math.abs(b.d - raw))[0]
+    const near = shift ? undefined : L.stops.filter((x) => Math.abs(x.d - raw) < ipp * (x.part ? 14 : 7)).sort((a, b) => Number(!!b.part) - Number(!!a.part) || Math.abs(a.d - raw) - Math.abs(b.d - raw))[0]
+    if (L.kind === 'edge') return change((g) => ({ ...g, d: near ? near.d : d }) as Feature, near && `level with ${near.label}`)
     if (near) {
       d = near.d
       note = `level with ${near.label}`
     }
-    const pointed = L.moved && !shift ? levelFace(ctx, m, L, f) : null
-    if (pointed) {
+    // on to another part: it stops there, and the two become one
+    const joins = f.op === 'auto' || f.op === 'join'
+    const over = L.moved && !shift && joins && L.stops.some((x) => x.part) ? base.pickFace(ctx, q) : null
+    const meets = !joins ? undefined : near?.part ? near : over === null || !m.faces[over] ? undefined : L.stops.find((x) => x.part?.body === bodyId(m.faces[over]))
+    const pointed = L.moved && !shift && !meets ? levelFace(ctx, m, L, f) : null
+    if (meets?.part) {
+      extent = { to: 'face', face: refFace(m, meets.part.face) }
+      d = meets.d
+      note = undefined
+    } else if (pointed) {
       extent = { to: 'face', face: refFace(m, pointed) }
       d = vdot(vsub(faceCentre(m, pointed), L.at), L.n)
       note = `level with ${faceLabel(pointed)}`
@@ -706,7 +777,7 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
         return true
       case 'pull': {
         const t = chosen()
-        if (t && (t.curve || t.regions.length || t.faces.length)) {
+        if (t && (t.curve || t.regions.length || t.faces.length || t.edges?.length)) {
           if (startPull(ctx, t, false)) return true
         }
         if (s.selectMode === 'edge' && s.sel.edges.length && s.points) return base.start('KeyE', ctx)
@@ -787,7 +858,8 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
     if (!m || last?.edit?.kind !== 'feature') return repeatLast()
     const f = last.edit.feature
     const t = chosen()
-    if (f.kind === 'pull' && t && !t.curve) return void make({ ...f, faces: t.faces.length ? m.faces.filter((x) => t.faces.includes(x.id)).map((x) => refFace(m, x)) : undefined, regions: t.regions.length ? t.regions : undefined })
+    if (f.kind === 'edge' && t?.edges?.length) return void make({ ...f, edges: t.edges.map((k) => refEdge(m, k)) })
+    if (f.kind === 'pull' && t && !t.curve && !t.edges?.length) return void make({ ...f, faces: t.faces.length ? m.faces.filter((x) => t.faces.includes(x.id)).map((x) => refFace(m, x)) : undefined, regions: t.regions.length ? t.regions : undefined })
     if (f.kind === 'border' && t?.faces.length) return void make({ ...f, faces: m.faces.filter((x) => t.faces.includes(x.id)).map((x) => refFace(m, x)) })
     if (f.kind === 'bevel' && bevelEdges()) {
       change((g) => ({ ...g, w: f.w, flats: f.flats }) as Feature)
@@ -831,6 +903,10 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
       const s = md().regions
       return { faces: [], regions: s.some((r) => sameRegion(m, r, hoverRegion!)) ? s : [ref], curve: null }
     }
+    if (md().tool === 'pull' && kindAt(ctxNow!, m, q) === 'edge') {
+      const k = base.pickEdge(ctxNow!, m, q, 6)?.key
+      if (k) return { faces: [], regions: [], curve: null, edges: md().selectMode === 'edge' && md().sel.edges.includes(k) ? md().sel.edges : [k] }
+    }
     if (hoverFace === null || !m.faces[hoverFace]) return null
     const id = m.faces[hoverFace].id
     return { faces: facesChosen().includes(id) && md().body === null ? facesChosen() : [id], regions: [], curve: null }
@@ -842,6 +918,7 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
   const take = (m: Mesh, t: Target) => {
     if (t.curve) md().set({ sel: noSel(), curves: [t.curve], regions: [], body: null })
     else if (t.regions.length) md().set({ sel: noSel(), regions: t.regions, curves: [], body: null })
+    else if (t.edges?.length) md().set({ selectMode: 'edge', sel: selFrom(m, 'edge', { edges: t.edges }), regions: [], curves: [], body: null })
     else md().set({ selectMode: 'face', sel: selFrom(m, 'face', { faces: t.faces }) })
   }
 
@@ -1365,6 +1442,11 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
           change({ op: order[(order.indexOf(now) + (e.shiftKey ? 3 : 1)) % 4] } as Partial<Feature>)
           return true
         }
+        if (k === 'Tab' && s?.feature.kind === 'edge') {
+          flush()
+          turnEdge(e.shiftKey)
+          return true
+        }
         if (s?.feature.kind === 'bevel' && (k === 'ArrowUp' || k === 'ArrowDown')) {
           flush()
           change({ flats: Math.max(1, Math.min(8, (s.feature.flats ?? 1) + (k === 'ArrowUp' ? 1 : -1))) } as Partial<Feature>)
@@ -1527,7 +1609,7 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
       const pick = !lead && !session?.live && !drawing() && ['select', 'pull'].includes(t) ? chosen() : null
       const saved = currentMesh()
       const h = pick && saved ? handleOf(saved, pick) : null
-      if (h || (lead && (lead.kind === 'pull' || lead.kind === 'ridge'))) {
+      if (h || (lead && ['pull', 'ridge', 'edge'].includes(lead.kind))) {
         const L = lead as Lead | null
         const f = session?.feature
         const d = L && f && 'd' in f && typeof f.d === 'number' ? f.d : 0

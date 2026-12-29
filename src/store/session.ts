@@ -4,7 +4,7 @@
  * The same card changes a step that is already saved.
  */
 import { fieldsOf, setField, type Field } from '../features/describe'
-import { bodyId } from '../features/refs'
+import { bodyId, findEdge } from '../features/refs'
 import { runFeature } from '../features/run'
 import type { Feature, FeatureBody } from '../features/types'
 import { selFrom } from '../mesh/ops'
@@ -46,7 +46,8 @@ export function change(patch: Partial<Feature> | ((f: Feature) => Feature), note
   }
   if (!s.stepId) return
   const err = useStore.getState().editStep(s.stepId, { kind: 'feature', feature })
-  md().set({ session: { ...s, feature: err ? s.feature : feature, error: err } })
+  // what it touched or joined was true of the settings before
+  md().set({ session: { ...s, feature: err ? s.feature : feature, error: err, out: err || !s.out ? s.out : { ...s.out, touches: undefined, joins: undefined } } })
 }
 
 export function cancel() {
@@ -67,7 +68,7 @@ export function confirm(): boolean {
   }
   const f = s.feature
   md().set({ session: null, preview: null, status: '', hints: [] })
-  if ((f.kind === 'pull' && f.extent.to === 'distance' && Math.abs(f.d) < 1e-6) || (f.kind === 'ridge' && Math.abs(f.d) < 1e-6)) return false
+  if ((f.kind === 'pull' && f.extent.to === 'distance' && Math.abs(f.d) < 1e-6) || ((f.kind === 'ridge' || f.kind === 'edge') && Math.abs(f.d) < 1e-6)) return false
   const r = commitFeature(f)
   if (!r) return false
   const m = currentMesh()!
@@ -81,6 +82,9 @@ export function confirm(): boolean {
     selectMode: 'face', sel: selFrom(m, 'face', { faces: has }), regions: [], curves: [], body: whole, lastOp: null,
     ...(f.kind === 'pull' && f.extent.to === 'distance' ? { lastPull: f.d } : {}),
   })
+  // an edge stays picked, ready to be pulled on
+  const at = r.result.edges?.map((e) => findEdge(m, e)).filter((k): k is string => !!k)
+  if (at?.length) md().set({ selectMode: 'edge', sel: selFrom(m, 'edge', { edges: at }) })
   return true
 }
 
@@ -153,7 +157,7 @@ export function typeKey(e: { code: string; key: string; ctrlKey: boolean; metaKe
 }
 /** A typed pull goes the way it is being dragged. */
 function signed(f: Feature, key: string, v: number): Feature {
-  const back = key === 'd' && f.kind === 'pull' && f.d < 0 && v > 0
+  const back = key === 'd' && (f.kind === 'pull' || f.kind === 'edge') && f.d < 0 && v > 0
   const g = setField(f, key, back ? -v : v)
   return g.kind === 'pull' && key === 'd' ? { ...g, extent: { to: 'distance' } } : g
 }

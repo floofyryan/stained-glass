@@ -329,6 +329,31 @@ function customSolid(p: ObjectParams): Solid {
   return { faces, parent, alts: [hang], rows: rowsPref }
 }
 
+const area2 = (f: Pt[]) => f.reduce((s, a, i) => s + a.x * f[(i + 1) % f.length].y - f[(i + 1) % f.length].x * a.y, 0)
+/** A face drawn in a hair, so faces side by side don't count as overlapping. */
+function shrink(f: Pt[]): Pt[] {
+  const s = Math.sign(area2(f)) || 1
+  const n = f.length
+  const turn = (i: number) => {
+    const a = f[(i + n - 1) % n], b = f[i], c = f[(i + 1) % n]
+    return ((b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x)) * s
+  }
+  if (f.every((_, i) => turn(i) > -1e-9)) {
+    const c = f.reduce((a, q) => P(a.x + q.x / n, a.y + q.y / n), P(0, 0))
+    return f.map((q) => P(c.x + (q.x - c.x) * 0.995, c.y + (q.y - c.y) * 0.995))
+  }
+  // a face with a notch has no middle to shrink to: every edge moves in instead
+  const inward = (a: Pt, b: Pt) => {
+    const l = Math.hypot(b.x - a.x, b.y - a.y) || 1
+    return P((-(b.y - a.y) / l) * s, ((b.x - a.x) / l) * s)
+  }
+  return f.map((q, i) => {
+    const u = inward(f[(i + n - 1) % n], q), v = inward(q, f[(i + 1) % n])
+    const k = 0.002 / Math.max(0.2, 1 + u.x * v.x + u.y * v.y)
+    return P(q.x + (u.x + v.x) * k, q.y + (u.y + v.y) * k)
+  })
+}
+
 /**
  * Lay faces flat one at a time, each turned out about an edge it shares with a
  * face already placed, trying its preferred neighbour first and then any other,
@@ -356,10 +381,6 @@ function unfoldGreedy(s: Solid, prefer: number[] = s.parent, strict = false): { 
   const net: (Pt[] | null)[] = s.faces.map(() => null)
   const boxes: ({ x0: number; y0: number; x1: number; y1: number } | null)[] = s.faces.map(() => null)
   const small: (Pt[] | null)[] = s.faces.map(() => null)
-  const shrink = (f: Pt[]) => {
-    const c = f.reduce((a, q) => P(a.x + q.x / f.length, a.y + q.y / f.length), P(0, 0))
-    return f.map((q) => P(c.x + (q.x - c.x) * 0.995, c.y + (q.y - c.y) * 0.995))
-  }
   const box = (f: Pt[]) => ({ x0: Math.min(...f.map((q) => q.x)), y0: Math.min(...f.map((q) => q.y)), x1: Math.max(...f.map((q) => q.x)), y1: Math.max(...f.map((q) => q.y)) })
   const fits = (f: Pt[], inPart: number) => {
     const sf = shrink(f)
@@ -374,27 +395,34 @@ function unfoldGreedy(s: Solid, prefer: number[] = s.parent, strict = false): { 
     return true
   }
   const placeAbout = (i: number, par: number): Pt[] | null => {
-    const pk = keys[par]
+    const pk = keys[par], ck = keys[i]
     const cf = s.faces[i].xyz
-    const shared = cf.map((q, j) => ({ j, k: pk.indexOf(key(q)) })).filter((x) => x.k >= 0)
-    if (shared.length < 2) return null
-    const [u, w] = shared
-    const U = cf[u.j]
-    const W = cf[w.j]
-    const pu = net[par]![u.k]
-    const pw = net[par]![w.k]
+    // the edge they share, and which way the neighbour runs along it
+    let at = -1, k0 = -1, k1 = -1
+    for (let j = 0; j < ck.length && at < 0; j++) {
+      const a = ck[j], b = ck[(j + 1) % ck.length]
+      const k = pk.findIndex((x, q) => (x === b && pk[(q + 1) % pk.length] === a) || (x === a && pk[(q + 1) % pk.length] === b))
+      if (k < 0) continue
+      at = j
+      const n = (k + 1) % pk.length
+      ;[k0, k1] = pk[k] === a ? [k, n] : [n, k]
+    }
+    if (at < 0) return null
+    const U = cf[at], W = cf[(at + 1) % cf.length]
+    const pu = net[par]![k0], pw = net[par]![k1]
     const e3 = vnorm(vsub(W, U))
-    const ex = { x: pw.x - pu.x, y: pw.y - pu.y }
-    const el = Math.hypot(ex.x, ex.y)
-    const e2 = P(ex.x / el, ex.y / el)
-    const pf = net[par]!
-    const pc = pf.reduce((a, q) => P(a.x + q.x / pf.length, a.y + q.y / pf.length), P(0, 0))
-    let n2 = P(-e2.y, e2.x)
-    if ((pc.x - pu.x) * n2.x + (pc.y - pu.y) * n2.y > 0) n2 = P(-n2.x, -n2.y)
+    const l = Math.hypot(pw.x - pu.x, pw.y - pu.y)
+    const e2 = P((pw.x - pu.x) / l, (pw.y - pu.y) / l)
+    // which side is out follows from how the neighbour is wound, so L-shaped and notched faces keep their shape
+    const n3 = vcross(e3, faceNormal(cf))
+    const turn = area2(net[par]!) > 0 ? 1 : -1
+    const with_ = (k0 + 1) % pk.length === k1
+    const out = with_ ? turn : -turn
+    const n2 = P(e2.y * out, -e2.x * out)
+    // the face lies on its own edge's inner side, away from the neighbour
     return cf.map((q) => {
       const d = vsub(q, U)
-      const along = vdot(d, e3)
-      const h = vlen(vsub(d, vscale(e3, along)))
+      const along = vdot(d, e3), h = -vdot(d, n3)
       return P(pu.x + e2.x * along + n2.x * h, pu.y + e2.y * along + n2.y * h)
     })
   }
@@ -823,10 +851,6 @@ function buildFrom(p: ObjectParams, solid: Solid, flat: Pt[][], packed = false):
     path.push(...loop)
   }
   let overlaps = broken
-  const shrink = (f: Pt[]) => {
-    const c = f.reduce((a, q) => P(a.x + q.x / f.length, a.y + q.y / f.length), P(0, 0))
-    return f.map((q) => P(c.x + (q.x - c.x) * 0.995, c.y + (q.y - c.y) * 0.995))
-  }
   const small = net.map(shrink)
   const bx = small.map((f) => ({ x0: Math.min(...f.map((q) => q.x)), y0: Math.min(...f.map((q) => q.y)), x1: Math.max(...f.map((q) => q.x)), y1: Math.max(...f.map((q) => q.y)) }))
   const byX = net.map((_, i) => i).sort((a, b) => bx[a].x0 - bx[b].x0)

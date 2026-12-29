@@ -139,7 +139,7 @@ export function contextItems(): MenuItem[] {
   if (s.body !== null) return [{ heading: partName(s.body) }, ...ops('move', 'rotate', 'scale', 'sel-to-floor'), 'sep', ...(bodyIds(currentMesh()!).length > 1 ? ops('join', 'cut-away', 'overlap') : []), ...ops('mirror', 'array-radial', 'array-line', 'slice'), 'sep', { label: 'Delete this part', key: keyText('delete'), run: () => command('delete') }]
   if (!s.sel.verts.length) return [{ heading: 'Draw' }, ...ops('rect', 'circle', 'line', 'arc', 'curve', 'slot'), { label: 'Add a ready-made shape…', key: keyText('add'), run: () => command('add') }, 'sep', ...ops('slice', 'measure', 'select-all'), ...more]
   if (s.selectMode === 'vert') return [{ heading: 'Corners' }, ...ops('move', 'scale'), 'sep', ...ops('hw-hanger', 'hw-chain', 'hw-foot'), 'sep', ...ops('merge', 'connect', 'bevel-verts', 'fill', 'dissolve-verts'), 'sep', ...ops('select-linked', 'delete'), ...more]
-  if (s.selectMode === 'edge') return [{ heading: 'Edges' }, ...ops('bevel', 'move', 'rotate', 'scale'), 'sep', ...ops('hw-hinge', 'hw-clasp', 'hw-lock', 'hw-hanger', 'hw-chain'), 'sep', ...ops('loopcut', 'bridge', 'fill', 'seam', 'unseam', 'dissolve-edges'), 'sep', ...ops('select-loop', 'select-ring'), ...more]
+  if (s.selectMode === 'edge') return [{ heading: 'Edges' }, ...ops('pull', 'bevel', 'move', 'rotate', 'scale'), 'sep', ...ops('hw-hinge', 'hw-clasp', 'hw-lock', 'hw-hanger', 'hw-chain'), 'sep', ...ops('loopcut', 'bridge', 'fill', 'seam', 'unseam', 'dissolve-edges'), 'sep', ...ops('select-loop', 'select-ring'), ...more]
   const open = currentMesh()?.faces.some((f) => f.open && s.sel.faces.includes(f.id))
   return [
     { heading: 'Faces' }, ...(open || s.sel.faces.length !== 1 ? [] : ops('sketch')), ...ops('pull', 'border', open ? 'glass-back' : 'no-glass', 'bevel'), 'sep', ...ops('move', 'rotate', 'scale'), 'sep', ...ops('mirror', 'array-radial', 'array-line'),
@@ -554,7 +554,7 @@ const TOOL_INFO: Record<EditTool, [string, string, string]> = {
   line: ['Line', 'line', 'Click points on a face. Across a face, it divides it; lift it for a ridge.'],
   rect: ['Rectangle', 'rect', 'Click two corners on a face or the floor, or type 6 Tab 4.'],
   circle: ['Circle or polygon', 'circle', 'Click the middle, then how wide. ↑ ↓ change the sides.'],
-  pull: ['Push/Pull', 'pull', 'Drag a face or drawn area: out to add, in to cut.'],
+  pull: ['Push/Pull', 'pull', 'Drag a face or drawn area: out to add, in to cut. Drag an edge to move it. Reaching another part joins them.'],
   move: ['Move', 'move', 'Drag anything to move it, or an arrow to move along it.'],
   rotate: ['Turn', 'rotate', 'Drag to turn what’s selected.'],
   scale: ['Scale', 'scale', 'Drag to make what’s selected bigger or smaller.'],
