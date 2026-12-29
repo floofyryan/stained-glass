@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { boxOf } from '../geometry/arrange'
 import { checkPieces, redesigns } from '../geometry/checks'
 import { signedArea } from '../geometry/polygon'
 import { detectPieces } from '../geometry/regions'
@@ -10,18 +11,21 @@ import { defaultChecks, defaultLayout, defaultSeams } from './defaults'
 import { edgesOf, letterText, LETTERS, lettering } from './letters'
 import { STARTERS } from './starters'
 
-/** as many as it is drawn with: one more or fewer means lines crossing or missing */
-const PIECES: Record<string, number> = { heart: 2, star: 5, gem: 6, drop: 1, leaf: 2, tulip: 4, daisy: 7, rose: 6, lotus: 3, tree: 4, mushroom: 2, butterfly: 5, dragonfly: 6, bird: 4, fish: 3, sun: 9, moon: 2, boat: 3, fleur: 5, knot: 10 }
+/** all but these are a single piece: any other number means lines crossing or missing */
+const PIECES: Record<string, number> = { star: 5, cross: 3 }
 
 describe('starter shapes', () => {
   it.each(STARTERS.map((s) => [s.name, s] as const))('%s is closed and can be cut', (_n, s) => {
     const lines = s.lines.map((l) => transformLine(l, [1.6, 0, 0, 1.6, 8, 8], l.id))
     const r = detectPieces(16, 16, lines)
+    const b = boxOf(s.lines)
+    expect(b.minX + b.maxX).toBeCloseTo(0)
+    expect(b.minY + b.maxY).toBeCloseTo(0)
     expect(r.gaps).toEqual([])
     expect(r.looseEnds).toEqual([])
     expect(r.dangling).toEqual([])
     const mine = r.pieces.filter((p) => !p.edgeKinds.includes('border'))
-    expect(mine).toHaveLength(PIECES[s.id])
+    expect(mine).toHaveLength(PIECES[s.id] ?? 1)
     const cutting = cuttingPieces(mine, defaultSeams())
     const issues = checkPieces({ pieces: mine, cutting, assigned: new Map(), library: [], settings: defaultChecks(), layout: defaultLayout(), grainOf: () => 0 })
     expect(redesigns(issues).filter((x) => x.must)).toEqual([])

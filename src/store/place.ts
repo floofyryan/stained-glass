@@ -1,4 +1,4 @@
-/** Placing ready-drawn shapes, letters and bought glass. */
+/** Placing basic shapes, letters and bought glass. */
 import { boxOf, sizeBy } from '../geometry/arrange'
 import { flattenLine } from '../geometry/bezier'
 import { panelOf } from '../geometry/outline'

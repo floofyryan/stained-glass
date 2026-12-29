@@ -61,7 +61,7 @@ export function CommandPalette({ onClose, onLibrary }: { onClose: () => void; on
     out.push(
       { id: 'projects', label: 'Projects…', group: 'App', words: 'new open sample backup import', run: () => set({ projectsOpen: true }) },
       { id: 'library', label: 'My glass…', group: 'App', words: 'library sheets colours', run: onLibrary },
-      ...STARTERS.map((s) => ({ id: `place-${s.id}`, label: `Place a ${s.name.toLowerCase()}`, group: 'Shape', words: s.words, run: () => placeStarter(s) })),
+      ...STARTERS.map((s) => ({ id: `place-${s.id}`, label: `Place shape: ${s.name.toLowerCase()}`, group: 'Shape', words: s.words, run: () => placeStarter(s) })),
       { id: 'undo', label: 'Undo', group: 'App', key: 'Ctrl Z', run: () => useStore.getState().undo() },
       { id: 'redo', label: 'Redo', group: 'App', key: 'Ctrl Shift Z', run: () => useStore.getState().redo() },
       { id: 'fit', label: 'Fit to screen', group: 'View', key: 'F', run: () => window.dispatchEvent(new Event('gs-fit')) },

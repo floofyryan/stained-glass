@@ -26,7 +26,7 @@ export function ShapeThumb({ lines, paint }: { lines: LeadLine[]; paint?: Omit<P
 
 export function StarterShapes() {
   return (
-    <Section id="starters" title="Ready-drawn shapes">
+    <Section id="starters" title="Basic shapes">
       <div className="my-shapes">
         {STARTERS.map((s) => (
           <div key={s.id}>

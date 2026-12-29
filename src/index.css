@@ -3821,7 +3821,7 @@ kbd {
   opacity: 0.85;
 }
 
-/* ---- ready-drawn shapes, letters, bought glass ---- */
+/* ---- basic shapes, letters, bought glass ---- */
 .wide-input,
 .wide-select {
   width: 100%;

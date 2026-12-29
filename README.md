@@ -179,10 +179,10 @@ window that size needs building in sections with reinforcing bars.
     the missing copies.
   - **Shapes** (S): rectangles, ellipses, regular polygons and stars. Shift makes
     squares and circles; Alt draws from the centre.
-  - **Ready-drawn shapes** (S): 20 simple shapes made of straight lines and arcs,
-    with few pieces: heart, star, diamond, raindrop, leaf, tulip, daisy, rose,
-    lotus, fir tree, mushroom, butterfly, dragonfly, bird, fish, sun, moon, boat,
-    fleur-de-lis and Celtic knot. Place, resize and turn them beside your own.
+  - **Basic shapes** (S): square, rectangle, circle, oval, triangles, diamond,
+    kite, parallelogram, trapezoid, pentagon, hexagon, octagon, half and quarter
+    circles, arch, pointed oval, teardrop, star and cross. One click places a
+    shape, to resize and turn beside your own saved ones.
   - **Letters & numbers** (S): type a name, date or house number and get block
     capitals to cut. The middles of A and O are pieces of their own, no piece has
     an inside corner, and lead can run out to the edges of the panel.

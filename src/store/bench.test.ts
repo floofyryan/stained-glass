@@ -126,7 +126,7 @@ describe('dragging a shape that stands alone', () => {
 describe('placing', () => {
   it('puts a shape in the middle', () => {
     start([])
-    placeStarter(STARTERS.find((s) => s.id === 'bird')!)
+    placeStarter(STARTERS.find((s) => s.id === 'star')!)
     expect(found().looseEnds).toEqual([])
     expect(found().pieces.length).toBeGreaterThan(4)
   })
