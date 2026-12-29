@@ -19,6 +19,7 @@ import { boxOf, linesInBox, middleOf, moveBy, sizeBy, turnBy } from '../geometry
 import type { BBox } from '../geometry/polygon'
 import { constrainAngle, snapPoint, type SnapResult } from './snap'
 import { ViewContext } from './viewContext'
+import { fillAt, fillPiece } from '../store/fill'
 
 type PenAnchor = { p: Pt; hIn: Pt; hOut: Pt }
 
@@ -302,6 +303,17 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
     turn: { x: (frame.minX + frame.maxX) / 2, y: frame.minY - (FRAME_PAD + 22) * px },
   }
 
+  const fill = useStore((s) => s.fill)
+  const under = drawing && tool === 'fill' && cursor ? pieceAt(pieces, cursor) : undefined
+  // rays follow the pointer; the other patterns stay put within a piece
+  const aim = under && (fill.kind === 'ray' && fill.from === 'click' ? cursor : under.label)
+  const fillGhost = useMemo(
+    () => (aim ? fillAt(aim, () => '').flatMap((a) => a.lines) : []),
+    // what fillAt reads from the store
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [aim?.x, aim?.y, fill, symmetry, project.lines, project.shape, W, H],
+  )
+
   // ---- pointer handling ----------------------------------------------------
   const onPointerDown = (e: React.PointerEvent) => {
     const p = toWorld(e)
@@ -340,6 +352,10 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
       const s = doSnap(p)
       drag.current = { type: 'shape', start: s.p, alt: e.altKey, shift: e.shiftKey }
       setShapeEnd(s.p)
+      return
+    }
+    if (tool === 'fill') {
+      if (!fillPiece(p)) setToast(pieceAt(pieces, p) ? 'Nothing to draw there: the pattern is bigger than the piece, or far too small. Change its size on the right.' : 'Click inside the panel to fill a piece.')
       return
     }
     if (tool === 'select') {
@@ -666,6 +682,8 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
           ? 'crosshair'
           : tool === 'image'
             ? 'move'
+          : tool === 'fill'
+            ? 'cell'
             : 'default'
 
   let preview: ReactNode = null
@@ -715,6 +733,9 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
       </>
     )
   }
+
+  if (fillGhost.length)
+    preview = <path className="draft" d={fillGhost.map(lineToSvgPath).join('')} />
 
   // symmetry: guides, and ghost copies of whatever is being drawn
   const symOn = drawing && symmetry.mode !== 'off'
@@ -855,6 +876,7 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
                 )}
                 {preview}
                 {preview &&
+                  tool !== 'fill' &&
                   ghostTransforms.map((m, i) => (
                     <g key={i} className="ghost" transform={`matrix(${m.join(' ')})`}>
                       {preview}
@@ -905,9 +927,11 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
               : `Drag to move${symOn ? ', matching lines too' : ''} · Alt-drag to pull it free · U to disconnect · arrow keys nudge`}
         </div>
       )}
-      {drawing && (tool === 'line' || tool === 'curve' || tool === 'pen' || tool === 'shape' || tool === 'image') && (
+      {drawing && (tool === 'line' || tool === 'curve' || tool === 'pen' || tool === 'shape' || tool === 'image' || tool === 'fill') && (
         <div className="canvas-hint">
-          {tool === 'shape'
+          {tool === 'fill'
+            ? 'Click a piece to fill it · choose the pattern and its size on the right'
+            : tool === 'shape'
             ? shape.kind === 'polygon' || shape.kind === 'star'
               ? 'Drag out from the centre · Shift = 15° steps'
               : 'Drag corner to corner · Shift = square or circle · Alt = from the centre'

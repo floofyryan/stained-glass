@@ -3,6 +3,7 @@ import { create } from 'zustand'
 import { newProject, starterLibrary, uid } from '../model/defaults'
 import type { GlassSheet, LeadLine, PieceAssignment, Project } from '../model/types'
 import { type ShapeKind, type Symmetry } from '../geometry/shapes'
+import { FILL_SIZES, type FillOptions } from '../geometry/fills'
 import { followLines } from '../geometry/sections'
 import { repeatCopies } from '../geometry/object3d'
 import { describe, diffProjects, isEmpty, mapDiff, rebase, type Step, type StepEdit, type StepMeta } from './timeline'
@@ -33,7 +34,7 @@ function editLabel(e: StepEdit, old: string): string {
 }
 
 export type Mode = 'model' | 'draw' | 'glass' | 'check' | 'seams' | 'layout' | 'print'
-export type Tool = 'select' | 'line' | 'curve' | 'pen' | 'shape' | 'pan' | 'image'
+export type Tool = 'select' | 'line' | 'curve' | 'pen' | 'shape' | 'pan' | 'image' | 'fill'
 
 /** An SVG waiting in the import dialog. */
 export type PendingSvg = { name: string; text: string }
@@ -73,6 +74,8 @@ type State = {
   projectsOpen: boolean
   symmetry: Symmetry
   shape: { kind: ShapeKind; sides: number; innerRatio: number }
+  /** the background the Fill tool draws, and where its rays start */
+  fill: FillOptions & { from: 'click' | 'middle' | 'bottom' }
   /** picture selected for moving / resizing */
   selectedTrace: string | null
   pendingSvg: PendingSvg | null
@@ -173,6 +176,7 @@ export const useStore = create<State & Actions>((set, get) => ({
   projectsOpen: false,
   symmetry: { mode: 'off', count: 8, mirror: false },
   shape: { kind: 'rect', sides: 6, innerRatio: 0.5 },
+  fill: { kind: 'diamond', ...FILL_SIZES.diamond, count: 8, from: 'click' },
   selectedTrace: null,
   pendingSvg: null,
   clip: null,

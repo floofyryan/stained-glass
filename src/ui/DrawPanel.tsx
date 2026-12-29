@@ -18,6 +18,8 @@ import { useMemo, useState } from 'react'
 import { takeFiles } from './dropIn'
 import { OpenLead } from './OpenLead'
 import { ArrangeSection } from './ArrangeSection'
+import { FillOptions } from './FillOptions'
+import { cornerCount, roundSelection } from '../store/fill'
 import { deleteMatching, disconnectOffer, disconnectSelection, splitMatching, toggleCurveMatching } from '../store/joints'
 
 const lineLength = (l: LeadLine) => {
@@ -35,6 +37,24 @@ function useApart() {
   const project = useStore((s) => s.project)
   const selection = useStore((s) => s.selection)
   return useMemo(() => disconnectOffer(project, selection), [project, selection])
+}
+
+/** Two lines that meet at a corner, or a whole shape: swap its corners for curves. */
+function RoundSection() {
+  const project = useStore((s) => s.project)
+  const selection = useStore((s) => s.selection)
+  const n = useMemo(() => cornerCount(project, selection), [project, selection])
+  const [radius, setRadius] = useState(0.5)
+  if (!n) return null
+  return (
+    <section>
+      <div className="row">
+        <button onClick={() => roundSelection(radius)}>{n === 1 ? 'Round this corner' : `Round ${n} corners`}</button>
+        <InchInput value={radius} min={0.05} max={24} onChange={setRadius} title="Radius of the curve" />
+      </div>
+      <p className="hint">Bigger is rounder. Where the lines are short the curve is made to fit.</p>
+    </section>
+  )
 }
 
 export function DrawPanel() {
@@ -131,6 +151,7 @@ export function DrawPanel() {
           </button>
         </section>
       )}
+      <RoundSection />
       <ArrangeSection sel={sel} />
       {apart && (
         <section>
@@ -149,6 +170,7 @@ export function DrawPanel() {
       )}
 
       {tool === 'shape' && <ShapeOptions />}
+      {tool === 'fill' && <FillOptions />}
       <section>
         <h3>Pieces</h3>
         <p className="stat big">{pieces.length}</p>

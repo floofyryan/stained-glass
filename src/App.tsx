@@ -64,6 +64,12 @@ const TOOLS: { id: Tool; label: string; key: string; icon: ReactNode }[] = [
     ),
   },
   {
+    id: 'fill',
+    label: 'Background fill: diamonds, squares, bricks, rays',
+    key: 'B',
+    icon: <path d="M12 3l9 9-9 9-9-9zM7.5 7.5l9 9M16.5 7.5l-9 9" />,
+  },
+  {
     id: 'image',
     label: 'Pictures: move and resize what you trace over',
     key: 'I',

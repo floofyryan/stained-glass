@@ -20,6 +20,7 @@ const TOOL_NAMES: [Tool, string, string][] = [
   ['curve', 'Quick curve', 'C'],
   ['pen', 'Pen (Bézier)', 'P'],
   ['shape', 'Shapes', 'S'],
+  ['fill', 'Background fill', 'B'],
   ['image', 'Pictures', 'I'],
   ['pan', 'Pan', 'H'],
 ]
@@ -51,7 +52,7 @@ export function CommandPalette({ onClose, onLibrary }: { onClose: () => void; on
     const is3d = !!st.project.shape?.object
     const out: Cmd[] = []
     stepsFor(is3d).forEach((m, k) => out.push({ id: `step-${m}`, label: `Go to ${STEP_LABELS[m]}`, group: 'Step', key: String(k + 1), words: STEP_WORDS[m], run: () => set({ mode: m, selectedPiece: null }) }))
-    for (const [t, name, key] of TOOL_NAMES) out.push({ id: `tool-${t}`, label: `${name} tool`, group: 'Draw', key, run: () => set({ mode: 'draw', tool: t }) })
+    for (const [t, name, key] of TOOL_NAMES) out.push({ id: `tool-${t}`, label: `${name} tool`, group: 'Draw', key, words: t === 'fill' ? 'diamonds squares bricks rays lattice grid pattern' : undefined, run: () => set({ mode: 'draw', tool: t }) })
     out.push(
       { id: 'projects', label: 'Projects…', group: 'App', words: 'new open sample backup import', run: () => set({ projectsOpen: true }) },
       { id: 'library', label: 'My glass…', group: 'App', words: 'library sheets colours', run: onLibrary },

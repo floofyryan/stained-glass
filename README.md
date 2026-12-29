@@ -128,6 +128,11 @@ window that size needs building in sections with reinforcing bars.
     height; flip either way. Arrow keys nudge 1/16" (1/2" with Shift). Copy, cut,
     paste and duplicate (Ctrl+C, X, V, D) take the glass along, and work between
     projects and browser tabs. Pasted lines move freely until something else is selected.
+  - **Background fill** (B): click a piece to fill it with diamonds, squares, bricks or
+    rays, fitted round whatever is in it. The size is yours, a preview shows first, and
+    the new pieces keep the glass. Neighbouring fills line up.
+  - **Round corners**: select two lines that meet, or a whole shape, and swap the
+    corners for curves of any radius.
   - **Panel shapes**: rectangle, rounded corners, oval or circle, round arch,
     pointed (gothic) arch, or a polygon (4 sides = diamond, 6, 8…). Everything
     (pieces, snapping, symmetry, borders, checks, printing) follows the outline.
