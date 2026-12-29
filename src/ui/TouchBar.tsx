@@ -7,7 +7,7 @@ const SHIFT: Partial<Record<Tool, string>> = { select: 'Add to selection', line:
 const ALT: Partial<Record<Tool, string>> = { select: 'Pull free', pen: 'Sharp corner', shape: 'From the centre' }
 
 /** Buttons over the canvas for what a mouse and keyboard would do with keys. */
-export function TouchBar({ busy, onDone, palm, onFingers }: { /** something is half drawn */ busy: boolean; onDone: () => void; /** a stylus has been used, so fingers only move the view */ palm: boolean; onFingers: () => void }) {
+export function TouchBar({ busy, onDone, turns, palm, onFingers }: { /** something is half drawn */ busy: boolean; onDone: () => void; /** there is a handle to turn the selection by */ turns: boolean; /** a stylus has been used, so fingers only move the view */ palm: boolean; onFingers: () => void }) {
   const tool = useStore((s) => s.tool)
   const held = useStore((s) => s.held)
   const selection = useStore((s) => s.selection)
@@ -29,6 +29,12 @@ export function TouchBar({ busy, onDone, palm, onFingers }: { /** something is h
     buttons.push(
       <button key="alt" className={held.alt ? 'active' : ''} aria-pressed={held.alt} onClick={() => set({ held: { ...held, alt: !held.alt } })}>
         {ALT[tool]}
+      </button>,
+    )
+  if (turns)
+    buttons.push(
+      <button key="step" className={held.step ? 'active' : ''} aria-pressed={held.step} title="Turn in 15° steps with the round handle" onClick={() => set({ held: { ...held, step: !held.step } })}>
+        15° turns
       </button>,
     )
   if (tool === 'select' && selection.length)

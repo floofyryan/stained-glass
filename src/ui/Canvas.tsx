@@ -236,7 +236,7 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
     setShapeEnd(null)
     setTyped(null)
     setMeasured(null)
-    useStore.getState().set({ held: { shift: false, alt: false } })
+    useStore.getState().set({ held: { shift: false, alt: false, step: false } })
   }, [tool, mode])
 
   // copied lines go to the system clipboard too, so they can be pasted in another tab
@@ -678,7 +678,7 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
       if (d.how === 'turn') {
         const a = (q: Pt) => (Math.atan2(q.y - c.y, q.x - c.x) * 180) / Math.PI
         let deg = a(p) - a(d.start)
-        if (e.shiftKey) deg = Math.round(deg / 15) * 15
+        if (e.shiftKey || useStore.getState().held.step) deg = Math.round(deg / 15) * 15
         deg = Math.round((((deg + 540) % 360) - 180) * 10) / 10
         d.m = turnBy(deg, c)
         setReadout(`${deg}°`)
@@ -1252,6 +1252,7 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
               setPen([])
               setMeasured(null)
             }}
+            turns={!!frame}
             palm={palm}
             onFingers={() => setPalm(false)}
           />

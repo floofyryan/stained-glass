@@ -81,8 +81,8 @@ type State = {
   brush: { width: number; erase: boolean }
   /** which stage clicking a piece on the bench marks (1 to 4) */
   stage: number
-  /** Shift and Alt pressed on screen, for touch */
-  held: { shift: boolean; alt: boolean }
+  /** Shift and Alt pressed on screen, for touch; `step` turns by 15° at a time */
+  held: { shift: boolean; alt: boolean; step: boolean }
   /** what is being used to draw: fingers need bigger targets and on-screen buttons */
   pointerKind: 'mouse' | 'pen' | 'touch'
   /** picture selected for moving / resizing */
@@ -194,7 +194,7 @@ export const useStore = create<State & Actions>((set, get) => ({
   fill: { kind: 'diamond', ...FILL_SIZES.diamond, count: 8, from: 'click' },
   brush: { width: 1 / 16, erase: false },
   stage: 1,
-  held: { shift: false, alt: false },
+  held: { shift: false, alt: false, step: false },
   pointerKind: typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches ? 'touch' : 'mouse',
   selectedTrace: null,
   pendingSvg: null,
