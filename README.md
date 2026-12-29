@@ -358,6 +358,18 @@ window that size needs building in sections with reinforcing bars.
 - **Projects** (top left): open, duplicate, delete, start from one of the
   samples, and export or import project files and full backups.
 
+## Themes and a second window
+
+The button with two screens, top right, has both.
+
+- **Themes**: Paper, Mist, Rose, Night, Blueprint, Workshop and High contrast, or
+  match the computer. They change the app only, never the design or what prints.
+- **Second window**: for a second monitor. Design in one window while the other
+  shows the pieces on your glass sheets, the paper pattern, the design in colour or
+  the build list. It keeps up as you draw, and changes made there come back as
+  steps you can undo. Opening the app twice offers the same. The main window does
+  all the saving, so the two never save over each other.
+
 ## On a tablet or phone
 
 Draw with a finger or stylus: drag to draw a line, use two fingers to move and

@@ -78,8 +78,13 @@ export async function saveLibrary(lib: GlassSheet[]) {
 /** The user's own shapes. */
 export const saveShapes = (shapes: Motif[]) => dbPut('meta', 'shapes', shapes)
 
+/** A second window never saves: the design it shows is the main window's to keep. */
+let second = false
+export const setSecond = (v: boolean) => (second = v)
+
 /** Save the open project right now (e.g. before switching to another). */
 export async function flush() {
+  if (second) return
   const { project, library, motifs, loaded } = useStore.getState()
   const jobs: Promise<unknown>[] = [saveLibrary(library)]
   // never before the saved ones have been read
@@ -136,6 +141,7 @@ export async function initPersistence() {
   let last = { project: useStore.getState().project, library: useStore.getState().library, motifs: useStore.getState().motifs }
   const run = async () => {
     timer = null
+    if (second) return
     const { project, library, motifs } = useStore.getState()
     const jobs: Promise<unknown>[] = []
     if (motifs !== last.motifs) jobs.push(saveShapes(motifs))
@@ -155,6 +161,7 @@ export async function initPersistence() {
     }
   }
   useStore.subscribe((s, prev) => {
+    if (second) return
     if (s.project === prev.project && s.library === prev.library && s.motifs === prev.motifs) return
     if (s.saveState !== 'saving') useStore.setState({ saveState: 'saving' })
     if (timer) clearTimeout(timer)

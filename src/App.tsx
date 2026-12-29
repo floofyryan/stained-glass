@@ -16,15 +16,14 @@ import { useStore, type Mode, type Tool } from './store/store'
 import { Canvas } from './ui/Canvas'
 import { DrawPanel } from './ui/DrawPanel'
 import { DrawOverlay } from './ui/layers'
-import { GlassPanel } from './ui/GlassPanel'
-import { GlassFills } from './ui/glassLayers'
-import { usePieces } from './store/analysis'
-import { assignPiece, matchingPieces, setSmallTape } from './store/assign'
 import { LibraryDialog } from './ui/LibraryDialog'
 import { useState } from 'react'
 import { CheckMode } from './ui/CheckMode'
 import { BuildMode } from './ui/BuildMode'
 import { SeamsMode } from './ui/SeamsMode'
+import { GlassMode } from './ui/GlassMode'
+import { DisplayDialog, OtherWindow } from './ui/DisplayDialog'
+import { useWindows } from './store/windows'
 import { CommandPalette } from './ui/CommandPalette'
 
 const MODES: { id: Mode; label: string }[] = [
@@ -174,7 +173,7 @@ function useShortcuts() {
 }
 
 /** Messages from anywhere in the app (e.g. a save that could not happen). */
-function AppToast() {
+export function AppToast() {
   const [msg, setMsg] = useState<string | null>(null)
   useEffect(() => {
     let t = 0
@@ -193,31 +192,6 @@ function AppToast() {
   ) : null
 }
 
-function GlassMode() {
-  const { pieces, assigned } = usePieces()
-  const active = useStore((s) => s.activeGlass)
-  const selectedPiece = useStore((s) => s.selectedPiece)
-  const { set } = useStore.getState()
-  return (
-    <>
-      <Canvas
-        onPieceClick={(pid, _p, mods) => {
-          const piece = pieces.find((p) => p.id === pid)
-          if (!piece) return set({ selectedPiece: null })
-          if (useStore.getState().pickTape) return setSmallTape(matchingPieces(piece, pieces), !assigned.get(piece.id)?.smallTape)
-          if (mods.shift) return set({ activeGlass: assigned.get(piece.id)?.glassId ?? null, selectedPiece: pid })
-          if (active === '') assignPiece(piece, { glassId: undefined })
-          else if (active) assignPiece(piece, { glassId: active })
-          set({ selectedPiece: pid })
-        }}
-      >
-        <GlassFills highlight={selectedPiece} />
-      </Canvas>
-      <GlassPanel />
-    </>
-  )
-}
-
 export default function App() {
   const mode = useStore((s) => s.mode)
   const tool = useStore((s) => s.tool)
@@ -229,6 +203,8 @@ export default function App() {
   // on a small screen the options can be put away to give the drawing the room
   const [panelOpen, setPanelOpen] = useState(() => !window.matchMedia?.('(max-width: 600px), (max-height: 500px)').matches)
   const [paletteOpen, setPaletteOpen] = useState(false)
+  const [displayOpen, setDisplayOpen] = useState(false)
+  const followers = useWindows((s) => s.followers)
   // Ctrl+K (or Cmd+K) opens the search from anywhere, even inside a text box
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
@@ -317,6 +293,12 @@ export default function App() {
             </button>
           )}
           <button onClick={() => setLibOpen(true)}>My glass</button>
+          <button className={`display-btn ${followers ? 'on' : ''}`} onClick={() => setDisplayOpen(true)} title={followers ? 'Themes and second window (connected)' : 'Themes and second window'} aria-label="Display: themes and second window">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round" aria-hidden>
+              <rect x="2.5" y="4" width="13" height="10" rx="1.5" />
+              <path d="M18 9h2a1.5 1.5 0 011.500 1.500v8A1.500 1.500 0 0120 20h-9a1.500 1.500 0 01-1.500-1.500V17M6 17.500h1" />
+            </svg>
+          </button>
           <button onClick={undo} disabled={!canUndo} title="Undo (Ctrl+Z)">
             Undo
           </button>
@@ -377,7 +359,9 @@ export default function App() {
       {libOpen && <LibraryDialog onClose={() => setLibOpen(false)} />}
       {projectsOpen && <ProjectsDialog onClose={() => set({ projectsOpen: false })} />}
       {pendingSvg && <SvgImportDialog pending={pendingSvg} />}
-      {paletteOpen && <CommandPalette onClose={() => setPaletteOpen(false)} onLibrary={() => setLibOpen(true)} />}
+      {paletteOpen && <CommandPalette onClose={() => setPaletteOpen(false)} onLibrary={() => setLibOpen(true)} onDisplay={() => setDisplayOpen(true)} />}
+      {displayOpen && <DisplayDialog onClose={() => setDisplayOpen(false)} />}
+      <OtherWindow />
       <AppToast />
     </div>
   )

@@ -7,6 +7,7 @@ import { copySelection, duplicateSelection, flipSelection, pasteLines, selectAll
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Project } from '../model/types'
 import { flush, listProjects, loadTimeline } from '../store/persist'
+import { LOOKS, setLook } from '../store/look'
 import { useModel } from '../store/model'
 import { useStore, type Mode, type Tool } from '../store/store'
 import { STARTERS } from '../model/starters'
@@ -40,7 +41,7 @@ const STEP_WORDS: Record<Mode, string> = {
   build: 'workbench checklist progress stencil cut grind foil copper tape solder tick done',
 }
 
-export function CommandPalette({ onClose, onLibrary }: { onClose: () => void; onLibrary: () => void }) {
+export function CommandPalette({ onClose, onLibrary, onDisplay }: { onClose: () => void; onLibrary: () => void; onDisplay: () => void }) {
   const [q, setQ] = useState('')
   const [i, setI] = useState(0)
   const [projects, setProjects] = useState<Project[]>([])
@@ -61,6 +62,8 @@ export function CommandPalette({ onClose, onLibrary }: { onClose: () => void; on
     out.push(
       { id: 'projects', label: 'Projects…', group: 'App', words: 'new open sample backup import', run: () => set({ projectsOpen: true }) },
       { id: 'library', label: 'My glass…', group: 'App', words: 'library sheets colours', run: onLibrary },
+      { id: 'second', label: 'Second window…', group: 'View', words: 'monitor screen display dual sheets paper', run: onDisplay },
+      ...LOOKS.map((l) => ({ id: `look-${l.id}`, label: `Theme: ${l.name}`, group: 'View', words: `colours colors look ${l.dark ? 'dark night' : 'light'}`, run: () => setLook(l.id) })),
       ...STARTERS.map((s) => ({ id: `place-${s.id}`, label: `Place shape: ${s.name.toLowerCase()}`, group: 'Shape', words: s.words, run: () => placeStarter(s) })),
       { id: 'undo', label: 'Undo', group: 'App', key: 'Ctrl Z', run: () => useStore.getState().undo() },
       { id: 'redo', label: 'Redo', group: 'App', key: 'Ctrl Shift Z', run: () => useStore.getState().redo() },
@@ -97,7 +100,7 @@ export function CommandPalette({ onClose, onLibrary }: { onClose: () => void; on
           },
         })
     return out
-  }, [st.project, st.mode, st.selection, st.clip, st.show3d, st.showSolder, md.edit, projects, onLibrary])
+  }, [st.project, st.mode, st.selection, st.clip, st.show3d, st.showSolder, md.edit, projects, onLibrary, onDisplay])
 
   const list = useMemo(() => {
     const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean)
