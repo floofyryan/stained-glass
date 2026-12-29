@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { deleteMatching } from '../store/joints'
+import { deleteChosen, useFace } from '../store/faces'
 import { useStore, type Tool } from '../store/store'
 
 /** What Shift and Alt do with each tool, for hands with no keyboard. */
@@ -11,6 +11,7 @@ export function TouchBar({ busy, onDone, turns, palm, onFingers }: { /** somethi
   const tool = useStore((s) => s.tool)
   const held = useStore((s) => s.held)
   const selection = useStore((s) => s.selection)
+  const face = useFace()
   const { set } = useStore.getState()
   const buttons: ReactNode[] = []
   if (busy)
@@ -37,13 +38,13 @@ export function TouchBar({ busy, onDone, turns, palm, onFingers }: { /** somethi
         15° turns
       </button>,
     )
-  if (tool === 'select' && selection.length)
+  if (tool === 'select' && (selection.length || face))
     buttons.push(
       <button key="none" onClick={() => set({ selection: [] })}>
         Deselect
       </button>,
-      <button key="delete" className="danger" onClick={() => deleteMatching(selection)}>
-        Delete
+      <button key="delete" className="danger" onClick={deleteChosen}>
+        {face ? 'Delete piece' : 'Delete'}
       </button>,
     )
   if (palm)

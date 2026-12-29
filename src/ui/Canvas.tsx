@@ -18,6 +18,7 @@ import { clipText, isLoose, pasteLines, readClipText } from '../store/arrange'
 import { boxOf, linesInBox, middleOf, moveBy, sizeBy, turnBy } from '../geometry/arrange'
 import type { BBox } from '../geometry/polygon'
 import { catchFor, constrainAngle, joins, SNAP_NAME, snapMove, snapPoint, type Catch, type SnapResult } from './snap'
+import { setFace, useFace } from '../store/faces'
 import { cutAt, faceOf, facesLike, joinedTo, type Face } from '../geometry/faces'
 import { shapeToSvgPath } from '../geometry/polygon'
 import { ViewContext } from './viewContext'
@@ -75,8 +76,6 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
   const [box, setBox] = useState<{ a: Pt; b: Pt } | null>(null)
   /** the selection made by clicking a corner: its lines are not a group to turn or resize */
   const [corner, setCorner] = useState<string[] | null>(null)
-  /** the piece last clicked, for as long as the selection it made stands */
-  const [face, setFace] = useState<{ at: Pt; sel: string[] } | null>(null)
   /** length and angle being typed for the next point */
   const [typed, setTyped] = useState<Typed | null>(null)
   const [measured, setMeasured] = useState<{ a: Pt; b?: Pt } | null>(null)
@@ -343,7 +342,8 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
     const pc = pieceAt(pieces, p)
     return pc ? faceOf(pc, project.lines) : null
   }
-  const picked = face && face.sel === selection ? face : null
+  const chosenFace = useFace()
+  const picked = !!chosenFace
 
   /** the frame round several selected lines (not the ones that merely meet at the corner just clicked) */
   const frame = useMemo(() => {
@@ -1053,7 +1053,6 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
 
   // ---- render ----------------------------------------------------------------
   const selecting = drawing && tool === 'select'
-  const chosenFace = selecting && picked ? pieceAt(pieces, picked.at) : undefined
   const busy = !!readout || !!box
   const overLine = selecting && !busy && cursor ? hitLine(cursor) : null
   const overFace = selecting && pointerKind === 'mouse' && !busy && cursor && !overLine ? faceHere(cursor)?.piece : undefined
@@ -1248,7 +1247,7 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
             {drawing && (
               <>
                 {overFace && overFace !== chosenFace && <path className="face over" fillRule="evenodd" d={shapeToSvgPath(overFace.outer, overFace.holes)} />}
-                {chosenFace && <path className="face" fillRule="evenodd" d={shapeToSvgPath(chosenFace.outer, chosenFace.holes)} />}
+                {selecting && chosenFace && <path className="face" fillRule="evenodd" d={shapeToSvgPath(chosenFace.outer, chosenFace.holes)} />}
                 <g className="lines">
                   {panel.folds.map((l) => (
                     <path key={l.id} d={lineToSvgPath(l)} className="lead fold" />
@@ -1367,10 +1366,12 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
         <div className="canvas-hint">
           {box
             ? 'Drag right to select lines wholly inside the box, or left to select every line it touches'
+            : picked && !selection.length
+              ? 'Drag to move this piece · Delete removes it · Ctrl = no snapping'
             : !selection.length
               ? 'Drag a piece, line or corner to move it · from the background or with Shift, drag a box to select · Ctrl = no snapping'
             : frame
-              ? `Drag to move${symOn ? ', matching lines too' : ''} · corners resize (Shift = stretch) · top handle turns${picked ? ' · double-click for all that is joined' : ' (Shift = 15° steps)'}`
+              ? `Drag to move${symOn ? ', matching lines too' : ''} · corners resize (Shift = stretch) · top handle turns${picked ? ' · Delete removes it · double-click for all joined' : ' (Shift = 15° steps)'}`
               : `Drag to move${symOn ? ', matching lines too' : ''} · Alt-drag to pull it free · U to disconnect · Ctrl = no snapping`}
         </div>
       )}

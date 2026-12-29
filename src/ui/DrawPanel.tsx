@@ -24,6 +24,7 @@ import { PaintOptions } from './PaintOptions'
 import { MyShapes } from './MyShapes'
 import { LineSize, ParallelSection } from './PreciseSection'
 import { cornerCount, roundSelection } from '../store/fill'
+import { deleteChosen, useFace } from '../store/faces'
 import { deleteMatching, disconnectOffer, disconnectSelection, setLocked, toggleLock, unlocked, splitMatching, toggleCurveMatching } from '../store/joints'
 
 const lineLength = (l: LeadLine) => {
@@ -94,6 +95,7 @@ export function DrawPanel() {
   const { update, set } = useStore.getState()
   const [scaleTo, setScaleTo] = useState<number | null>(null)
   const { pieces } = usePieces()
+  const face = useFace()
   const tool = useStore((s) => s.tool)
   const symmetry = useStore((s) => s.symmetry)
 
@@ -163,7 +165,18 @@ export function DrawPanel() {
       {tool === 'shape' && <BoughtSection />}
       {tool === 'paint' && <PaintOptions />}
       {tool === 'fill' && <FillOptions />}
-      {one && (
+      {face && (
+        <section>
+          <h3>Piece {face.number} selected</h3>
+          <div className="row small">
+            <button className="danger" onClick={deleteChosen}>
+              Delete piece
+            </button>
+          </div>
+          <p className="hint">Its space goes to the background, or to the piece it shares most edge with, so no lead is left open.</p>
+        </section>
+      )}
+      {one && !face && (
         <section>
           <h3>Selected {isCurve(one) ? 'curve' : 'line'}</h3>
           {isCurve(one) ? <p className="stat">Length {fmtIn(lineLength(one))}</p> : <LineSize line={one} />}

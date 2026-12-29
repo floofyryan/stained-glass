@@ -1,7 +1,7 @@
 import { panelOf } from '../geometry/outline'
 import { create } from 'zustand'
 import { newProject, starterLibrary, uid } from '../model/defaults'
-import type { GlassSheet, LeadLine, PaintStroke, PieceAssignment, Project } from '../model/types'
+import type { Pt, GlassSheet, LeadLine, PaintStroke, PieceAssignment, Project } from '../model/types'
 import { type ShapeKind, type Symmetry } from '../geometry/shapes'
 import { FILL_SIZES, type FillOptions } from '../geometry/fills'
 import { followLines } from '../geometry/sections'
@@ -58,6 +58,8 @@ type State = {
   mode: Mode
   tool: Tool
   selection: string[]
+  /** the piece last clicked in Draw, for as long as the selection it made stands */
+  face: { at: Pt; sel: string[] } | null
   /** id of the piece selected in glass/check modes */
   selectedPiece: string | null
   activeGlass: string | null
@@ -179,6 +181,7 @@ export const useStore = create<State & Actions>((set, get) => ({
   mode: 'draw',
   tool: 'line',
   selection: [],
+  face: null,
   selectedPiece: null,
   activeGlass: null,
   snapOn: true,

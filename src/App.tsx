@@ -1,4 +1,5 @@
-import { deleteMatching, disconnectSelection, toggleLock } from './store/joints'
+import { deleteChosen } from './store/faces'
+import { disconnectSelection, toggleLock } from './store/joints'
 import { copySelection, cutSelection, duplicateSelection, nudgeSelection, selectAll } from './store/arrange'
 import { LayoutMode } from './ui/LayoutMode'
 import { PrintMode } from './ui/PrintMode'
@@ -146,7 +147,7 @@ function useShortcuts() {
         return
       }
       if ((e.key === 'Delete' || e.key === 'Backspace') && st.mode === 'draw') {
-        deleteMatching(st.selection)
+        deleteChosen()
         return
       }
       const k = e.key.toLowerCase()

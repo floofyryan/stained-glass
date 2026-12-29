@@ -125,6 +125,8 @@ window that size needs building in sections with reinforcing bars.
   - **Move pieces**: with the Select tool, press on a piece and drag it. The pieces
     round it stretch to fit, and longer lines are cut at its corners so only its own
     part moves. Double-click takes everything joined to it.
+    Delete takes the piece out: its space goes to the background, or to the piece it
+    shares most edge with, so no lead is left open.
   - **Snapping**: whatever is drawn or dragged catches on corners, crossings, line
     middles, lines, the panel's edge and centre, and lines up with other corners. A
     mark and a label say which. Hold Ctrl (⌘) to place something freely, or turn it off
