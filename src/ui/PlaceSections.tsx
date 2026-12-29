@@ -31,7 +31,7 @@ export function StarterShapes() {
         {STARTERS.map((s) => (
           <div key={s.id}>
             <button title={`Place ${s.name.toLowerCase()}`} onClick={() => placeStarter(s)}>
-              <ShapeThumb lines={s.lines} paint={s.paint} />
+              <ShapeThumb lines={s.lines} />
               <span>{s.name}</span>
             </button>
           </div>

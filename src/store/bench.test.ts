@@ -124,11 +124,11 @@ describe('dragging a shape that stands alone', () => {
 })
 
 describe('placing', () => {
-  it('puts a shape in the middle, with its details', () => {
+  it('puts a shape in the middle', () => {
     start([])
     placeStarter(STARTERS.find((s) => s.id === 'bird')!)
     expect(found().looseEnds).toEqual([])
-    expect(paint()).toHaveLength(3)
+    expect(found().pieces.length).toBeGreaterThan(4)
   })
   it('carries letters out to the edges so nothing is left loose or holed', () => {
     start([])

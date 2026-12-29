@@ -4,7 +4,7 @@ import { flattenLine } from '../geometry/bezier'
 import { panelOf } from '../geometry/outline'
 import { centroid, rayCast } from '../geometry/polygon'
 import { seamGap } from '../geometry/seams'
-import { applyAffine, transformLine } from '../geometry/shapes'
+import { transformLine } from '../geometry/shapes'
 import { boughtClip, boughtName, type BoughtSpec } from '../model/bought'
 import { edgesOf, lettering } from '../model/letters'
 import type { Starter } from '../model/starters'
@@ -38,7 +38,6 @@ export function placeStarter(s: Starter) {
     {
       lines: s.lines.map((l) => transformLine(l, m, l.id)),
       glass: [],
-      paint: s.paint?.map((p) => ({ width: Math.max(1 / 32, Math.min(1 / 4, p.width * k)), pts: p.pts.map((q) => applyAffine(m, q)) })),
     },
     spot((b.maxX - b.minX) * k, (b.maxY - b.minY) * k),
     `Placed ${s.name.toLowerCase()}`,
