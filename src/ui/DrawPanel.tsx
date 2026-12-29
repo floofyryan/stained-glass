@@ -19,6 +19,8 @@ import { takeFiles } from './dropIn'
 import { OpenLead } from './OpenLead'
 import { ArrangeSection } from './ArrangeSection'
 import { FillOptions } from './FillOptions'
+import { BoughtSection, LettersSection, StarterShapes } from './PlaceSections'
+import { PaintOptions } from './PaintOptions'
 import { MyShapes } from './MyShapes'
 import { LineSize, ParallelSection } from './PreciseSection'
 import { cornerCount, roundSelection } from '../store/fill'
@@ -153,6 +155,13 @@ export function DrawPanel() {
 
   return (
     <div className="side-panel">
+      {tool === 'shape' && <ShapeOptions />}
+      {tool === 'shape' && <StarterShapes />}
+      {tool === 'shape' && <MyShapes />}
+      {tool === 'shape' && <LettersSection />}
+      {tool === 'shape' && <BoughtSection />}
+      {tool === 'paint' && <PaintOptions />}
+      {tool === 'fill' && <FillOptions />}
       {one && (
         <section>
           <h3>Selected {isCurve(one) ? 'curve' : 'line'}</h3>
@@ -195,9 +204,6 @@ export function DrawPanel() {
         </section>
       )}
 
-      {tool === 'shape' && <ShapeOptions />}
-      {tool === 'shape' && <MyShapes />}
-      {tool === 'fill' && <FillOptions />}
       <section>
         <h3>Pieces</h3>
         <p className="stat big">{pieces.length}</p>

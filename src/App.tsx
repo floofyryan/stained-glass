@@ -22,6 +22,7 @@ import { assignPiece, matchingPieces, setSmallTape } from './store/assign'
 import { LibraryDialog } from './ui/LibraryDialog'
 import { useState } from 'react'
 import { CheckMode } from './ui/CheckMode'
+import { BuildMode } from './ui/BuildMode'
 import { SeamsMode } from './ui/SeamsMode'
 import { CommandPalette } from './ui/CommandPalette'
 
@@ -33,6 +34,7 @@ const MODES: { id: Mode; label: string }[] = [
   { id: 'seams', label: 'Seams' },
   { id: 'layout', label: 'Sheets' },
   { id: 'print', label: 'Print' },
+  { id: 'build', label: 'Build' },
 ]
 
 const TOOLS: { id: Tool; label: string; key: string; icon: ReactNode }[] = [
@@ -68,6 +70,12 @@ const TOOLS: { id: Tool; label: string; key: string; icon: ReactNode }[] = [
     label: 'Background fill: diamonds, squares, bricks, rays',
     key: 'B',
     icon: <path d="M12 3l9 9-9 9-9-9zM7.5 7.5l9 9M16.5 7.5l-9 9" />,
+  },
+  {
+    id: 'paint',
+    label: 'Painted details: eyes, feathers, veins',
+    key: 'D',
+    icon: <path d="M20 3c-5 2-9 6-11 10l2 2c4-2 8-6 10-11zM8 14c-2 0-3.5 1.5-3.5 3.5 0 1.5-1 2.5-2.5 2.5 1.5 1 7.5 1.5 8-3" />,
   },
   {
     id: 'image',
@@ -145,7 +153,7 @@ function useShortcuts() {
       // number keys go to the steps (Model is step 1 for 3D objects)
       const modes = st.project.shape?.object ? MODES : MODES.slice(1)
       const step = modes[Number(k) - 1]
-      if (step && /^[1-7]$/.test(k)) {
+      if (step && /^[1-8]$/.test(k)) {
         st.set({ mode: step.id, selectedPiece: null })
         return
       }
@@ -217,6 +225,8 @@ export default function App() {
   const canRedo = useStore((s) => s.cursor < s.steps.length)
   const { set, undo, redo, update } = useStore.getState()
   const [libOpen, setLibOpen] = useState(false)
+  // on a small screen the options can be put away to give the drawing the room
+  const [panelOpen, setPanelOpen] = useState(() => !window.matchMedia?.('(max-width: 600px), (max-height: 500px)').matches)
   const [paletteOpen, setPaletteOpen] = useState(false)
   // Ctrl+K (or Cmd+K) opens the search from anywhere, even inside a text box
   useEffect(() => {
@@ -230,6 +240,10 @@ export default function App() {
     window.addEventListener('keydown', on, true)
     return () => window.removeEventListener('keydown', on, true)
   }, [])
+  // on a small screen the steps scroll, so keep the one in use in sight
+  useEffect(() => {
+    document.querySelector('.modes .active')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+  }, [mode])
   const has3d = useStore((s) => !!s.project.shape?.object)
   const quick = useQuickStatus()
   const show3d = useStore((s) => s.show3d)
@@ -245,14 +259,14 @@ export default function App() {
   return (
     <div className="app">
       <header className="topbar">
-        <div className="brand">
+        <div className="brand" title="Glass Studio">
           <svg viewBox="0 0 24 24" width="22" height="22">
             <path d="M2 2h9v9H2z" fill="#c2334d" />
             <path d="M13 2h9v13l-9-4z" fill="#2f6fbf" />
             <path d="M2 13h9v9H2z" fill="#e0a526" />
             <path d="M13 13l9 4v5h-9z" fill="#3f8f3a" />
           </svg>
-          Glass Studio
+          <span>Glass Studio</span>
         </div>
         <button className="projects-btn" onClick={() => set({ projectsOpen: true })} title="Open, create, import or back up projects">
           Projects
@@ -310,7 +324,7 @@ export default function App() {
           </button>
         </div>
       </header>
-      <main className="workspace">
+      <main className={`workspace ${panelOpen ? '' : 'panel-closed'}`}>
         {mode === 'model' && <ModelMode />}
         {mode !== 'print' && mode !== 'layout' && mode !== 'model' && (
           <aside className="toolbar">
@@ -352,7 +366,11 @@ export default function App() {
         {mode === 'seams' && <SeamsMode />}
         {mode === 'layout' && <LayoutMode />}
         {mode === 'print' && <PrintMode />}
+        {mode === 'build' && <BuildMode />}
         <ObjectView />
+        <button className="panel-toggle" aria-expanded={panelOpen} onClick={() => setPanelOpen(!panelOpen)}>
+          {panelOpen ? 'Hide options' : 'Options'}
+        </button>
       </main>
       <Timeline />
       {libOpen && <LibraryDialog onClose={() => setLibOpen(false)} />}

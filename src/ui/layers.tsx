@@ -1,3 +1,5 @@
+import { strokePath } from '../geometry/paint'
+import type { PaintStroke } from '../model/types'
 import type { ReactNode } from 'react'
 import { shapeToSvgPath } from '../geometry/polygon'
 import type { Piece } from '../geometry/regions'
@@ -65,6 +67,17 @@ export function IssueMarks({
           <line x1={g.at.x} y1={g.at.y} x2={g.to.x} y2={g.to.y} className="gap-line" />
           <circle cx={g.at.x} cy={g.at.y} r={9 * px} className="gap" />
         </g>
+      ))}
+    </g>
+  )
+}
+
+/** Painted details, on top of the glass. */
+export function PaintLayer({ paint }: { paint: PaintStroke[] }) {
+  return (
+    <g style={{ pointerEvents: 'none' }}>
+      {paint.map((s) => (
+        <path key={s.id} className="paint" d={strokePath(s)} strokeWidth={s.width} />
       ))}
     </g>
   )

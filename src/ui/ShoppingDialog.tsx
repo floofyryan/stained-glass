@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { DEFAULT_SPARE, money, ownedText, rowNote, shoppingCsv, shoppingList, shoppingText, sizeText } from '../model/shopping'
-import { useLayoutPlan } from '../store/analysis'
+import { countBought } from '../model/bought'
+import { useLayoutPlan, usePieces } from '../store/analysis'
 import { useStore } from '../store/store'
 import { BiggerSheetsDialog } from './BiggerSheetsDialog'
 import { LayoutProgress } from './LayoutProgress'
@@ -20,11 +21,14 @@ export function ShoppingDialog({ onClose }: { onClose: () => void }) {
   const spare = project.layout.spare ?? DEFAULT_SPARE
   const list = shoppingList(plan.plans, library, spare, project.layout.edgeTrim)
   const tooBig = list.rows.reduce((t, r) => t + r.tooBig + r.stuck, 0)
+  const { assigned } = usePieces()
+  const bought = countBought(assigned.values())
+  const some = list.rows.length + bought.length > 0
   const noGlass = plan.unassigned.length + plan.missingGlass.length
 
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(shoppingText(list, project.name))
+      await navigator.clipboard.writeText(shoppingText(list, project.name, bought))
       setMessage('Copied. Paste it into a message or note.')
     } catch {
       setMessage('Copying was blocked by the browser. Save the CSV file instead.')
@@ -33,7 +37,7 @@ export function ShoppingDialog({ onClose }: { onClose: () => void }) {
   const csv = () => {
     const name = project.name.replace(/[^\w\- ]+/g, '').trim() || 'project'
     // the mark at the front tells spreadsheets the file is UTF-8
-    saveFileOrWarn(`${name} shopping list.csv`, new Blob(['\ufeff' + shoppingCsv(list)], { type: 'text/csv;charset=utf-8' }))
+    saveFileOrWarn(`${name} shopping list.csv`, new Blob(['\ufeff' + shoppingCsv(list, bought)], { type: 'text/csv;charset=utf-8' }))
   }
   const print = () => {
     const done = () => {
@@ -51,7 +55,7 @@ export function ShoppingDialog({ onClose }: { onClose: () => void }) {
     <Modal title="Shopping list" onClose={onClose} wide>
       {!plan.ready ? (
         <LayoutProgress plan={plan} />
-      ) : !list.rows.length ? (
+      ) : !some ? (
         <p className="hint">Give the pieces some glass in the Glass step to see what to buy.</p>
       ) : (
         <div className="shopping">
@@ -125,6 +129,18 @@ export function ShoppingDialog({ onClose }: { onClose: () => void }) {
               </tr>
             </tfoot>
           </table>
+          {bought.length > 0 && (
+            <>
+              <h3>Bought pieces</h3>
+              <ul className="bought-list">
+                {bought.map((b) => (
+                  <li key={b.name + b.color}>
+                    <span className="swatch" style={{ width: 18, height: 18, background: b.color }} /> {b.count} × {b.name}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
           {tooBig > 0 && (
             <p className="warn-text">
               {tooBig} piece{tooBig === 1 ? " doesn't" : "s don't"} fit the sheets listed, so the list is short.{' '}
@@ -143,14 +159,14 @@ export function ShoppingDialog({ onClose }: { onClose: () => void }) {
       )}
       <div className="form-actions no-print">
         {message && <span className="hint grow">{message}</span>}
-        <button disabled={!plan.ready || !list.rows.length} onClick={copy}>
+        <button disabled={!plan.ready || !some} onClick={copy}>
           Copy as text
         </button>
-        <button disabled={!plan.ready || !list.rows.length} onClick={csv}>
+        <button disabled={!plan.ready || !some} onClick={csv}>
           Save CSV
         </button>
         {!hosted && (
-          <button className="primary" disabled={!plan.ready || !list.rows.length} onClick={print}>
+          <button className="primary" disabled={!plan.ready || !some} onClick={print}>
             Print
           </button>
         )}

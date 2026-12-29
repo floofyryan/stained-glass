@@ -6,7 +6,7 @@ import { jointBraced, lineBraced, onCut, splitAtCuts, type Structure } from './s
 import { add, closestOnSegment, cross, dist, dot, norm, rotate, scale, sub } from './vec'
 import polylabel from 'polylabel'
 
-export type IssueKind = 'hinge-line' | 'hinge-point' | 'tiny' | 'narrow' | 'thin' | 'inside-curve' | 'inside-corner' | 'sharp' | 'too-big' | 'island' | 'curl' | 'waist' | 'strip' | 'complex' | 'corners' | 'round' | 'crowded'
+export type IssueKind = 'hinge-line' | 'hinge-point' | 'tiny' | 'narrow' | 'thin' | 'inside-curve' | 'inside-corner' | 'sharp' | 'too-big' | 'island' | 'curl' | 'waist' | 'strip' | 'complex' | 'corners' | 'round' | 'crowded' | 'bought'
 
 export type Issue = {
   id: string
@@ -38,6 +38,7 @@ export const ISSUE_LABEL: Record<IssueKind, string> = {
   corners: 'Several inside corners',
   round: 'Small circle',
   crowded: 'Crowded joint',
+  bought: 'Bought piece won’t fit',
   'hinge-line': 'Hinge line',
   'hinge-point': 'Hinge point',
 }

@@ -10,8 +10,15 @@
 import type { LeadLine, PieceAssignment, Project } from '../model/types'
 
 type ById<T> = { add: T[]; del: string[]; mod: T[] }
+/** Progress on the bench is a record of what was done, not part of the design, so no step holds it. */
+export const keepProgress = (p: Project, now: Project): Project => {
+  if (p.progress === now.progress) return p
+  const { progress: _was, ...rest } = p
+  return now.progress ? { ...rest, progress: now.progress } : rest
+}
+
 /** optional lists whose entries are also followed one by one, so replayed steps don't undo each other's */
-const LISTS = ['bars', 'breaks', 'sectionNames'] as const
+const LISTS = ['bars', 'breaks', 'sectionNames', 'paint'] as const
 type ListKey = (typeof LISTS)[number]
 
 export type Diff = {
@@ -43,7 +50,7 @@ export type Step = {
 
 export type StepMeta = { label?: string; kind?: StepKind; edit?: StepEdit }
 
-const SKIP = new Set<keyof Project>(['lines', 'assignments', 'updatedAt', 'id', 'createdAt', ...LISTS])
+const SKIP = new Set<keyof Project>(['lines', 'assignments', 'updatedAt', 'id', 'createdAt', 'progress', ...LISTS])
 
 function diffById<T extends { id: string }>(a: T[], b: T[]): ById<T> {
   if (a === b) return { add: [], del: [], mod: [] }
@@ -150,6 +157,7 @@ export function describe(d: Diff): { label: string; kind: StepKind } {
     return { label: `Glass on ${n(A.add.length + A.mod.length, 'piece')}`, kind: 'glass' }
   }
   if (d.lists?.bars) return { label: 'Reinforcing bars', kind: 'other' }
+  if (d.lists?.paint) return { label: d.lists.paint.add.length ? 'Painted details' : 'Erased painted details', kind: 'line' }
   if (d.lists) return { label: 'Sections', kind: 'other' }
   if (f.includes('structure')) return { label: 'Size limits', kind: 'settings' }
   if (f.includes('traces')) return { label: 'Pictures', kind: 'picture' }

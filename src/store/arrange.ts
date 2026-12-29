@@ -1,8 +1,9 @@
 /** Copy, paste, nudge, turn, flip and resize the selected lines. */
 import { boxOf, flipOver, middleOf, moveBy, sizeBy, turnBy } from '../geometry/arrange'
-import { carryGlass, changeOf, dragAlone, dragLines, ownPieces, reshapeLines } from '../geometry/joints'
+import { carryGlass, carryPaint, changeOf, dragAlone, dragLines, ownPieces, reshapeLines } from '../geometry/joints'
 import { repeatCopies } from '../geometry/object3d'
 import { panelOf } from '../geometry/outline'
+import { wholly } from '../geometry/paint'
 import { pointInShape } from '../geometry/polygon'
 import { applyAffine, IDENTITY, transformLine, type Affine } from '../geometry/shapes'
 import { symmetryMaps } from '../geometry/slivers'
@@ -11,6 +12,7 @@ import { readClip, withoutId } from '../model/fileFormat'
 import type { LeadLine, Project, Pt } from '../model/types'
 import { detect } from './analysis'
 import { deleteMatching, networkIn, twinsNow, unlocked } from './joints'
+import { repeatStrokes } from './paint'
 import { newLineId, useStore, type Clip } from './store'
 import type { StepMeta } from './timeline'
 
@@ -39,7 +41,8 @@ export function clipSelection(): Clip | null {
   const m = moveBy(((c) => ({ x: -c.x, y: -c.y }))(middleOf(boxOf(lines))))
   const mine = ownPieces(piecesOf(project).pieces, project.lines, new Set(lines.map((l) => l.id)))
   const glass = project.assignments.filter((a) => mine.some((p) => pointInShape(a.seed, p.outer, p.holes)))
-  return { lines: lines.map((l) => transformLine(l, m, l.id)), glass: glass.map((a) => ({ ...withoutId(a), seed: applyAffine(m, a.seed) })) }
+  const paint = (project.paint ?? []).filter((s) => wholly(s, mine)).map((s) => ({ width: s.width, pts: s.pts.map((q) => applyAffine(m, q)) }))
+  return { ...(paint.length ? { paint } : {}), lines: lines.map((l) => transformLine(l, m, l.id)), glass: glass.map((a) => ({ ...withoutId(a), seed: applyAffine(m, a.seed) })) }
 }
 
 export function copySelection(): boolean {
@@ -53,12 +56,15 @@ export function cutSelection() {
 }
 
 /** Add copied lines with their middle at a point. With symmetry on they are repeated like any new line. */
-export function placeClip(clip: Clip, at: Pt, label: string) {
-  const { project, symmetry, update, set } = useStore.getState()
+export function placeClip(clip: Clip, at: Pt, label: string, how: { alone?: boolean; loose?: boolean; /** joined to the clip, but not part of what is selected */ extra?: LeadLine[] } = {}) {
+  const { project, symmetry: sym, update, set } = useStore.getState()
+  const symmetry = how.alone ? { ...sym, mode: 'off' as const } : sym
   const panel = panelOf(project.width, project.height, project.shape)
   const m = moveBy({ x: Math.max(0, Math.min(project.width, at.x)), y: Math.max(0, Math.min(project.height, at.y)) })
   const lines = clip.lines.map((l) => transformLine(l, m, newLineId()))
-  const added = [...lines, ...repeatCopies(lines, symmetry, panel, project.lines, newLineId)]
+  const added = [...lines, ...(how.extra ?? []), ...repeatCopies(lines, symmetry, panel, project.lines, newLineId)]
+  const strokes = (clip.paint ?? []).map((s) => ({ width: s.width, pts: s.pts.map((q) => applyAffine(m, q)) }))
+  const paint = how.alone ? strokes.map((s) => ({ ...s, id: uid('pt_') })) : repeatStrokes(strokes)
   const glass = clip.glass.flatMap((g) => {
     const seed = applyAffine(m, g.seed)
     return symmetryMaps(seed, symmetry, panel).map((s) => ({ ...g, id: uid('as_'), seed: applyAffine(s, seed) }))
@@ -67,12 +73,12 @@ export function placeClip(clip: Clip, at: Pt, label: string) {
     (p) => {
       const next = [...p.lines, ...added]
       const kept = carryGlass(p.assignments, piecesOf(p), piecesOf(p, next), new Map(added.map((l) => [l.id, IDENTITY])))
-      return { ...p, lines: next, assignments: [...kept, ...glass] }
+      return { ...p, lines: next, assignments: [...kept, ...glass], ...(paint.length ? { paint: [...(p.paint ?? []), ...paint] } : {}) }
     },
     { label, kind: 'line' },
   )
   const ids = lines.map((l) => l.id)
-  set({ mode: 'draw', tool: 'select', selection: ids, loose: ids })
+  set({ mode: 'draw', tool: 'select', selection: ids, loose: how.loose === false ? [] : ids })
 }
 
 /** Where a copy goes when nothing says otherwise: a little down and to the right of the original. */
@@ -114,7 +120,7 @@ function change(m: Affine, make: (p: Project) => LeadLine[], how: StepMeta | fal
   const selection = unlocked(useStore.getState().selection)
   const lines = make(project)
   const all = changeOf(selection, m, twinsNow(selection))
-  update((p) => ({ ...p, lines, assignments: carryGlass(p.assignments, piecesOf(project), piecesOf(p, lines), all) }), how)
+  update((p) => ({ ...p, lines, assignments: carryGlass(p.assignments, piecesOf(project), piecesOf(p, lines), all), ...(p.paint ? { paint: carryPaint(p.paint, piecesOf(project), all) } : {}) }), how)
 }
 
 function reshape(m: Affine, label: string) {

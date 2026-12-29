@@ -37,6 +37,7 @@ export function sectionSource(whole: PrintSource, section: Section, bars: Bar[])
         return { ...c, outline: c.outline.map(mv), holes: c.holes.map((h) => h.map(mv)) }
       }),
       seamTags: undefined,
+      paint: whole.paint?.map((s) => ({ ...s, pts: s.pts.map(mv) })),
     },
   }
 }
@@ -75,7 +76,7 @@ export function buildSheet(s: SectionSource, project: string, method: SeamMethod
   const lib = new Map(src.library.map((g) => [g.id, g]))
   const groups = new Map<string, number[]>()
   for (const p of section.pieces) {
-    const name = lib.get(src.assigned.get(p.id)?.glassId ?? '')?.name ?? 'No glass chosen'
+    const name = src.assigned.get(p.id)?.ready?.name ?? lib.get(src.assigned.get(p.id)?.glassId ?? '')?.name ?? 'No glass chosen'
     groups.set(name, [...(groups.get(name) ?? []), p.number])
   }
   const title = `${section.name} – ${BUILD_SHEET}`

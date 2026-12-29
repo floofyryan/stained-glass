@@ -20,6 +20,7 @@ export function reverseCutting(src: PrintSource): PrintSource {
   return {
     ...src,
     cutting: src.cutting.map((c) => ({ ...c, outline: flip(c.outline), holes: c.holes.map(flip) })),
+    ...(src.paint ? { paint: src.paint.map((s) => ({ ...s, pts: s.pts.map((q) => ({ x: src.width - q.x, y: q.y })) })) } : {}),
     assigned: new Map([...src.assigned].map(([id, a]) => [id, a.grainAngle ? { ...a, grainAngle: 180 - a.grainAngle } : a])),
   }
 }
@@ -27,3 +28,7 @@ export function reverseCutting(src: PrintSource): PrintSource {
 /** Say on the page that its templates are reversed. */
 export const sayReversed = (pages: Page[]): Page[] =>
   pages.map((p) => ({ ...p, title: `${p.title} (reversed)`, prims: p.prims.map((x) => (x.kind === 'text' && /(Cutting templates|Large template) \d/.test(x.text) ? { ...x, text: `REVERSED: ${x.text}` } : x)) }))
+
+/** Bought pieces need no template: nothing is cut for them. */
+export const withoutBought = (src: PrintSource): PrintSource =>
+  src.cutting.some((c) => src.assigned.get(c.pieceId)?.ready) ? { ...src, cutting: src.cutting.filter((c) => !src.assigned.get(c.pieceId)?.ready) } : src

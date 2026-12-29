@@ -3,9 +3,10 @@
  * share a point are one joint. A joint can also rest partway along another line or
  * the panel's edge (its host), and then it slides along the host instead of coming off.
  */
-import type { LeadLine, PieceAssignment, Pt } from '../model/types'
+import type { LeadLine, PaintStroke, PieceAssignment, Pt } from '../model/types'
 import { cubicAt, flattenLine, isCurve, nearestOnLine, splitLine } from './bezier'
 import { pointInShape } from './polygon'
+import { wholly } from './paint'
 import type { Piece } from './regions'
 import { applyAffine, invert, multiply, transformLine, type Affine } from './shapes'
 import { add, cross, dist, dot, norm, scale, segmentIntersection, sub } from './vec'
@@ -363,7 +364,7 @@ export function ownPieces(pieces: Piece[], lines: LeadLine[], ids: { has: (id: s
   })
 }
 
-type Design = { pieces: Piece[]; lines: LeadLine[] }
+export type Design = { pieces: Piece[]; lines: LeadLine[] }
 
 /**
  * Glass after lines were moved, turned or resized (`change`), or added (with nothing in `before`).
@@ -397,8 +398,10 @@ export function keepGlass(assignments: PieceAssignment[], before: Design, after:
   const was = before.pieces.filter((p) => !news.has(key(p)))
   const now = after.pieces.filter((p) => !olds.has(key(p)))
   if (was.length !== now.length) return assignments
-  const a = was.map((p) => sides(p, before.lines))
-  const b = now.map((p) => sides(p, after.lines))
+  // the lines round a piece and those round a hole in it count apart: a shape on its own shares every line with what is behind it
+  const rings = (p: Piece, lines: LeadLine[]) => new Set([...sides({ ...p, holes: [] }, lines), ...p.holes.flatMap((h) => [...sides({ ...p, outer: h, holes: [] }, lines)].map((id) => `hole ${id}`))])
+  const a = was.map((p) => rings(p, before.lines))
+  const b = now.map((p) => rings(p, after.lines))
   const pairs = was.flatMap((p, i) =>
     now.map((q, k) => {
       const same = [...a[i]].filter((id) => b[k].has(id)).length
@@ -418,5 +421,18 @@ export function keepGlass(assignments: PieceAssignment[], before: Design, after:
     if (i < 0) return g
     const q = now[to.get(i)!]
     return pointInShape(g.seed, q.outer, q.holes) ? g : { ...g, seed: q.label }
+  })
+}
+
+/** Painted details drawn wholly on a piece that was moved, turned or resized go along with it. */
+export function carryPaint(paint: PaintStroke[] | undefined, before: Design, change: Map<string, Affine>): PaintStroke[] | undefined {
+  if (!paint?.length) return paint
+  const own = ownPieces(before.pieces, before.lines, change)
+  if (!own.length) return paint
+  return paint.map((s) => {
+    const on = wholly(s, own)
+    if (!on) return s
+    const m = change.get([...sides(on, before.lines)].find((id) => change.has(id))!)!
+    return { ...s, pts: s.pts.map((p) => applyAffine(m, p)) }
   })
 }

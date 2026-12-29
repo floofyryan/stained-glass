@@ -9,6 +9,8 @@ import type { Project } from '../model/types'
 import { flush, listProjects, loadTimeline } from '../store/persist'
 import { useModel } from '../store/model'
 import { useStore, type Mode, type Tool } from '../store/store'
+import { STARTERS } from '../model/starters'
+import { placeStarter } from '../store/place'
 import { OPERATORS } from './model/operators'
 import { STEP_LABELS, stepsFor } from './workflow'
 
@@ -21,6 +23,7 @@ const TOOL_NAMES: [Tool, string, string][] = [
   ['pen', 'Pen (Bézier)', 'P'],
   ['shape', 'Shapes', 'S'],
   ['fill', 'Background fill', 'B'],
+  ['paint', 'Painted details', 'D'],
   ['image', 'Pictures', 'I'],
   ['measure', 'Measure', 'M'],
   ['pan', 'Pan', 'H'],
@@ -34,6 +37,7 @@ const STEP_WORDS: Record<Mode, string> = {
   seams: 'foil lead width',
   layout: 'sheets nest cut',
   print: 'pdf pattern templates',
+  build: 'workbench checklist progress cut grind foil solder tick done',
 }
 
 export function CommandPalette({ onClose, onLibrary }: { onClose: () => void; onLibrary: () => void }) {
@@ -53,10 +57,11 @@ export function CommandPalette({ onClose, onLibrary }: { onClose: () => void; on
     const is3d = !!st.project.shape?.object
     const out: Cmd[] = []
     stepsFor(is3d).forEach((m, k) => out.push({ id: `step-${m}`, label: `Go to ${STEP_LABELS[m]}`, group: 'Step', key: String(k + 1), words: STEP_WORDS[m], run: () => set({ mode: m, selectedPiece: null }) }))
-    for (const [t, name, key] of TOOL_NAMES) out.push({ id: `tool-${t}`, label: `${name} tool`, group: 'Draw', key, words: t === 'fill' ? 'diamonds squares bricks rays lattice grid pattern' : t === 'measure' ? 'ruler distance angle length dimension' : undefined, run: () => set({ mode: 'draw', tool: t }) })
+    for (const [t, name, key] of TOOL_NAMES) out.push({ id: `tool-${t}`, label: `${name} tool`, group: 'Draw', key, words: t === 'fill' ? 'diamonds squares bricks rays lattice grid pattern' : t === 'measure' ? 'ruler distance angle length dimension' : t === 'paint' ? 'brush eye feather vein detail line' : t === 'shape' ? 'letters numbers text name bevel jewel nugget' : undefined, run: () => set({ mode: 'draw', tool: t }) })
     out.push(
       { id: 'projects', label: 'Projects…', group: 'App', words: 'new open sample backup import', run: () => set({ projectsOpen: true }) },
       { id: 'library', label: 'My glass…', group: 'App', words: 'library sheets colours', run: onLibrary },
+      ...STARTERS.map((s) => ({ id: `place-${s.id}`, label: `Place a ${s.name.toLowerCase()}`, group: 'Shape', words: s.words, run: () => placeStarter(s) })),
       { id: 'undo', label: 'Undo', group: 'App', key: 'Ctrl Z', run: () => useStore.getState().undo() },
       { id: 'redo', label: 'Redo', group: 'App', key: 'Ctrl Shift Z', run: () => useStore.getState().redo() },
       { id: 'fit', label: 'Fit to screen', group: 'View', key: 'F', run: () => window.dispatchEvent(new Event('gs-fit')) },

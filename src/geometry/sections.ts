@@ -428,7 +428,7 @@ export function sectionGlass(section: Section, cutting: CuttingPiece[], assigned
     const a = assigned.get(p.id)
     const g = lib.get(a?.glassId ?? '')
     const c = cuts.get(p.id)
-    if (!g) noGlass++
+    if (!g && !a?.ready) noGlass++
     if (!g || !c || c.collapsed) continue
     const family = g.parentId ?? g.id
     const list = groups.get(family) ?? []

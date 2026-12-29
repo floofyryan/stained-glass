@@ -128,6 +128,7 @@ export function barInside(bar: Bar, outer: Poly, holes: Poly[] = []): Edge[] {
 export function moveStructure(p: Project, f: (q: Pt) => Pt): Partial<Project> {
   return {
     ...(p.bars ? { bars: p.bars.map((b) => ({ ...b, a: f(b.a), b: f(b.b) })) } : {}),
+    ...(p.paint ? { paint: p.paint.map((s) => ({ ...s, pts: s.pts.map((q) => f(q)) })) } : {}),
     ...(p.sectionNames ? { sectionNames: p.sectionNames.map((s) => ({ ...s, seed: f(s.seed) })) } : {}),
   }
 }

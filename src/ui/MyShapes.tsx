@@ -1,20 +1,7 @@
 import { useState } from 'react'
-import { boxOf } from '../geometry/arrange'
-import { lineToSvgPath } from '../geometry/bezier'
-import type { Motif } from '../model/fileFormat'
 import { placeShape } from '../store/arrange'
+import { ShapeThumb } from './PlaceSections'
 import { useStore } from '../store/store'
-
-function Thumb({ shape }: { shape: Motif }) {
-  const b = boxOf(shape.lines)
-  const size = Math.max(b.maxX - b.minX, b.maxY - b.minY, 0.1) * 1.15
-  const [x, y] = [(b.minX + b.maxX - size) / 2, (b.minY + b.maxY - size) / 2]
-  return (
-    <svg viewBox={`${x} ${y} ${size} ${size}`} width="56" height="56" fill="none" stroke="currentColor" strokeWidth={size / 34} strokeLinecap="round" aria-hidden>
-      <path d={shape.lines.map(lineToSvgPath).join('')} />
-    </svg>
-  )
-}
 
 /** Shapes the user has kept: click one to place it. */
 export function MyShapes() {
@@ -30,7 +17,7 @@ export function MyShapes() {
           {shapes.map((m) => (
             <div key={m.id}>
               <button title={`Place ${m.name}`} onClick={() => placeShape(m.id)}>
-                <Thumb shape={m} />
+                <ShapeThumb lines={m.lines} paint={m.paint} />
                 <span>{m.name}</span>
               </button>
               <button className="remove" aria-label={`Remove ${m.name}`} title="Remove from My shapes" onClick={() => setRemoving(m.id)}>

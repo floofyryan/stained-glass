@@ -139,3 +139,6 @@ export function loadPhoto(file: File, maxSize = 480): Promise<{ dataUrl: string;
     reader.readAsDataURL(file)
   })
 }
+
+/** Still to be given glass (or to be a bought piece). */
+export const needsGlass = (a: PieceAssignment | undefined) => !a?.glassId && !a?.ready

@@ -1,12 +1,12 @@
 import { panelOf } from '../geometry/outline'
 import { create } from 'zustand'
 import { newProject, starterLibrary, uid } from '../model/defaults'
-import type { GlassSheet, LeadLine, PieceAssignment, Project } from '../model/types'
+import type { GlassSheet, LeadLine, PaintStroke, PieceAssignment, Project } from '../model/types'
 import { type ShapeKind, type Symmetry } from '../geometry/shapes'
 import { FILL_SIZES, type FillOptions } from '../geometry/fills'
 import { followLines } from '../geometry/sections'
 import { repeatCopies } from '../geometry/object3d'
-import { describe, diffProjects, isEmpty, mapDiff, rebase, type Step, type StepEdit, type StepMeta } from './timeline'
+import { describe, diffProjects, isEmpty, keepProgress, mapDiff, rebase, type Step, type StepEdit, type StepMeta } from './timeline'
 import { runEdit } from './features'
 import { faceRemap, OBJECT_LABELS } from '../geometry/object3d'
 import type { Motif } from '../model/fileFormat'
@@ -34,14 +34,14 @@ function editLabel(e: StepEdit, old: string): string {
   return old
 }
 
-export type Mode = 'model' | 'draw' | 'glass' | 'check' | 'seams' | 'layout' | 'print'
-export type Tool = 'select' | 'line' | 'curve' | 'pen' | 'shape' | 'pan' | 'image' | 'fill' | 'measure'
+export type Mode = 'model' | 'draw' | 'glass' | 'check' | 'seams' | 'layout' | 'print' | 'build'
+export type Tool = 'select' | 'line' | 'curve' | 'pen' | 'shape' | 'pan' | 'image' | 'fill' | 'measure' | 'paint'
 
 /** An SVG waiting in the import dialog. */
 export type PendingSvg = { name: string; text: string }
 
 /** Lines and the glass in their pieces, placed about (0, 0). */
-export type Clip = { lines: LeadLine[]; glass: Omit<PieceAssignment, 'id'>[] }
+export type Clip = { lines: LeadLine[]; glass: Omit<PieceAssignment, 'id'>[]; paint?: Omit<PaintStroke, 'id'>[] }
 
 type State = {
   project: Project
@@ -77,6 +77,14 @@ type State = {
   shape: { kind: ShapeKind; sides: number; innerRatio: number }
   /** the background the Fill tool draws, and where its rays start */
   fill: FillOptions & { from: 'click' | 'middle' | 'bottom' }
+  /** the brush for painted details */
+  brush: { width: number; erase: boolean }
+  /** which stage clicking a piece on the bench marks (1 to 4) */
+  stage: number
+  /** Shift and Alt pressed on screen, for touch */
+  held: { shift: boolean; alt: boolean }
+  /** what is being used to draw: fingers need bigger targets and on-screen buttons */
+  pointerKind: 'mouse' | 'pen' | 'touch'
   /** picture selected for moving / resizing */
   selectedTrace: string | null
   pendingSvg: PendingSvg | null
@@ -109,6 +117,8 @@ type Actions = {
   /** Start a gesture: the following history-less updates become one step. */
   checkpoint: (meta?: StepMeta) => void
   /** Turn an ongoing gesture into a step now. */
+  /** put back what a gesture has changed so far */
+  cancelPending: () => void
   commitPending: () => void
   undo: () => void
   redo: () => void
@@ -182,6 +192,10 @@ export const useStore = create<State & Actions>((set, get) => ({
   symmetry: { mode: 'off', count: 8, mirror: false },
   shape: { kind: 'rect', sides: 6, innerRatio: 0.5 },
   fill: { kind: 'diamond', ...FILL_SIZES.diamond, count: 8, from: 'click' },
+  brush: { width: 1 / 16, erase: false },
+  stage: 1,
+  held: { shift: false, alt: false },
+  pointerKind: typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches ? 'touch' : 'mouse',
   selectedTrace: null,
   pendingSvg: null,
   clip: null,
@@ -211,6 +225,10 @@ export const useStore = create<State & Actions>((set, get) => ({
     get().commitPending()
     set({ pendingBase: get().project, pendingMeta: meta ?? null })
   },
+  cancelPending: () => {
+    const { pendingBase, project } = get()
+    if (pendingBase) set({ project: keepProgress(pendingBase, project), pendingBase: null, pendingMeta: null })
+  },
   commitPending: () => {
     const st = get()
     if (!st.pendingBase) return
@@ -229,7 +247,7 @@ export const useStore = create<State & Actions>((set, get) => ({
     get().commitPending()
     const { start, steps } = get()
     const c = Math.max(0, Math.min(steps.length, n))
-    set({ cursor: c, project: projectAt(start, steps, c), selection: [], selectedPiece: null })
+    set({ cursor: c, project: keepProgress(projectAt(start, steps, c), get().project), selection: [], selectedPiece: null })
   },
   editStep: (id, edit) => {
     get().commitPending()
@@ -242,7 +260,7 @@ export const useStore = create<State & Actions>((set, get) => ({
     const next = { ...after, updatedAt: Date.now() }
     const step: Step = { ...steps[i], edit, diff: diffProjects(before, next), after: next, label: editLabel(edit, steps[i].label) }
     const all = [...steps.slice(0, i), step, ...rebase(remapSteps(steps.slice(i + 1), steps[i].after, next), next)]
-    set({ steps: all, project: projectAt(start, all, cursor) })
+    set({ steps: all, project: keepProgress(projectAt(start, all, cursor), get().project) })
     return null
   },
   editStart: (edit) => {
@@ -251,7 +269,7 @@ export const useStore = create<State & Actions>((set, get) => ({
     const r = runEdit(start, edit)
     if ('error' in r) return r.error
     const all = rebase(remapSteps(steps, start, r), r)
-    set({ start: r, steps: all, project: projectAt(r, all, cursor) })
+    set({ start: r, steps: all, project: keepProgress(projectAt(r, all, cursor), get().project) })
     return null
   },
   deleteStep: (id) => {
@@ -261,7 +279,7 @@ export const useStore = create<State & Actions>((set, get) => ({
     if (i < 0) return
     const all = [...steps.slice(0, i), ...rebase(steps.slice(i + 1), projectAt(start, steps, i))]
     const c = cursor > i ? cursor - 1 : cursor
-    set({ steps: all, cursor: c, project: projectAt(start, all, c), editingStep: null, selection: [] })
+    set({ steps: all, cursor: c, project: keepProgress(projectAt(start, all, c), get().project), editingStep: null, selection: [] })
   },
   discardAfterMarker: () => {
     get().commitPending()

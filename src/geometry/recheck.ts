@@ -152,6 +152,8 @@ export function tryLines(ctx: FixContext, before: Inspection, lines: LeadLine[],
 
   // glass: unchanged pieces keep theirs untouched
   const glassOf = (o: Piece) => before.assigned.get(o.id)
+  // a bought piece comes in one size, so nothing may reshape it
+  if (was.some((o) => glassOf(o)?.ready)) return null
   const home = new Map(was.map((o) => [o, homeOf(o, now)]))
   const from = new Map<Piece, Piece>()
   // pieces that became one take the glass of the biggest that has any

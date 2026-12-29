@@ -5,11 +5,12 @@ import { familyOf } from '../geometry/nesting'
 import { defaultGrainAngle, grainAngleOf, TYPE_LABEL } from '../model/glass'
 import { fmtArea } from '../model/units'
 import { usePieces } from '../store/analysis'
-import { assignMany, assignPiece } from '../store/assign'
+import { assignMany, assignPiece, setReady } from '../store/assign'
 import { useStore } from '../store/store'
 import { SolderSection } from './SolderSection'
 import { BiggerSheetsDialog } from './BiggerSheetsDialog'
 import { LibraryDialog, sizeLabel, Swatch } from './LibraryDialog'
+import { ColourIdeas } from './ColourIdeas'
 import { NextStep } from './NextStep'
 import { ShoppingDialog } from './ShoppingDialog'
 
@@ -22,7 +23,7 @@ export function GlassPanel() {
   const { set } = useStore.getState()
   const { pieces, assigned } = usePieces()
   const [showLib, setShowLib] = useState(false)
-  const [dialog, setDialog] = useState<'bigger' | 'shopping' | null>(null)
+  const [dialog, setDialog] = useState<'bigger' | 'shopping' | 'ideas' | null>(null)
 
   const lib = new Map(library.map((g) => [g.id, g]))
   const usage = new Map<string, { count: number; area: number }>()
@@ -30,6 +31,7 @@ export function GlassPanel() {
   const needs = new Map<string, { count: number; area: number }>()
   let unassigned = 0
   for (const p of pieces) {
+    if (assigned.get(p.id)?.ready) continue
     const gid = assigned.get(p.id)?.glassId
     if (!gid || !lib.has(gid)) {
       unassigned++
@@ -76,6 +78,11 @@ export function GlassPanel() {
           </button>
         </h3>
         {quick.unassigned > 0 && <p className="hint">Pick a glass, then click pieces to fill them. Shift-click a piece to pick up its glass.</p>}
+        {pieces.length > 1 && (
+          <button className="small-btn" onClick={() => setDialog('ideas')}>
+            Colour ideas from my glass…
+          </button>
+        )}
         <div className="palette">
           <button className={`pal-item ${active === '' ? 'active' : ''}`} onClick={() => set({ activeGlass: active === '' ? null : '' })} title="Clear glass from pieces">
             <span className="swatch eraser" style={{ width: 30, height: 30 }} />
@@ -95,7 +102,7 @@ export function GlassPanel() {
         {active && unassigned > 0 && (
           <button
             className="small-btn"
-            onClick={() => assignMany(pieces.filter((p) => !assigned.get(p.id)?.glassId || !lib.has(assigned.get(p.id)!.glassId!)), active)}
+            onClick={() => assignMany(pieces.filter((p) => !assigned.get(p.id)?.ready && !lib.has(assigned.get(p.id)?.glassId ?? '')), active)}
           >
             Fill all {unassigned} empty pieces with {lib.get(active)?.name}
           </button>
@@ -106,7 +113,15 @@ export function GlassPanel() {
         <section>
           <h3>Piece {piece.number}</h3>
           <p className="stat">{fmtArea(piece.area)}</p>
-          {pieceGlass ? (
+          {pieceAssign?.ready ? (
+            <>
+              <div className="row">
+                <input type="color" aria-label="Colour of the bought piece" value={pieceAssign.ready.color} onFocus={() => useStore.getState().checkpoint({ label: 'Colour of a bought piece', kind: 'glass' })} onBlur={() => useStore.getState().commitPending()} onChange={(e) => setReady(piece, e.target.value, false)} />
+                <span>{pieceAssign.ready.name}, bought</span>
+              </div>
+              <button onClick={() => setReady(piece, null)}>Cut this one from glass instead</button>
+            </>
+          ) : pieceGlass ? (
             <div className="row">
               <Swatch glass={pieceGlass} size={26} />
               <span>{pieceGlass.name}</span>
@@ -166,6 +181,7 @@ export function GlassPanel() {
       </Section>
       {showLib && <LibraryDialog onClose={() => setShowLib(false)} />}
       {dialog === 'bigger' && <BiggerSheetsDialog onClose={() => setDialog(null)} />}
+      {dialog === 'ideas' && <ColourIdeas onClose={() => setDialog(null)} />}
       {dialog === 'shopping' && <ShoppingDialog onClose={() => setDialog(null)} />}
       <NextStep mode="glass" />
     </div>

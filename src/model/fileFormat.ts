@@ -8,7 +8,7 @@ import { TAPE_RANGE } from '../geometry/seams'
 import { edgeShape } from '../geometry/tapeEdge'
 import type { TapeEdge } from './types'
 import { isHex } from './solder'
-import { GLASS_TYPES, type Bar, type GlassSheet, type LeadLine, type Mesh, type MeshFace, type Modifier, type Object3D, type ObjectFace, type ObjectKind, type ObjectParams, type PanelShape, type PathSeg, type V3, type PieceAssignment, type Project, type Pt, type SectionBreak, type SectionName, type TraceImage } from './types'
+import { GLASS_TYPES, type Bar, type GlassSheet, type LeadLine, type Mesh, type MeshFace, type Modifier, type Object3D, type ObjectFace, type ObjectKind, type ObjectParams, type PanelShape, type PathSeg, type V3, type PaintStroke, type PieceAssignment, type PieceProgress, type Project, type Pt, type SectionBreak, type SectionName, type TraceImage } from './types'
 
 export const FILE_APP = 'glass-studio'
 export const FILE_VERSION = 1
@@ -17,7 +17,7 @@ export type ProjectFile = { app: typeof FILE_APP; version: number; kind: 'projec
 export type BackupFile = { app: typeof FILE_APP; version: number; kind: 'backup'; exportedAt: string; projects: Project[]; library: GlassSheet[]; /** the user's own shapes */ shapes?: Motif[] }
 
 /** Lines (with their glass) kept to use again, placed about (0, 0). */
-export type Motif = { id: string; name: string; lines: LeadLine[]; glass: Omit<PieceAssignment, 'id'>[] }
+export type Motif = { id: string; name: string; lines: LeadLine[]; glass: Omit<PieceAssignment, 'id'>[]; paint?: Omit<PaintStroke, 'id'>[] }
 
 export function exportProject(project: Project, library: GlassSheet[]): ProjectFile {
   const used = new Set(project.assignments.map((a) => a.glassId).filter(Boolean) as string[])
@@ -61,11 +61,12 @@ function readLine(v: unknown): LeadLine | null {
 export const withoutId = <T extends { id: string }>({ id: _id, ...rest }: T): Omit<T, 'id'> => rest
 
 /** Lines copied to the clipboard or kept as a shape, with their glass. */
-export function readClip(v: unknown): { lines: LeadLine[]; glass: Omit<PieceAssignment, 'id'>[] } | null {
+export function readClip(v: unknown): { lines: LeadLine[]; glass: Omit<PieceAssignment, 'id'>[]; paint?: Omit<PaintStroke, 'id'>[] } | null {
   if (!isObj(v) || !Array.isArray(v.lines)) return null
   const lines = v.lines.map(readLine).filter((l): l is LeadLine => !!l)
   const glass = (Array.isArray(v.glass) ? v.glass : []).map(readAssignment).filter((a): a is PieceAssignment => !!a)
-  return lines.length ? { lines, glass: glass.map(withoutId) } : null
+  const paint = readPaint(v.paint).map(withoutId)
+  return lines.length ? { lines, glass: glass.map(withoutId), ...(paint.length ? { paint } : {}) } : null
 }
 
 export function readMotifs(v: unknown): Motif[] {
@@ -83,7 +84,20 @@ function readAssignment(v: unknown): PieceAssignment | null {
   if (typeof v.glassId === 'string') out.glassId = v.glassId
   if (typeof v.grainAngle === 'number' && Number.isFinite(v.grainAngle)) out.grainAngle = v.grainAngle
   if (v.smallTape === true) out.smallTape = true
+  const r = v.ready
+  if (isObj(r) && (r.kind === 'bevel' || r.kind === 'jewel' || r.kind === 'nugget')) {
+    out.ready = { kind: r.kind, name: str(r.name, r.kind).slice(0, 60), area: num(r.area, 1, 0.01, 10000), color: isHex(r.color) ? r.color : '#eef5f7' }
+    delete out.glassId
+  }
   return out
+}
+
+function readPaint(v: unknown): PaintStroke[] {
+  return (Array.isArray(v) ? v : []).flatMap((s): PaintStroke[] => {
+    if (!isObj(s) || !Array.isArray(s.pts)) return []
+    const pts = s.pts.slice(0, 2000).map(pt).filter((p): p is Pt => !!p)
+    return pts.length ? [{ id: str(s.id, uid('pt_')), pts, width: num(s.width, 1 / 16, 0.01, 1) }] : []
+  })
 }
 
 /** Check and repair one project read from a file. Throws ImportError if it isn't a project at all. */
@@ -149,6 +163,13 @@ export function readProject(v: unknown): Project {
     const locked = v.locked.filter((x): x is string => typeof x === 'string' && have.has(x))
     if (locked.length) p.locked = locked
   }
+  const paint = readPaint(v.paint)
+  if (paint.length) p.paint = paint
+  const progress = (Array.isArray(v.progress) ? v.progress : []).flatMap((x): PieceProgress[] => {
+    const seed = isObj(x) ? pt(x.seed) : null
+    return seed && isObj(x) ? [{ seed, stage: Math.round(num(x.stage, 1, 1, 4)), area: num(x.area, 0, 0, 1e5) }] : []
+  })
+  if (progress.length) p.progress = progress
   readStructure(v, p)
   return p
 }

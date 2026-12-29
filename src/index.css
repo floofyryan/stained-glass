@@ -26,6 +26,9 @@ body,
 #root {
   margin: 0;
   height: 100%;
+  /* the part a phone's browser bars don't cover */
+  height: 100dvh;
+  overscroll-behavior: none;
 }
 
 button,
@@ -3807,4 +3810,310 @@ kbd {
 .redesign-notice button {
   margin-left: auto;
   white-space: nowrap;
+}
+
+/* ---- painted details ---- */
+.paint {
+  fill: none;
+  stroke: #2b2622;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.85;
+}
+
+/* ---- ready-drawn shapes, letters, bought glass ---- */
+.wide-input,
+.wide-select {
+  width: 100%;
+}
+.size-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 8px 0;
+}
+.size-chips button {
+  padding: 3px 7px;
+  font-size: 12px;
+}
+.size-chips button.active,
+.touch-bar button.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.bought path {
+  fill: none;
+  stroke: #1b3a4a;
+  stroke-opacity: 0.45;
+}
+.bought path[fill] {
+  fill: #1b3a4a;
+  stroke: none;
+}
+.bought-list {
+  list-style: none;
+  margin: 0 0 10px;
+  padding: 0;
+  display: grid;
+  gap: 5px;
+}
+.bought-list .swatch {
+  display: inline-block;
+  vertical-align: middle;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  margin-right: 4px;
+}
+
+/* ---- colour ideas ---- */
+.ideas {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 14px;
+}
+.ideas figure {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+}
+.ideas figure > svg {
+  width: 100%;
+  height: 190px;
+}
+.ideas figcaption {
+  display: grid;
+  gap: 5px;
+  justify-items: start;
+  font-size: 13px;
+}
+.idea-glass {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+/* ---- workbench ---- */
+.bench-done {
+  fill: #e3ebe2;
+}
+.bench-tick {
+  fill: none;
+  stroke: var(--ok);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.bench-stages {
+  display: grid;
+  gap: 6px;
+}
+.bench-stages button {
+  display: grid;
+  grid-template-columns: 66px minmax(0, 1fr) auto;
+  gap: 8px;
+  padding: 9px 10px;
+  text-align: left;
+}
+.bench-stages button.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+.bench-stages progress {
+  width: 100%;
+  height: 8px;
+  accent-color: var(--ok);
+}
+.bench-group {
+  margin-bottom: 12px;
+}
+.bench-group > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 5px;
+}
+.bench-group button {
+  min-width: 36px;
+  min-height: 34px;
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- fingers and small screens ---- */
+/* the start guide goes once something is drawn, so it mustn't stop anyone drawing */
+.empty-guide {
+  pointer-events: none;
+}
+.empty-guide button {
+  pointer-events: auto;
+}
+.touch-bar {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  pointer-events: none;
+}
+.touch-bar button {
+  pointer-events: auto;
+  min-height: 42px;
+  padding: 0 14px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
+}
+.panel-toggle {
+  display: none;
+}
+@media (pointer: coarse) {
+  button:not(.link),
+  select,
+  input:not([type='checkbox'], [type='radio'], [type='range']) {
+    min-height: 38px;
+  }
+  /* any smaller and iPads zoom the page in when it is tapped */
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+  }
+  input[type='checkbox'],
+  input[type='radio'] {
+    width: 20px;
+    height: 20px;
+  }
+  .toolbar button {
+    width: 42px;
+    height: 42px;
+  }
+}
+@media (max-width: 1390px) {
+  .palette-btn > span,
+  .palette-btn kbd,
+  .brand > span,
+  .step-num {
+    display: none;
+  }
+}
+@media (max-width: 1000px) {
+  .topbar {
+    flex-wrap: wrap;
+    gap: 6px 8px;
+    padding: 6px 8px;
+  }
+  .modes {
+    order: 5;
+    width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .modes button {
+    flex: 1 0 auto;
+    justify-content: center;
+    padding: 6px 10px;
+  }
+  .project-name {
+    flex: 1 1 60px;
+    min-width: 0;
+    width: 60px;
+  }
+  .toolbar {
+    overflow-y: auto;
+    flex-shrink: 0;
+    scrollbar-width: none;
+  }
+  .toolbar button {
+    flex-shrink: 0;
+  }
+  .workspace {
+    position: relative;
+  }
+  .panel-closed .side-panel {
+    display: none;
+  }
+  .panel-toggle {
+    display: inline-flex;
+    position: absolute;
+    right: 8px;
+    top: 8px;
+    z-index: 5;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
+  }
+  .workspace:not(.panel-closed) .panel-toggle {
+    right: 308px;
+  }
+  .canvas-hint {
+    left: 8px;
+    transform: none;
+    width: max-content;
+    max-width: calc(100% - 140px);
+  }
+  .canvas-status {
+    display: none;
+  }
+}
+@media (max-width: 760px) {
+  .workspace {
+    flex-direction: column;
+  }
+  .toolbar {
+    flex-direction: row;
+    width: 100%;
+    height: auto;
+    padding: 4px 6px;
+    overflow: auto hidden;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .workspace > .side-panel {
+    width: 100%;
+    height: 44%;
+    flex-shrink: 0;
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+  .panel-toggle,
+  .workspace:not(.panel-closed) .panel-toggle {
+    position: static;
+    order: 1;
+    justify-content: center;
+    border-radius: 0;
+    border-width: 1px 0 0;
+    box-shadow: none;
+  }
+  .workspace > .side-panel {
+    order: 2;
+  }
+  .canvas-hint {
+    max-width: calc(100% - 16px);
+  }
+  /* just the start of it, low down, so most of the panel is free to draw on */
+  .empty-guide {
+    left: 50%;
+    top: auto;
+    bottom: 48px;
+    width: calc(100% - 24px);
+  }
+  .empty-guide li:nth-child(3),
+  .empty-guide kbd,
+  .empty-guide .hint,
+  .tl-empty {
+    display: none;
+  }
+  .modal {
+    max-height: calc(100dvh - 16px);
+  }
+}
+@media (max-height: 500px) {
+  .timeline {
+    display: none;
+  }
 }

@@ -53,7 +53,7 @@ export function ObjectView() {
   const metal = useMemo(() => (showSolder ? { color: solder, ...plan } : undefined), [showSolder, solder, plan])
   const vp = useMemo(() => {
     const lib = new Map(library.map((g) => [g.id, g]))
-    return viewPieces(pieces, (id) => lib.get(assigned.get(id)?.glassId ?? '')?.color ?? null, plan.wider)
+    return viewPieces(pieces, (id) => assigned.get(id)?.ready?.color ?? lib.get(assigned.get(id)?.glassId ?? '')?.color ?? null, plan.wider)
   }, [pieces, assigned, library, plan])
 
   // play: lay it flat, then fold it up

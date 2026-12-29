@@ -2,7 +2,8 @@ import { Section } from './Section'
 import { useSectionPrint } from './SectionPrint'
 import { inTurn, sectionPrint, type SectionPrint } from '../print/sections'
 import { NextStep } from './NextStep'
-import { reverseCutting, reverseDrawing, sayReversed } from '../print/reversed'
+import { needsGlass } from '../model/glass'
+import { reverseCutting, reverseDrawing, sayReversed, withoutBought } from '../print/reversed'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   assemblyPages,
@@ -158,15 +159,15 @@ export function PrintMode() {
   const plan = useMemo(() => seamPlan(pieces, assigned, project.seams), [pieces, assigned, project.seams])
   const small = useMemo(() => inSmallTape(pieces, assigned, project.seams), [pieces, assigned, project.seams])
   const whole: PrintSource = useMemo(
-    () => ({ width: project.width, height: project.height, outline: project.shape && project.shape.kind !== 'rect' ? panelOf(project.width, project.height, project.shape).lines : undefined, lines: [...panelOf(project.width, project.height, project.shape).folds, ...project.lines], pieces, cutting, assigned, library, leadWidth: plan.width, wider: plan.wider, smallTape: project.seams.smallTape && small.length ? { width: project.seams.smallTape, edge: edgeShape(project.seams.smallEdge)?.name, ids: new Set(small.map((p) => p.id)) } : undefined, seamTags: project.shape?.object && seamLetters ? seamTags(project.shape.object, 0.3) : undefined }),
-    [project.width, project.height, project.shape, project.lines, project.seams, plan, small, pieces, cutting, assigned, library, seamLetters],
+    () => ({ width: project.width, height: project.height, outline: project.shape && project.shape.kind !== 'rect' ? panelOf(project.width, project.height, project.shape).lines : undefined, lines: [...panelOf(project.width, project.height, project.shape).folds, ...project.lines], pieces, cutting, assigned, library, leadWidth: plan.width, wider: plan.wider, smallTape: project.seams.smallTape && small.length ? { width: project.seams.smallTape, edge: edgeShape(project.seams.smallEdge)?.name, ids: new Set(small.map((p) => p.id)) } : undefined, seamTags: project.shape?.object && seamLetters ? seamTags(project.shape.object, 0.3) : undefined, paint: project.paint }),
+    [project.width, project.height, project.shape, project.lines, project.paint, project.seams, plan, small, pieces, cutting, assigned, library, seamLetters],
   )
   const parts = useSectionPrint(whole)
   const src = parts.src
   const o = useMemo(() => ({ tint, glassNames, grain }), [tint, glassNames, grain])
   const pattern: Drawing = useMemo(() => ((d) => (backPattern ? reverseDrawing(d) : d))(parts.mark(patternDrawing(src, o))), [parts, src, o, backPattern])
   // the sources the templates are cut from: each section's, or the whole panel's
-  const cutFrom = useMemo(() => (parts.sections?.map((s) => s.src) ?? [src]).map((s) => (backTemplates ? reverseCutting(s) : s)), [parts, src, backTemplates])
+  const cutFrom = useMemo(() => (parts.sections?.map((s) => s.src) ?? [src]).map(withoutBought).map((s) => (backTemplates ? reverseCutting(s) : s)), [parts, src, backTemplates])
   const cutSrc = parts.sections && parts.sections.length !== 1 ? undefined : cutFrom[0]
   const drawings = useMemo(() => parts.sections?.map((s) => patternDrawing(s.src, o)) ?? [pattern], [parts, pattern, o])
   const oneSheet = drawings.every(fitsOneSheet)
@@ -249,7 +250,8 @@ export function PrintMode() {
   }
   const svgPattern = () => download(`${safeName(project.name + parts.suffix)}-pattern.svg`, new Blob([toSvg(pattern, { background: true })], { type: 'image/svg+xml' }))
   const svgTemplates = () => {
-    const whole = cutSrc ?? (backTemplates ? reverseCutting(src) : src)
+    const plain = withoutBought(src)
+    const whole = cutSrc ?? (backTemplates ? reverseCutting(plain) : plain)
     const tp = templatePages(whole, o, templateSpec, cuttings[0] === whole.cutting ? packed?.[0] : undefined)
     const gap = 0.5
     const h = tp.reduce((t, p) => t + p.height, 0) + gap * Math.max(0, tp.length - 1)
@@ -269,7 +271,7 @@ export function PrintMode() {
   const sheetSize = `${fmtIn(sheet.width, 4)} × ${fmtIn(sheet.height, 4)}`
   const warnings: string[] = []
   if (gaps.length || dangling.length) warnings.push('The design has gaps or loose lines; fix them in Draw so every piece is closed.')
-  const unassigned = pieces.filter((p) => !assigned.get(p.id)?.glassId).length
+  const unassigned = pieces.filter((p) => needsGlass(assigned.get(p.id))).length
   if (unassigned) warnings.push(`${unassigned} piece${unassigned === 1 ? ' has' : 's have'} no glass, so their labels show only the number.`)
   const collapsed = cutting.filter((c) => c.collapsed).length
   if (collapsed) warnings.push(`${collapsed} piece${collapsed === 1 ? ' is' : 's are'} too small to cut after the seam allowance and are left off the templates.`)

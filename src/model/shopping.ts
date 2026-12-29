@@ -1,4 +1,5 @@
 import type { GlassPlan } from '../geometry/nesting'
+import type { BoughtCount } from './bought'
 import { TYPE_LABEL } from './glass'
 import type { GlassSheet } from './types'
 import { formatFraction } from './units'
@@ -117,7 +118,7 @@ function cell(v: string | number | undefined): string {
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
 }
 
-export function shoppingCsv(list: ShoppingList): string {
+export function shoppingCsv(list: ShoppingList, bought: BoughtCount[] = []): string {
   const head = ['Glass', 'Type', 'Sheet width (in)', 'Sheet height (in)', 'Pieces', 'Sheets needed', 'Sheets you have', 'Sheets to buy', 'Of those, spare', 'Price per sheet', 'Cost', 'Note']
   const rows = list.rows.map((r) => [
     r.name,
@@ -134,16 +135,17 @@ export function shoppingCsv(list: ShoppingList): string {
     rowNote(r),
   ])
   const total = ['Total', '', undefined, undefined, undefined, undefined, undefined, list.buy, undefined, undefined, list.total || !list.unpriced ? money(list.total) : undefined, list.unpriced ? `${list.unpriced} without a price` : '']
-  return [head, ...rows, total].map((r) => r.map(cell).join(',')).join('\r\n') + '\r\n'
+  const ready = bought.map((b) => [b.name, 'Bought piece', undefined, undefined, b.count, undefined, undefined, undefined, undefined, undefined, undefined, `Colour ${b.color}`])
+  return [head, ...rows, ...ready, total].map((r) => r.map(cell).join(',')).join('\r\n') + '\r\n'
 }
 
 /** Plain text to paste into a message: only what there is to buy. */
-export function shoppingText(list: ShoppingList, project: string): string {
+export function shoppingText(list: ShoppingList, project: string, bought: BoughtCount[] = []): string {
   const lines = list.rows
     .filter((r) => r.buy > 0)
     .map((r) => `${r.buy} × ${r.name}, ${sizeText(r.size)} in${r.cost === undefined ? '' : ` @ ${money(r.price!)} = ${money(r.cost)}`}${r.spare ? ` (${r.spare} spare)` : ''}`)
   if (!lines.length) lines.push('Nothing to buy: you have enough glass.')
   const left = list.rows.filter((r) => r.tooBig || r.stuck).map((r) => `Not counted: ${r.name}, ${r.tooBig + r.stuck} piece${r.tooBig + r.stuck === 1 ? '' : 's'} too big`)
   const total = list.total > 0 ? [`Total: ${money(list.total)}${list.unpriced ? ` (${list.unpriced} without a price)` : ''}`] : []
-  return [`Glass for ${project}`, ...lines, ...left, ...total].join('\n')
+  return [`Glass for ${project}`, ...lines, ...bought.map((b) => `${b.count} × ${b.name}`), ...left, ...total].join('\n')
 }

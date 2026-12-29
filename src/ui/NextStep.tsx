@@ -11,7 +11,8 @@ const NEXT_TEXT: Record<Mode, string> = {
   check: 'Set seams',
   seams: 'Lay out on your sheets',
   layout: 'Print the pattern',
-  print: '',
+  print: 'Build it',
+  build: '',
 }
 
 /** What's left in this step, and a button on to the next one. Sits at the bottom of each side panel. */
@@ -33,10 +34,11 @@ export function NextStep({ mode }: { mode: Mode }) {
   } else if (mode === 'check') {
     return <CheckNext next={next} />
   }
-  if (mode === 'print')
+  if (mode === 'print') note = 'That’s the whole pattern. Print it at 100% and check the 1 in square.'
+  if (mode === 'build')
     return (
       <div className="next-step ok">
-        <p>That’s the whole pattern. Print it at 100%, check the 1 in square, and happy cutting.</p>
+        <p>Ticks are saved with the project, so you can stop and come back.</p>
         <div className="next-step-row">
           <button className="link" onClick={() => set({ mode: STEP_ORDER[i - 1], selectedPiece: null })}>
             ← {STEP_LABELS[STEP_ORDER[i - 1]]}

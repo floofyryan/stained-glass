@@ -1,5 +1,7 @@
 import { isCurve, quadToCubic, splitLine } from '../geometry/bezier'
-import { disconnect, endsToFree, networkOf, sharedJoint, twinsOf, type Network, type Twin } from '../geometry/joints'
+import { ownPieces, disconnect, endsToFree, networkOf, sharedJoint, twinsOf, type Network, type Twin } from '../geometry/joints'
+import { wholly } from '../geometry/paint'
+import { detect } from './analysis'
 import { panelOf } from '../geometry/outline'
 import { symmetryMaps } from '../geometry/slivers'
 import { applyAffine } from '../geometry/shapes'
@@ -29,7 +31,17 @@ export function twinsNow(ids: string[], net = networkIn(useStore.getState().proj
 /** Delete lines, and with symmetry on their matching lines. */
 export function deleteMatching(all: string[]) {
   const ids = unlocked(all)
-  useStore.getState().deleteLines([...new Set([...ids, ...twinsNow(ids).map((t) => t.id)])])
+  const gone = new Set([...ids, ...twinsNow(ids).map((t) => t.id)])
+  const { project: p, update, set } = useStore.getState()
+  if (!gone.size) return
+  // painted details on a shape that goes, go too
+  const own = p.paint ? ownPieces(detect(p.width, p.height, p.lines, p.shape).pieces, p.lines, gone) : []
+  update((q) => {
+    const { paint, ...rest } = q
+    const kept = paint?.filter((s) => !wholly(s, own))
+    return { ...rest, ...(kept?.length ? { paint: kept } : {}), lines: q.lines.filter((l) => !gone.has(l.id)) }
+  })
+  set({ selection: [] })
 }
 
 /** Split a line in half, and its matching lines too. */

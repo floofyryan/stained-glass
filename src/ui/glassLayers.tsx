@@ -1,6 +1,7 @@
 import { outlinePath, panelOf } from '../geometry/outline'
 import { lineToSvgPath } from '../geometry/bezier'
-import { shapeToSvgPath } from '../geometry/polygon'
+import { offsetPolygon } from '../geometry/offset'
+import { ensureOrientation, shapeToSvgPath } from '../geometry/polygon'
 import { useId, useMemo, type ReactNode } from 'react'
 import { averageWidth, narrowestWidth, shapedRings, tapeEdge } from '../geometry/tapeEdge'
 import { inSmallTape, seamPlan, seamWidth } from '../geometry/seams'
@@ -162,6 +163,31 @@ function PhotoPatterns({ library }: { library: GlassSheet[] }) {
   )
 }
 
+/** The cut edges of bevels and the shine on jewels. */
+function Bought() {
+  const { pieces, assigned } = usePieces()
+  return (
+    <g className="bought" style={{ pointerEvents: 'none' }}>
+      {pieces.map((p) => {
+        const r = assigned.get(p.id)?.ready
+        if (!r) return null
+        const size = Math.sqrt(p.area)
+        if (r.kind === 'nugget') return <ellipse key={p.id} cx={p.label.x - size * 0.16} cy={p.label.y - size * 0.18} rx={size * 0.16} ry={size * 0.1} fill="#fff" opacity={0.6} />
+        const outer = ensureOrientation(p.outer, true)
+        const inner = offsetPolygon(outer, Math.min(0.5, size * 0.2))
+        if (!inner) return null
+        return (
+          <g key={p.id}>
+            <path d={shapeToSvgPath(outer, [inner])} fillRule="evenodd" fill="#1b3a4a" opacity={0.13} />
+            <path d={shapeToSvgPath(inner)} strokeWidth={0.025} />
+            {inner.length === outer.length && inner.length < 9 && <path d={inner.map((q, i) => `M${q.x} ${q.y}L${outer[i].x} ${outer[i].y}`).join('')} strokeWidth={0.025} />}
+          </g>
+        )
+      })}
+    </g>
+  )
+}
+
 export function GlassFills({ highlight, dimUnassigned }: { highlight?: string | null; dimUnassigned?: boolean }) {
   const { pieces, assigned } = usePieces()
   const library = useStore((s) => s.library)
@@ -208,18 +234,20 @@ export function GlassFills({ highlight, dimUnassigned }: { highlight?: string | 
         <g filter="url(#lit-tex)">
           {pieces.map((p) => {
             const g = glassOf(p)
-            const fill = g ? (g.photo ? `url(#photo-${g.id})` : litColor(g).fill) : '#e9e6df'
+            const fill = assigned.get(p.id)?.ready?.color ?? (g ? (g.photo ? `url(#photo-${g.id})` : litColor(g).fill) : '#e9e6df')
             return <path key={p.id} d={shapeToSvgPath(p.outer, p.holes)} fill={fill} fillRule="evenodd" />
           })}
         </g>
         <g filter="url(#bloom)" style={{ mixBlendMode: 'screen' }} opacity={0.55}>
           {pieces.map((p) => {
             const g = glassOf(p)
-            const c = g ? litColor(g) : { fill: '#ffffff', glow: 0.5 }
+            const own = assigned.get(p.id)?.ready
+            const c = own ? { fill: own.color, glow: 1 } : g ? litColor(g) : { fill: '#ffffff', glow: 0.5 }
             return <path key={p.id} d={shapeToSvgPath(p.outer, p.holes)} fill={c.fill} fillOpacity={c.glow} />
           })}
         </g>
         <rect x={0} y={0} width={W} height={H} fill="url(#backlight)" style={{ mixBlendMode: 'multiply' }} pointerEvents="none" />
+        <Bought />
         {solder ? <SolderLines lit /> : <LeadLines lit />}
         <TapePicks />
       </g>
@@ -233,17 +261,19 @@ export function GlassFills({ highlight, dimUnassigned }: { highlight?: string | 
       </defs>
       {pieces.map((p) => {
         const g = glassOf(p)
-        const fill = g ? (g.photo ? `url(#photo-${g.id})` : g.color) : 'url(#unassigned)'
+        const own = assigned.get(p.id)?.ready
+        const fill = own?.color ?? (g ? (g.photo ? `url(#photo-${g.id})` : g.color) : 'url(#unassigned)')
         return (
           <path
             key={p.id}
             d={shapeToSvgPath(p.outer, p.holes)}
             fill={fill}
             fillRule="evenodd"
-            opacity={dimUnassigned && !g ? 0.6 : 1}
+            opacity={dimUnassigned && !g && !own ? 0.6 : 1}
           />
         )
       })}
+      <Bought />
       {solder ? <SolderLines /> : <LeadLines />}
       {!solder && pieces.map((p) => {
         const g = glassOf(p)

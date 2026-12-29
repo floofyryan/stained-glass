@@ -2,7 +2,7 @@ import { outlinePath, panelOf } from '../geometry/outline'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { isCurve, lineToSvgPath, nearestOnLine, quadControlThrough, quadToCubic } from '../geometry/bezier'
 import { detectPieces, pieceAt, type Piece } from '../geometry/regions'
-import { bendTwins, carryGlass, changeOf, dragAlone, dragJoint, dragLines, endTowards, keepGlass, networkOf, reshapeLines, pullEnd, restingOn, twinsOf, type Network, type Twin } from '../geometry/joints'
+import { bendTwins, carryGlass, carryPaint, changeOf, dragAlone, dragJoint, dragLines, endTowards, keepGlass, networkOf, reshapeLines, pullEnd, restingOn, twinsOf, type Network, type Twin } from '../geometry/joints'
 import { symmetryMaps } from '../geometry/slivers'
 import { faceAt } from '../geometry/object3d'
 import { StructureHint, StructureLayer } from './StructureLayer'
@@ -22,6 +22,12 @@ import { ViewContext } from './viewContext'
 import { TypedPoint, type Typed } from './TypedPoint'
 import { angleOf, atAngle } from '../geometry/parallel'
 import { parseInches } from '../model/units'
+import { flushSync } from 'react-dom'
+import { strokePath } from '../geometry/paint'
+import { addStroke, eraseStroke } from '../store/paint'
+import { PaintLayer } from './layers'
+import { TouchBar } from './TouchBar'
+import { touchHint } from './touchHint'
 import { fillAt, fillPiece } from '../store/fill'
 
 type PenAnchor = { p: Pt; hIn: Pt; hOut: Pt }
@@ -40,10 +46,16 @@ type Drag =
   | { type: 'image'; id: string; start: Pt; orig: Pt; moved: boolean }
   | { type: 'image-resize'; id: string; anchor: Pt; aspect: number }
   | { type: 'shape'; start: Pt; alt: boolean; shift: boolean }
+  | { type: 'paint'; erase: boolean; pts: Pt[] }
+  /** a finger or stylus drawing a line in one go: letting go places the end */
+  | { type: 'draw'; start: Pt; fresh: boolean; moved: boolean }
   | null
 
-const SNAP_PX = 10
-const HIT_PX = 7
+/** The parts of a pointer event that the tools use. */
+type Press = { clientX: number; clientY: number; button: number; shiftKey: boolean; altKey: boolean }
+
+/** how far a finger has to go before it is a drag, not a tap */
+const TAP_PX = 8
 
 export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPieceClick?: (pieceId: string | null, p: Pt, mods: { shift: boolean }) => void }) {
   const wrapRef = useRef<HTMLDivElement>(null)
@@ -69,6 +81,15 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
   const [dropping, setDropping] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
   const drag = useRef<Drag>(null)
+  const [painting, setPainting] = useState<Pt[] | null>(null)
+  /** fingers on the glass; a second one turns whatever is going on into a pinch */
+  const fingers = useRef(new Map<number, Pt>())
+  const waiting = useRef<Press | null>(null)
+  const pinch = useRef<{ d: number; mid: Pt; zoom: number; pan: Pt } | null>(null)
+  const spent = useRef(false)
+  const lastPress = useRef<Press | null>(null)
+  /** once a stylus has been used, a finger (or the side of a hand) doesn't draw */
+  const [palm, setPalm] = useState(false)
   /** where the pointer is right now, for pasting */
   const pointer = useRef<Pt | null>(null)
 
@@ -82,6 +103,11 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
   const symmetry = useStore((s) => s.symmetry)
   const shape = useStore((s) => s.shape)
   const selectedTrace = useStore((s) => s.selectedTrace)
+  const brush = useStore((s) => s.brush)
+  const pointerKind = useStore((s) => s.pointerKind)
+  const reach = pointerKind === 'touch' ? 2.2 : pointerKind === 'pen' ? 1.4 : 1
+  const SNAP_PX = 10 * reach
+  const HIT_PX = 7 * reach
   const { update, checkpoint, set, addLines } = useStore.getState()
   const { pieces } = usePieces()
 
@@ -210,6 +236,7 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
     setShapeEnd(null)
     setTyped(null)
     setMeasured(null)
+    useStore.getState().set({ held: { shift: false, alt: false } })
   }, [tool, mode])
 
   // copied lines go to the system clipboard too, so they can be pasted in another tab
@@ -371,10 +398,24 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
     else setDraft(closes ? null : { kind: 'line', p0: s.p })
   }
 
+  /** Commit the segment ending at the anchor just placed. */
+  const finishPenPoint = (snapKind: SnapResult['kind'], closing: boolean) => {
+    if (pen.length < 2) return
+    const a = pen[pen.length - 2]
+    const b = pen[pen.length - 1]
+    if (dist(a.p, b.p) < 0.02) {
+      setPen(pen.slice(0, -1))
+      return
+    }
+    const straight = dist(a.hOut, a.p) < 1e-9 && dist(b.hIn, b.p) < 1e-9
+    addLines([straight ? { id: newLineId(), p0: a.p, p1: b.p } : { id: newLineId(), p0: a.p, c1: a.hOut, c2: b.hIn, p1: b.p }])
+    const ends = closing || snapKind === 'end' || snapKind === 'line' || snapKind === 'border'
+    setPen(ends ? [] : [b])
+  }
+
   // ---- pointer handling ----------------------------------------------------
-  const onPointerDown = (e: React.PointerEvent) => {
+  const press = (e: Press) => {
     const p = toWorld(e)
-    svgRef.current!.setPointerCapture(e.pointerId)
     if (e.button === 1 || spaceDown || tool === 'pan' || (e.button === 0 && !drawing && e.altKey)) {
       drag.current = { type: 'pan', start: { x: e.clientX, y: e.clientY }, pan }
       return
@@ -409,6 +450,15 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
       const s = doSnap(p)
       drag.current = { type: 'shape', start: s.p, alt: e.altKey, shift: e.shiftKey }
       setShapeEnd(s.p)
+      return
+    }
+    if (tool === 'paint') {
+      const erase = brush.erase || e.button === 5
+      drag.current = { type: 'paint', erase, pts: [p] }
+      if (erase) {
+        checkpoint({ label: 'Erased painted details', kind: 'delete' })
+        eraseStroke(p, HIT_PX * px)
+      } else setPainting([p])
       return
     }
     if (tool === 'measure') {
@@ -561,7 +611,7 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
     }
   }
 
-  const onPointerMove = (e: React.PointerEvent) => {
+  const move = (e: Press) => {
     const p = toWorld(e)
     setCursor(p)
     pointer.current = p
@@ -576,6 +626,15 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
       setPan({ x: d.pan.x + e.clientX - d.start.x, y: d.pan.y + e.clientY - d.start.y })
       return
     }
+    if (d?.type === 'paint') {
+      if (d.erase) eraseStroke(p, HIT_PX * px)
+      else if (dist(p, d.pts[d.pts.length - 1]) > 1.5 * px) {
+        d.pts = e.shiftKey ? [d.pts[0], p] : [...d.pts, p]
+        setPainting(d.pts)
+      }
+      return
+    }
+    if (d?.type === 'draw' && dist({ x: e.clientX, y: e.clientY }, d.start) > TAP_PX) d.moved = true
     if (d?.type === 'image') {
       const delta = sub(p, d.start)
       d.moved = true
@@ -713,9 +772,15 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
     } else setSnap(null)
   }
 
-  const onPointerUp = () => {
+  const release = () => {
     const d = drag.current
     drag.current = null
+    if (d?.type === 'paint') {
+      if (!d.erase) addStroke(d.pts, brush.width, px)
+      setPainting(null)
+      useStore.getState().commitPending()
+      return
+    }
     if (d?.type === 'pen') {
       finishPenPoint(d.snapKind, d.closing)
       setSnap(null)
@@ -744,26 +809,164 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
       update((pr) => {
         const now = detectPieces(W, H, panel.folds.length ? [...panel.folds, ...pr.lines] : pr.lines, panel.rect ? {} : { outline: panel.lines })
         const [before, after] = [{ pieces: d.pieces, lines: d.net.lines }, { pieces: now.pieces, lines: pr.lines }]
-        return { ...pr, assignments: d.type === 'endpoint' ? keepGlass(pr.assignments, before, after) : carryGlass(pr.assignments, before, after, changeOf(d.ids, d.m, d.twins)) }
+        return { ...pr, assignments: d.type === 'endpoint' ? keepGlass(pr.assignments, before, after) : carryGlass(pr.assignments, before, after, changeOf(d.ids, d.m, d.twins)), ...(pr.paint && d.type !== 'endpoint' ? { paint: carryPaint(pr.paint, before, changeOf(d.ids, d.m, d.twins)) } : {}) }
       }, false)
     // a drag becomes one timeline step (one that changed nothing is dropped)
     useStore.getState().commitPending()
     setSnap(null)
   }
 
-  /** Commit the segment ending at the anchor just placed. */
-  const finishPenPoint = (snapKind: SnapResult['kind'], closing: boolean) => {
-    if (pen.length < 2) return
-    const a = pen[pen.length - 2]
-    const b = pen[pen.length - 1]
-    if (dist(a.p, b.p) < 0.02) {
-      setPen(pen.slice(0, -1))
+  /** Drop whatever is under way, putting back anything it moved. */
+  const cancel = () => {
+    const d = drag.current
+    drag.current = null
+    if (d?.type === 'draw' && d.fresh) {
+      setDraft(null)
+      setMeasured(null)
+    }
+    if (d?.type === 'pen') setPen(pen.slice(0, -1))
+    if (d) useStore.getState().cancelPending()
+    setPainting(null)
+    setShapeEnd(null)
+    setBox(null)
+    setReadout(null)
+    setSnap(null)
+  }
+
+  // A finger's press waits until it is plainly a tap or a drag, so that a second
+  // finger can still make it a pinch. The handlers are reached through a ref
+  // because one touch event can run several, each needing what the last one set.
+  const on = useRef({ press, move, release, cancel })
+  useLayoutEffect(() => {
+    on.current = { press, move, release, cancel }
+  })
+  const run = (f: () => void) => flushSync(f)
+
+  const halfDrawn = tool === 'measure' ? !!measured && !measured.b : !!draft
+  /** Start with a finger or stylus. Lines are drawn by dragging, and the end goes down on letting go. */
+  const begin = (e: Press) => {
+    const at = { x: e.clientX, y: e.clientY }
+    if (drawing && e.button === 0 && !spaceDown && (tool === 'line' || tool === 'curve' || tool === 'measure')) {
+      const fresh = !halfDrawn
+      if (fresh) run(() => on.current.press(e))
+      else run(() => on.current.move(e))
+      drag.current = { type: 'draw', start: at, fresh, moved: false }
+    } else run(() => on.current.press(e))
+  }
+  const finish = () => {
+    const d = drag.current
+    if (d?.type !== 'draw') return run(() => on.current.release())
+    drag.current = null
+    if (d.moved || !d.fresh) run(() => on.current.press(lastPress.current!))
+    // a line drawn in one go stands alone; tapped ends carry on from each other
+    if (d.moved && (tool === 'line' || draft?.p1)) setDraft(null)
+    setSnap(null)
+  }
+
+  const pressOf = (e: React.PointerEvent): Press => {
+    const { held } = useStore.getState()
+    return { clientX: e.clientX, clientY: e.clientY, button: e.button, shiftKey: e.shiftKey || held.shift, altKey: e.altKey || held.alt }
+  }
+  const screenPoint = (e: { clientX: number; clientY: number }): Pt => {
+    const r = svgRef.current!.getBoundingClientRect()
+    return { x: e.clientX - r.left, y: e.clientY - r.top }
+  }
+  const startPinch = () => {
+    const [a, b] = [...fingers.current.values()]
+    pinch.current = { d: Math.max(20, dist(a, b)), mid: scale(add(a, b), 0.5), zoom, pan }
+    waiting.current = null
+    run(() => on.current.cancel())
+  }
+
+  const onPointerDown = (e: React.PointerEvent) => {
+    svgRef.current!.setPointerCapture(e.pointerId)
+    const kind = e.pointerType === 'touch' ? 'touch' : e.pointerType === 'pen' ? 'pen' : 'mouse'
+    const ev = pressOf(e)
+    lastPress.current = ev
+    if (kind === 'touch') {
+      // a hand resting on the glass while the stylus draws
+      if (drag.current && !fingers.current.size) return
+      fingers.current.set(e.pointerId, screenPoint(e))
+      if (fingers.current.size === 2) return startPinch()
+      if (fingers.current.size > 2 || spent.current) return
+      if (pointerKind !== 'touch') run(() => set({ pointerKind: 'touch' }))
+      waiting.current = ev
       return
     }
-    const straight = dist(a.hOut, a.p) < 1e-9 && dist(b.hIn, b.p) < 1e-9
-    addLines([straight ? { id: newLineId(), p0: a.p, p1: b.p } : { id: newLineId(), p0: a.p, c1: a.hOut, c2: b.hIn, p1: b.p }])
-    const ends = closing || snapKind === 'end' || snapKind === 'line' || snapKind === 'border'
-    setPen(ends ? [] : [b])
+    if (kind === 'pen') {
+      fingers.current.clear()
+      waiting.current = null
+      pinch.current = null
+      if (drag.current) run(() => on.current.cancel())
+      if (!palm && drawing) setPalm(true)
+      if (pointerKind !== 'pen') run(() => set({ pointerKind: 'pen' }))
+      return begin(ev)
+    }
+    if (pointerKind !== 'mouse') run(() => set({ pointerKind: 'mouse' }))
+    on.current.press(ev)
+  }
+
+  const onPointerMove = (e: React.PointerEvent) => {
+    const ev = pressOf(e)
+    if (e.pointerType === 'touch') {
+      if (!fingers.current.has(e.pointerId)) return
+      fingers.current.set(e.pointerId, screenPoint(e))
+      const k = pinch.current
+      if (k) {
+        const [a, b] = [...fingers.current.values()]
+        if (!b) return
+        const mid = scale(add(a, b), 0.5)
+        const nz = Math.max(2, Math.min(2000, (k.zoom * dist(a, b)) / k.d))
+        setZoom(nz)
+        setPan({ x: mid.x - ((k.mid.x - k.pan.x) / k.zoom) * nz, y: mid.y - ((k.mid.y - k.pan.y) / k.zoom) * nz })
+        return
+      }
+      if (spent.current) return
+      const w = waiting.current
+      if (w) {
+        if (dist({ x: w.clientX, y: w.clientY }, { x: e.clientX, y: e.clientY }) < TAP_PX) return
+        waiting.current = null
+        // where there is nothing to drag, one finger moves the view
+        if (!drawing || palm || tool === 'fill') drag.current = { type: 'pan', start: { x: w.clientX, y: w.clientY }, pan }
+        else begin(w)
+      }
+    }
+    lastPress.current = { ...ev, button: 0 }
+    on.current.move(ev)
+  }
+
+  const onPointerUp = (e: React.PointerEvent) => {
+    if (e.pointerType === 'mouse') return on.current.release()
+    if (e.pointerType === 'touch') {
+      if (!fingers.current.delete(e.pointerId)) return
+      if (pinch.current) {
+        pinch.current = null
+        // the finger still down has done its part
+        spent.current = fingers.current.size > 0
+        return
+      }
+      if (spent.current) {
+        spent.current = fingers.current.size > 0
+        return
+      }
+      const w = waiting.current
+      waiting.current = null
+      if (w) {
+        if (drawing && palm) return
+        begin(w)
+      }
+    }
+    if (drag.current) finish()
+    setCursor(null)
+    pointer.current = null
+  }
+
+  const onPointerCancel = (e: React.PointerEvent) => {
+    fingers.current.delete(e.pointerId)
+    pinch.current = null
+    waiting.current = null
+    spent.current = fingers.current.size > 0
+    if (drag.current) run(() => on.current.cancel())
   }
 
   // ---- render ----------------------------------------------------------------
@@ -772,7 +975,7 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
       ? 'grab'
       : !drawing
         ? 'pointer'
-        : tool === 'line' || tool === 'curve' || tool === 'pen' || tool === 'shape' || tool === 'measure'
+        : tool === 'line' || tool === 'curve' || tool === 'pen' || tool === 'shape' || tool === 'measure' || tool === 'paint'
           ? 'crosshair'
           : tool === 'image'
             ? 'move'
@@ -781,6 +984,7 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
             : 'default'
 
   let preview: ReactNode = null
+  if (painting) preview = <path className="paint" d={strokePath({ pts: painting })} strokeWidth={brush.width} />
   if (draft && (cursor || typedAt) && drawing) {
     const sp = typedAt ?? snap?.p ?? cursor!
     if (draft.kind === 'line') preview = <path className="draft" d={`M${draft.p0.x} ${draft.p0.y}L${sp.x} ${sp.y}`} />
@@ -864,7 +1068,7 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
   }
 
   const selected = project.lines.filter((l) => selection.includes(l.id))
-  const handleR = 5 * px
+  const handleR = (pointerKind === 'touch' ? 8 : 5) * px
 
   return (
     <div
@@ -900,6 +1104,7 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
+        onPointerCancel={onPointerCancel}
         onPointerLeave={() => {
           setCursor(null)
           pointer.current = null
@@ -943,6 +1148,7 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
             )}
             {grid.length > 0 && <g className="grid">{grid}</g>}
             {children}
+            {!!project.paint?.length && <PaintLayer paint={project.paint} />}
             {project.shape?.object && <ObjectNetLayer object={project.shape.object} px={px} />}
             {drawing && (
               <>
@@ -1036,7 +1242,22 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
           {said}
         </div>
       )}
-      {drawing && tool === 'select' && (selection.length > 0 || box) && (
+      {drawing && pointerKind !== 'mouse' && (
+        <>
+          <div className="canvas-hint">{touchHint(tool)}</div>
+          <TouchBar
+            busy={!!draft || pen.length > 0 || (!!measured && !measured.b)}
+            onDone={() => {
+              setDraft(null)
+              setPen([])
+              setMeasured(null)
+            }}
+            palm={palm}
+            onFingers={() => setPalm(false)}
+          />
+        </>
+      )}
+      {drawing && pointerKind === 'mouse' && tool === 'select' && (selection.length > 0 || box) && (
         <div className="canvas-hint">
           {box
             ? 'Drag right to select lines wholly inside the box, or left to select every line it touches'
@@ -1045,9 +1266,13 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
               : `Drag to move${symOn ? ', matching lines too' : ''} · Alt-drag to pull it free · U to disconnect · arrow keys nudge`}
         </div>
       )}
-      {drawing && (tool === 'line' || tool === 'curve' || tool === 'pen' || tool === 'shape' || tool === 'image' || tool === 'fill' || tool === 'measure') && (
+      {drawing && pointerKind === 'mouse' && (tool === 'paint' || tool === 'line' || tool === 'curve' || tool === 'pen' || tool === 'shape' || tool === 'image' || tool === 'fill' || tool === 'measure') && (
         <div className="canvas-hint">
-          {tool === 'measure'
+          {tool === 'paint'
+            ? brush.erase
+              ? 'Click or drag over a painted line to rub it out'
+              : 'Drag to paint a line · click for a dot · Shift = straight'
+            : tool === 'measure'
             ? measured && !measured.b
               ? 'Click the second point · Shift = 15° steps'
               : 'Click two points to measure between them · Esc to clear'

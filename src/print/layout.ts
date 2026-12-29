@@ -6,10 +6,11 @@
  */
 import { flattenLine } from '../geometry/bezier'
 import { bbox, distToPolyBoundary, minAreaRect, pointInShape, rotatedSize, type Poly } from '../geometry/polygon'
+import { paintOn, strokePoints } from '../geometry/paint'
 import { labelPoint, type Piece } from '../geometry/regions'
 import { widerBand, type CuttingPiece, type SeamPlan } from '../geometry/seams'
 import { fmtIn } from '../model/units'
-import type { GlassSheet, LeadLine, PieceAssignment } from '../model/types'
+import type { GlassSheet, LeadLine, PaintStroke, PieceAssignment } from '../model/types'
 import { grainAngleOf } from '../model/glass'
 import { finish, packSteps, turn, type PackPlacement, type PackRoom } from './pack'
 import type { Pt } from '../model/types'
@@ -243,6 +244,8 @@ export type PrintSource = {
   smallTape?: { width: number; edge?: string; ids: Set<string> }
   /** 3D objects: letters on the edges that solder together but are apart in the layout */
   seamTags?: { label: string; at: Pt }[]
+  /** painted details, drawn on the pattern and on the templates they cross */
+  paint?: PaintStroke[]
 }
 
 export type DrawOptions = { tint: boolean; glassNames: boolean; grain: boolean }
@@ -276,6 +279,11 @@ const lighten = (hex: string, t: number) => {
   return '#' + c.map((x) => x.toString(16).padStart(2, '0')).join('')
 }
 
+/** Painted details are grey, so nobody takes them for lead. */
+const PAINT = '#8a8a8a'
+const paintPrims = (pts: Pt[], width: number): Prim[] =>
+  pts.length === 1 ? [{ kind: 'circle', x: pts[0].x, y: pts[0].y, r: width / 2, fill: PAINT }] : [{ kind: 'poly', pts, closed: false, stroke: PAINT, width }]
+
 /** Full-size pattern: lead lines at their real width, numbers and glass names. */
 export function patternDrawing(src: PrintSource, o: DrawOptions): Drawing {
   const lib = new Map(src.library.map((g) => [g.id, g]))
@@ -307,6 +315,7 @@ export function patternDrawing(src: PrintSource, o: DrawOptions): Drawing {
     for (const p of src.pieces)
       if (wider.ids.has(p.id)) for (const ring of widerBand(p, wider.width)) prims.push({ kind: 'poly', pts: ring, closed: true, stroke: INK, width: wider.width / 2 })
   for (const p of src.pieces) prims.push(...pieceLabels(p.outer, p.holes, p.number, lib.get(src.assigned.get(p.id)?.glassId ?? ''), src.assigned.get(p.id), o, p.label))
+  prims.push(...(src.paint ?? []).flatMap((s) => paintPrims(strokePoints(s), s.width)))
   for (const t of src.seamTags ?? []) {
     prims.push({ kind: 'circle', x: t.at.x, y: t.at.y, r: 0.13, stroke: INK, width: 0.012, fill: '#ffffff' })
     prims.push({ kind: 'text', x: t.at.x, y: t.at.y + 0.05, size: t.label.length > 1 ? 0.1 : 0.14, text: t.label, anchor: 'middle', bold: true })
@@ -321,9 +330,10 @@ function pieceLabels(outer: Poly, holes: Poly[], number: number, g: GlassSheet |
   const size = Math.max(0.12, Math.min(0.28, span / 3.2))
   const out: Prim[] = [{ kind: 'text', x: lp.x, y: lp.y + size * 0.35, size, text: String(number), anchor: 'middle', bold: true }]
   let y = lp.y + size * 0.35
-  if (o.glassNames && g && span > 0.55) {
+  const name = a?.ready?.name ?? g?.name
+  if (o.glassNames && name && span > 0.55) {
     y += size * 0.75
-    out.push({ kind: 'text', x: lp.x, y, size: size * 0.48, text: g.name, anchor: 'middle', color: '#333333' })
+    out.push({ kind: 'text', x: lp.x, y, size: size * 0.48, text: name, anchor: 'middle', color: '#333333' })
   }
   if (o.grain && g && g.grain !== 'none' && span > 0.6) out.push(...arrow({ x: lp.x, y: lp.y - size * 1.1 }, grainAngleOf(a, g), Math.min(0.7, span * 0.45), 0.012))
   return out
@@ -483,6 +493,7 @@ export function templateDrawings(src: PrintSource, o: DrawOptions, spec: PageSpe
     if (o.tint && g) prims.push({ kind: 'poly', pts: outer, closed: true, fill: lighten(g.color, 0.55) })
     prims.push({ kind: 'poly', pts: outer, closed: true, stroke: INK, width: 0.014 })
     for (const h of holes) prims.push({ kind: 'poly', pts: h, closed: true, stroke: INK, width: 0.014 })
+    for (const s of paintOn(src.paint ?? [], cut.outline, cut.holes)) prims.push(...paintPrims(s.pts.map(tf), s.width))
     const labels = templateLabels(outer, holes, number, g?.name, o.grain && g && g.grain !== 'none' ? grainAngleOf(a, g) + angle : undefined)
     if (src.smallTape?.ids.has(cut.pieceId)) left.taped.push(number)
     if (!labels.named) left.names.push(`${number} ${g!.name}`)

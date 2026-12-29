@@ -34,7 +34,15 @@ export type PieceAssignment = {
   grainAngle?: number
   /** wrapped in the second tape (`SeamSettings.smallTape`) */
   smallTape?: true
+  /** bought ready made, so nothing is cut for it */
+  ready?: ReadyPiece
 }
+
+/** A bevel, jewel or nugget. */
+export type ReadyPiece = { kind: 'bevel' | 'jewel' | 'nugget'; name: string; /** of the glass itself, sq in */ area: number; color: string }
+
+/** A line painted on the face of the glass. One point is a dot. */
+export type PaintStroke = { id: string; pts: Pt[]; width: number }
 
 export type SeamMethod = 'foil' | 'came'
 
@@ -135,6 +143,9 @@ export type PanelShape = {
   object?: Object3D
 }
 
+/** The last stage a piece has finished: 1 cut, 2 ground, 3 foiled or leaded, 4 soldered. */
+export type PieceProgress = { seed: Pt; stage: number; /** size of the finished piece when marked, to notice a redesign (sq in) */ area: number }
+
 /** A reinforcing bar fixed across the lead, drawn as a straight line. */
 export type Bar = { id: string; a: Pt; b: Pt }
 /** Where the panel divides into sections built on their own: it follows whole lead lines, so it moves with them. */
@@ -155,6 +166,10 @@ export type Project = {
   assignments: PieceAssignment[]
   /** ids of lines that can't be moved or deleted until unlocked */
   locked?: string[]
+  /** painted details, which print but don't divide the glass */
+  paint?: PaintStroke[]
+  /** how far each piece has got on the bench */
+  progress?: PieceProgress[]
   /** pictures to trace over, bottom first */
   traces?: TraceImage[]
   seams: SeamSettings

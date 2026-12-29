@@ -179,6 +179,18 @@ window that size needs building in sections with reinforcing bars.
     the missing copies.
   - **Shapes** (S): rectangles, ellipses, regular polygons and stars. Shift makes
     squares and circles; Alt draws from the centre.
+  - **Ready-drawn shapes** (S): leaf, tulip, daisy, rose, lotus, heart, butterfly,
+    bird, fish, dragonfly, fleur-de-lis, Celtic knot, sun, moon, fir tree,
+    mushroom and boat, to place, resize and turn beside your own saved shapes.
+  - **Letters & numbers** (S): type a name, date or house number and get block
+    capitals to cut. The middles of A and O are pieces of their own, no piece has
+    an inside corner, and lead can run out to the edges of the panel.
+  - **Bevels, jewels & nuggets** (S): bought glass in standard sizes or your own,
+    with the lead drawn to fit it. They get no template and use no sheet, and the
+    shopping list counts them. Check says if the space stops matching the glass.
+  - **Painted details** (D): thin lines for eyes, feathers and leaf veins. They
+    print in grey on the pattern and templates without dividing the glass, and
+    move with their piece. The 3D view doesn't show them.
   - **Symmetry**: mirror left/right, top/bottom, four ways, or repeat around the
     centre (with an optional kaleidoscope mirror). Every new line is copied, and
     lines drawn to the edge reach it in every copy.
@@ -206,6 +218,8 @@ window that size needs building in sections with reinforcing bars.
   can go on just the pieces you choose, by clicking them or by size; the printed
   templates say which pieces those are. With symmetry on, matching pieces change
   together. Either tape can have a straight, wavy, scalloped, zigzag or deckled edge.
+  *Colour ideas* shows several schemes from the glass you own side by side, and
+  says where there isn't enough of a colour.
 - **Check**: highlights the pieces that are hard to cut, and flags deep inside curves, thin necks, tiny pieces, sharp and inside
   corners, pieces with holes, curls, weak waists, long thin strips, small circles, complicated outlines, crowded joints,
   hinge lines and points, and pieces too big for any sheet you own,
@@ -257,7 +271,22 @@ window that size needs building in sections with reinforcing bars.
     pattern, including a roll.
   - **Reversed**: the pattern, the templates or both can print as mirror images with
     readable numbers, for tracing onto the back of textured glass.
+- **Build**: a checklist for the workbench. Tick pieces off as cut, ground, foiled
+  (or leaded) and soldered, on the pattern or by number, and see what is left for
+  each glass. A piece redrawn after it was ticked has to be made again.
 - **Projects** (top left): open, duplicate, delete, start from one of the
   samples, and export or import project files and full backups.
+
+## On a tablet or phone
+
+Draw with a finger or stylus: drag to draw a line, use two fingers to move and
+zoom, and use the buttons on the canvas for what Shift, Alt, Esc and Delete do on
+a keyboard. Once a stylus is used, fingers only move the view, so a resting hand
+draws nothing.
+
+To use it with no internet, put the built app (`npm run build`, then the `dist`
+folder) on any web host with an https address, open it once on the tablet, and add
+it to the home screen. After that it opens offline. Projects stay on the device
+they were made on: use Export backup to move them.
 
 See [PLAN.md](PLAN.md) for the data model and algorithms.

@@ -42,6 +42,8 @@ import { NO_BARS, type Edge } from '../geometry/structure'
 import { grainAngleOf, withLargestSizes } from '../model/glass'
 import type { Bar, SectionBreak, SectionName, CheckSettings, GlassSheet, LayoutSettings, LeadLine, PieceAssignment, SeamSettings } from '../model/types'
 import type { Piece } from '../geometry/regions'
+import { signedArea } from '../geometry/polygon'
+import { stillFits } from '../model/bought'
 
 const sectionsMemo = memoLast((w: number, h: number, shape: PanelShape | undefined, lines: LeadLine[], pieces: Piece[], breaks: SectionBreak[], names: SectionName[]) => findSections(panelOf(w, h, shape), lines, pieces, breaks, names))
 
@@ -80,10 +82,24 @@ const issuesMemo = memoLast(
   (pieces: Piece[], cutting: CuttingPiece[], assigned: Map<string, PieceAssignment>, library: GlassSheet[], settings: CheckSettings, layout: LayoutSettings): Issue[] =>
     checkPieces({ pieces, cutting, assigned, library: withLargestSizes(library), settings, layout, grainOf: grainFn(assigned, library) }),
 )
+/** Bought pieces aren't cut, so only their size matters: the space has to match what was bought. */
+const boughtMemo = memoLast((pieces: Piece[], cutting: CuttingPiece[], assigned: Map<string, PieceAssignment>) => {
+  const ready = (p: Piece) => assigned.get(p.id)?.ready
+  if (!pieces.some(ready)) return { pieces, cutting, issues: [] as Issue[] }
+  const cut = (_: unknown, i: number) => !ready(pieces[i])
+  const issues = pieces.flatMap((p, i): Issue[] => {
+    const r = ready(p)
+    const c = cutting[i]
+    if (!r || (c && !c.collapsed && !c.holes.length && stillFits(r, Math.abs(signedArea(c.outline))))) return []
+    return [{ id: `${p.id}-bought`, pieceId: p.id, number: p.number, kind: 'bought', severity: 'error', message: `This is a bought ${r.name}, but the space for it is now a different size. Undo the change, or place it again.`, at: p.label }]
+  })
+  return { pieces: pieces.filter(cut), cutting: cutting.filter(cut), issues }
+})
 const structureMemo = memoLast((w: number, h: number, lines: LeadLine[], graph: DetectResult['graph'], settings: CheckSettings, shape: PanelShape | undefined, bars: Bar[], cuts: Edge[]) => {
   const panel = panelOf(w, h, shape)
   return checkStructure(w, h, lines, graph, settings, panel.rect ? undefined : (p) => nearestOnEdge(panel, p).d < 0.02, { bars, cuts, lead: graph.edges.map(([u, v]) => [graph.verts[u], graph.verts[v]]) })
 })
+const withBought = memoLast((a: Issue[], b: Issue[]) => (a.length ? [...a, ...b] : b))
 const allMemo = memoLast((a: Issue[], b: Issue[]) => [...b, ...a])
 
 /** Hinge lines and points, after bars and section breaks. */
@@ -100,7 +116,8 @@ export function useIssues(): Issue[] {
   const settings = useStore((s) => s.project.checks)
   const layout = useStore((s) => s.project.layout)
   const structural = useStructureIssues()
-  return allMemo(issuesMemo(pieces, cutting, assigned, library, settings, layout), structural)
+  const own = boughtMemo(pieces, cutting, assigned)
+  return withBought(own.issues, allMemo(issuesMemo(own.pieces, own.cutting, assigned, library, settings, layout), structural))
 }
 
 import { familyOf, type GlassPlan, type NestPiece } from '../geometry/nesting'
@@ -133,6 +150,7 @@ export function glassGroups(pieces: Piece[], cutting: CuttingPiece[], assigned: 
   pieces.forEach((p, i) => {
     const a = assigned.get(p.id)
     const c = cutting[i]
+    if (a?.ready) return
     if (!a?.glassId) return void unassigned.push(p)
     const g = lib.get(a.glassId)
     if (!g) return void missingGlass.push(p)

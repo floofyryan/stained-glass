@@ -128,7 +128,7 @@ export function ModelMode() {
   const metal = useMemo(() => (showSolder ? { color: solder, ...plan } : undefined), [showSolder, solder, plan])
   const vp = useMemo(() => {
     const lib = new Map(library.map((g) => [g.id, g]))
-    return viewPieces(pieces, (id) => lib.get(assigned.get(id)?.glassId ?? '')?.color ?? null, plan.wider)
+    return viewPieces(pieces, (id) => assigned.get(id)?.ready?.color ?? lib.get(assigned.get(id)?.glassId ?? '')?.color ?? null, plan.wider)
   }, [pieces, assigned, library, plan])
 
   if (!object || !mesh) return <div className="model-empty">This project isn’t a 3D object.</div>
