@@ -7,7 +7,9 @@
  * timeline. Steps made by a feature with settings (panel shape, border, 3D object)
  * keep those settings so they can be edited later.
  */
-import type { LeadLine, PieceAssignment, Project } from '../model/types'
+import { carryStrokes, type CarryMode } from '../geometry/carry'
+import type { Feature } from '../features/types'
+import type { LeadLine, Mesh, PaintStroke, PieceAssignment, Project } from '../model/types'
 
 type ById<T> = { add: T[]; del: string[]; mod: T[] }
 /** Progress on the bench is a record of what was done, not part of the design, so no step holds it. */
@@ -33,7 +35,8 @@ export type Diff = {
 export type StepEdit =
   | { kind: 'shape'; shape: Project['shape'] | undefined }
   | { kind: 'border'; width: number; corners: 'square' | 'mitre'; design: 'fit' | 'clip' | 'keep'; pieces: number | null }
-  | { kind: 'object'; params: NonNullable<NonNullable<Project['shape']>['object']>['params'] }
+  | { kind: 'object'; params: NonNullable<NonNullable<Project['shape']>['object']>['params']; /** a whole new shape, not a change to the one before */ fresh?: boolean; carry?: CarryMode }
+  | { kind: 'feature'; feature: Feature }
 
 export type StepKind = 'line' | 'delete' | 'move' | 'glass' | 'shape' | 'border' | 'object' | 'fix' | 'import' | 'settings' | 'picture' | 'other'
 
@@ -43,6 +46,10 @@ export type Step = {
   kind: StepKind
   at: number
   edit?: StepEdit
+  /** why this step is being skipped */
+  problem?: string
+  /** a skipped corner-by-corner change: the shapes it was made between */
+  kept?: { before: Mesh; after: Mesh }
   diff: Diff
   /** the project after this step (kept up to date when earlier steps change) */
   after: Project
@@ -75,7 +82,9 @@ export function diffProjects(a: Project, b: Project): Diff {
   const keys = new Set([...Object.keys(a), ...Object.keys(b)] as (keyof Project)[])
   for (const k of keys) {
     if (SKIP.has(k)) continue
-    if (a[k] !== b[k] && JSON.stringify(a[k]) !== JSON.stringify(b[k])) fields[k] = b[k]
+    // a modelled shape is never changed in place, so a different one is a change (comparing them as text is slow)
+    if (k === 'shape' && a.shape?.object?.params.mesh !== b.shape?.object?.params.mesh) fields[k] = b[k]
+    else if (a[k] !== b[k] && JSON.stringify(a[k]) !== JSON.stringify(b[k])) fields[k] = b[k]
   }
   const lists: NonNullable<Diff['lists']> = {}
   for (const k of LISTS) {
@@ -125,14 +134,16 @@ export function rebase(steps: Step[], start: Project): Step[] {
 }
 
 /** Carry a step's geometry through a mapping (lines or seeds that can't be carried are left out). */
-export function mapDiff(d: Diff, line: (l: LeadLine) => LeadLine | null, point: (q: PieceAssignment['seed']) => PieceAssignment['seed'] | null): Diff {
-  const lines = (ls: LeadLine[]) => ls.map(line).filter((l): l is LeadLine => !!l)
+export function mapDiff(d: Diff, line: (l: LeadLine) => LeadLine[], point: (q: PieceAssignment['seed']) => PieceAssignment['seed'] | null): Diff {
+  const lines = (ls: LeadLine[]) => ls.flatMap(line)
   const seeds = (as: PieceAssignment[]) => as.flatMap((a) => {
     const s = point(a.seed)
     return s ? [{ ...a, seed: s }] : []
   })
+  const paint = d.lists?.paint as ById<PaintStroke> | undefined
   return {
     ...d,
+    ...(paint ? { lists: { ...d.lists, paint: { add: carryStrokes(paint.add, point), del: paint.del, mod: carryStrokes(paint.mod, point) } } } : {}),
     lines: { add: lines(d.lines.add), del: d.lines.del, mod: lines(d.lines.mod) },
     assignments: { add: seeds(d.assignments.add), del: d.assignments.del, mod: seeds(d.assignments.mod) },
   }

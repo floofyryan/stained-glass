@@ -26,6 +26,12 @@ const bars = [{ id: 'r', a: { x: 4, y: 0 }, b: { x: 4, y: 30 } }]
 const o = { tint: false, glassNames: true, grain: false }
 
 describe('printing by section', () => {
+  it('puts each hanger on the section it holds up', () => {
+    const [sky, low] = sections.map((s) => sectionSource({ ...whole, hangers: [{ x: 2, y: 0 }, { x: 22, y: 0 }] }, s, bars).src.hangers)
+    expect(sky).toEqual([{ x: 2, y: 0 }, { x: 22, y: 0 }])
+    expect(low).toEqual([])
+  })
+
   it('makes each section a full-size panel of its own with its own numbers', () => {
     const [sky, low] = sections.map((s) => sectionSource(whole, s, bars))
     expect([sky.src.width, sky.src.height, low.src.width, low.src.height]).toEqual([24, 12, 24, 18])

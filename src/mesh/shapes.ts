@@ -5,7 +5,7 @@
  * triangles.
  */
 import type { Mesh, MeshFace, Pt, V3 } from '../model/types'
-import { flatness, orientOutward, weld } from './mesh'
+import { flatness, lastFaceNo, orientOutward, weld } from './mesh'
 import { triangulate2D } from './ops'
 import { flatten2D, vmean } from './v3'
 
@@ -213,7 +213,7 @@ export function extrudeOutline(outline: Pt[], height: number, caps = { bottom: t
 
 /** Split any face that isn't flat into triangles. */
 export function triangulateBent(m: Mesh, tol = 1 / 32): Mesh {
-  let k = m.faces.reduce((a, f) => Math.max(a, Number(f.id.replace(/\D/g, '')) || 0), 0)
+  let k = lastFaceNo(m)
   const faces: MeshFace[] = []
   for (const f of m.faces) {
     const ps = f.loop.map((v) => m.verts[v])

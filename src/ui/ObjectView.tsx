@@ -6,7 +6,7 @@ import { fmtIn } from '../model/units'
 import { usePieces } from '../store/analysis'
 import { useStore } from '../store/store'
 import { Viewer3D, viewPieces, type ViewJump, type ViewName } from './Viewer3D'
-import { DesignToolbar, designKey, useDesignTool, type DesignMode } from './viewport/useDesignTool'
+import { designHint, DesignOptions, DesignToolbar, designKey, useDesignTool, type DesignMode } from './viewport/useDesignTool'
 
 const VIEW_BUTTONS: { name: ViewName; label: string; key: string }[] = [
   { name: 'front', label: 'Front', key: '1' },
@@ -112,6 +112,7 @@ export function ObjectView() {
         ))}
       </div>
       <DesignToolbar mode={mode} setMode={setMode} />
+      <DesignOptions mode={mode} />
       <div className="viewer-holder" ref={holder} onKeyDown={(e) => designKey(e, setMode)}>
       <Viewer3D
         object={object}
@@ -185,13 +186,7 @@ export function ObjectView() {
         </div>
       ) : (
         <p className="hint">
-          {mode === 'draw'
-            ? 'Drag on a face to draw lead, or click start and end · Shift for 15° · Esc to stop'
-            : mode === 'erase'
-              ? 'Click a lead line to remove it'
-              : mode === 'paint'
-                ? 'Pick a glass, then click pieces on the object'
-                : 'Drag to orbit · Shift-drag to pan · scroll to zoom · click a face to find it'}
+          {designHint(mode)}
         </p>
       )}
     </div>

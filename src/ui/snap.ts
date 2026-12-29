@@ -5,7 +5,7 @@ import { add, dist, segmentIntersection, sub } from '../geometry/vec'
 import type { LeadLine, Pt } from '../model/types'
 
 export type SnapKind = 'end' | 'cross' | 'mid' | 'line' | 'border' | 'centre' | 'align' | 'grid' | 'none'
-export type SnapResult = { p: Pt; kind: SnapKind; lineId?: string; /** what it caught on, to point out */ line?: LeadLine; /** what it is in line with */ guides?: [Pt, Pt][] }
+export type SnapResult = { p: Pt; kind: SnapKind; lineId?: string; /** what it caught on, to point out */ line?: LeadLine; /** what it is in line with */ guides?: [Pt, Pt][]; /** what to call it, if its kind doesn't say enough */ label?: string }
 
 /** What a snap is called on the canvas. */
 export const SNAP_NAME: Partial<Record<SnapKind, string>> = { end: 'Corner', cross: 'Crossing', mid: 'Middle', line: 'On the line', border: 'Panel edge', centre: 'Centre', align: 'In line' }
@@ -24,7 +24,7 @@ export type SnapOptions = {
   exclude?: Pt[]
   excludeLines?: Set<string>
   /** also catch where lines cross, their middles and the middle of the panel, and line up with these points */
-  fine?: { align: Pt[] }
+  fine?: { align: Pt[]; /** false: the middle of the sheet means nothing (an object laid flat) */ middle?: boolean }
 }
 
 export function snapPoint(p: Pt, o: SnapOptions): SnapResult {
@@ -97,7 +97,7 @@ export function snapPoint(p: Pt, o: SnapOptions): SnapResult {
     }
   }
   if (best) return best
-  if (o.fine) {
+  if (o.fine && o.fine.middle !== false) {
     const c = { x: o.width / 2, y: o.height / 2 }
     if (dist(c, p) <= o.radius * 0.9) return { p: c, kind: 'centre' }
   }
@@ -108,7 +108,7 @@ export function snapPoint(p: Pt, o: SnapOptions): SnapResult {
   }
   // 4. level with, or straight above or below, something else
   if (o.fine) {
-    const { by, guides } = lineUp({ minX: p.x, maxX: p.x, minY: p.y, maxY: p.y }, [...o.fine.align, { x: o.width / 2, y: o.height / 2 }], o.radius)
+    const { by, guides } = lineUp({ minX: p.x, maxX: p.x, minY: p.y, maxY: p.y }, [...o.fine.align, ...(o.fine.middle === false ? [] : [{ x: o.width / 2, y: o.height / 2 }])], o.radius)
     if (guides.length) return { p: add(p, by), kind: 'align', guides }
   }
   return { p, kind: 'none' }

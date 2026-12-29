@@ -7,8 +7,9 @@ import { defaultChecks, defaultLayout, defaultSeams, defaultStructure, uid } fro
 import { TAPE_RANGE } from '../geometry/seams'
 import { edgeShape } from '../geometry/tapeEdge'
 import type { TapeEdge } from './types'
+import { KINDS } from '../hardware/hardware'
 import { isHex } from './solder'
-import { BENCH_STEPS, GLASS_TYPES, type BenchStep, type Bar, type GlassSheet, type LeadLine, type Mesh, type MeshFace, type Modifier, type Object3D, type ObjectFace, type ObjectKind, type ObjectParams, type PanelShape, type PathSeg, type V3, type PaintStroke, type PieceAssignment, type PieceProgress, type Project, type Pt, type SectionBreak, type SectionName, type TraceImage } from './types'
+import { BENCH_STEPS, GLASS_TYPES, type BenchStep, type Bar, type GlassSheet, type LeadLine, type Body, type Hardware, type Sketch, type SketchCurve, type Mesh, type Modifier, type Object3D, type ObjectFace, type ObjectKind, type ObjectParams, type PanelShape, type PathSeg, type V3, type PaintStroke, type PieceAssignment, type PieceProgress, type Project, type Pt, type SectionBreak, type SectionName, type TraceImage } from './types'
 
 export const FILE_APP = 'glass-studio'
 export const FILE_VERSION = 1
@@ -54,6 +55,10 @@ function readLine(v: unknown): LeadLine | null {
   if (c1 && c2) {
     out.c1 = c1
     out.c2 = c2
+  }
+  if (isObj(v.part) && typeof v.part.of === 'string') {
+    const k = num(v.part.k, 0, 0, 1000), n = num(v.part.n, 1, 1, 1000), turn = num(v.part.turn, 0, 0, 1000)
+    out.part = { of: v.part.of, k, n, turn, ...(v.part.mirror === true ? { mirror: true } : {}), ...(v.part.join === true ? { join: true } : {}) }
   }
   return out
 }
@@ -144,6 +149,7 @@ export function readProject(v: unknown): Project {
       maxCurveDepth: num(checks.maxCurveDepth, dc.maxCurveDepth, 0, 10),
       hingeLength: num(checks.hingeLength, dc.hingeLength!, 0, 240),
     },
+    ...(isObj(v.hangers) ? { hangers: { kind: v.hangers.kind === 'chain' ? 'chain' : 'ring', count: Math.round(num(v.hangers.count, 2, 1, 6)), inset: num(v.hangers.inset, 1, 0, 120), size: num(v.hangers.size, 0.5, 0.1, 4) } } : {}),
     createdAt: num(v.createdAt, now),
     updatedAt: num(v.updatedAt, now),
   }
@@ -207,7 +213,12 @@ function readStructure(v: Record<string, unknown>, p: Project) {
 const SHAPE_KINDS: PanelShape['kind'][] = ['rect', 'rounded', 'oval', 'arch', 'gothic', 'polygon', 'custom']
 
 function readShape(v: unknown, width: number, height: number): PanelShape | undefined {
-  if (!isObj(v) || !SHAPE_KINDS.includes(v.kind as PanelShape['kind']) || v.kind === 'rect') return undefined
+  if (!isObj(v) || !SHAPE_KINDS.includes(v.kind as PanelShape['kind']) || (v.kind === 'rect' && !isObj(v.object))) return undefined
+  if (v.kind === 'rect') {
+    // a 3D project with nothing built yet
+    const object = readObject(v.object)
+    return object && { kind: 'rect', object }
+  }
   const s: PanelShape = { kind: v.kind as PanelShape['kind'] }
   const big = Math.max(width, height)
   if (v.radius !== undefined) s.radius = num(v.radius, big / 6, 0, big)
@@ -230,27 +241,72 @@ const OBJECT_KINDS: ObjectKind[] = ['box', 'lantern', 'lampshade', 'pyramid', 't
 
 const v3 = (a: unknown): V3 | null => (Array.isArray(a) && a.length === 3 && a.every((x) => typeof x === 'number' && Number.isFinite(x)) ? [a[0], a[1], a[2]] : null)
 
-/** A modelled shape. Every face has to be made of corners that exist, or none of it is trusted. */
-function readMesh(v: unknown): Mesh | undefined {
+/** A modelled shape. Anything that doesn't add up (a corner that isn't there) means the file is damaged: undefined. */
+export function readMesh(v: unknown): Mesh | undefined {
   if (!isObj(v) || !Array.isArray(v.verts) || !Array.isArray(v.faces)) return undefined
   const verts = v.verts.map(v3)
-  if (verts.some((x) => !x)) return undefined
-  const faces: MeshFace[] = []
+  if (verts.some((p) => !p)) return undefined
+  const faces: Mesh['faces'] = []
+  const ids = new Set<string>()
   for (const f of v.faces) {
-    if (!isObj(f) || typeof f.id !== 'string' || !Array.isArray(f.loop) || f.loop.length < 3) return undefined
+    if (!isObj(f) || typeof f.id !== 'string' || ids.has(f.id) || !Array.isArray(f.loop) || f.loop.length < 3) return undefined
     if (!f.loop.every((i) => Number.isInteger(i) && i >= 0 && i < verts.length)) return undefined
-    faces.push({ id: f.id, loop: [...f.loop], ...(typeof f.name === 'string' && { name: f.name.slice(0, 60) }) })
+    ids.add(f.id)
+    faces.push({ id: f.id, loop: [...f.loop] as number[], ...(typeof f.name === 'string' ? { name: f.name.slice(0, 60) } : {}), ...(f.open === true ? { open: true } : {}), ...(typeof f.body === 'string' ? { body: f.body } : {}) })
   }
-  const seams = Array.isArray(v.seams) ? v.seams.filter((s): s is string => typeof s === 'string' && /^\d+-\d+$/.test(s)) : undefined
-  return faces.length ? { verts: verts as V3[], faces, ...(seams && { seams }) } : undefined
+  const keys = (a: unknown) => (Array.isArray(a) ? a.filter((k): k is string => typeof k === 'string' && /^\d+-\d+$/.test(k)) : undefined)
+  const out: Mesh = { verts: verts as V3[], faces }
+  const seams = keys(v.seams)
+  if (seams) out.seams = seams
+  if (Array.isArray(v.bodies)) out.bodies = v.bodies.filter((b): b is Body => isObj(b) && typeof b.id === 'string').map((b) => ({ id: b.id, name: str(b.name, 'Part').slice(0, 60), ...(b.hidden === true ? { hidden: true } : {}) }))
+  if (Array.isArray(v.sketches)) out.sketches = v.sketches.map(readSketch).filter((s): s is Sketch => !!s)
+  if (Array.isArray(v.hardware)) out.hardware = v.hardware.map(readHardware).filter((h): h is Hardware => !!h)
+  return out
+}
+
+function readHardware(v: unknown): Hardware | null {
+  if (!isObj(v) || typeof v.id !== 'string' || !isObj(v.face) || typeof v.face.id !== 'string') return null
+  const at = v3(v.face.at), n = v3(v.face.n), p = pt(v.p)
+  const kind = KINDS.find((k) => k === v.kind), where = (['edge', 'corner', 'face'] as const).find((k) => k === v.at)
+  if (!at || !n || !p || !kind || !where) return null
+  const finish = (['brass', 'black', 'silver', 'copper'] as const).find((k) => k === v.finish) ?? 'brass'
+  return { id: v.id, kind, at: where, face: { id: v.face.id, at, n }, p, t: num(v.t, 0.5, 0, 1), size: num(v.size, 0.5, 0.05, 48), finish, count: Math.round(num(v.count, 1, 1, 12)), length: num(v.length, 6, 0.5, 240), ...(v.all === true ? { all: true } : {}), ...(v.upright === true ? { upright: true } : {}), ...(v.latch === 'clasp' || v.latch === 'lock' || v.latch === 'knob' ? { latch: v.latch } : {}) }
+}
+
+function readCurve(c: unknown, deep = 0): SketchCurve | null {
+  if (!isObj(c) || deep > 8) return null
+  const at = { x: num(c.x, 0), y: num(c.y, 0) }
+  const sides = Math.round(num(c.sides, 6, 1, 64))
+  const round = num(c.round, 0, 0) > 0 ? { round: num(c.round, 0, 0), sides: Math.min(16, Math.round(num(c.sides, 3, 1))) } : {}
+  const pts = Array.isArray(c.pts) && c.pts.length > 1 && c.pts.every((q) => pt(q)) ? (c.pts.map(pt) as Pt[]) : null
+  const a = pt(c.a), b = pt(c.b)
+  if (c.kind === 'rect') return { kind: 'rect', ...at, w: num(c.w, 1, 0.001), h: num(c.h, 1, 0.001), ...round }
+  if (c.kind === 'poly') return { kind: 'poly', ...at, r: num(c.r, 1, 0.001), sides: Math.max(3, sides), turn: num(c.turn, 0) }
+  if (c.kind === 'path') return pts && { kind: 'path', pts, closed: c.closed === true, ...round }
+  if (c.kind === 'curve') return pts && { kind: 'curve', pts, closed: c.closed === true, sides }
+  if (c.kind === 'arc') return a && b && { kind: 'arc', a, b, bulge: num(c.bulge, 0), sides }
+  if (c.kind === 'slot') return a && b && { kind: 'slot', a, b, w: num(c.w, 1, 0.001), sides }
+  if (c.kind === 'offset') {
+    const of = readCurve(c.of, deep + 1)
+    return of && { kind: 'offset', of, d: num(c.d, 0) }
+  }
+  return null
+}
+
+function readSketch(v: unknown): Sketch | null {
+  if (!isObj(v) || typeof v.id !== 'string' || !isObj(v.frame) || !isObj(v.curve)) return null
+  const [o, u, w, n] = [v.frame.o, v.frame.u, v.frame.v, v.frame.n].map(v3)
+  if (!o || !u || !w || !n) return null
+  const curve = readCurve(v.curve)
+  return curve && { id: v.id, name: str(v.name, 'Drawing').slice(0, 60), frame: { o, u, v: w, n }, curve, ...(v.used === true ? { used: true } : {}), ...(v.guide === true ? { guide: true } : {}) }
 }
 
 function readModifier(v: unknown): Modifier | null {
-  if (!isObj(v) || typeof v.id !== 'string') return null
-  const on = v.on === true
-  if (v.kind === 'mirror') return { id: v.id, kind: 'mirror', on, axis: v.axis === 2 ? 2 : 0, clip: v.clip === true }
-  if (v.kind === 'radial') return { id: v.id, kind: 'radial', on, count: Math.round(num(v.count, 6, 1, 200)) }
-  if (v.kind === 'linear') return { id: v.id, kind: 'linear', on, count: Math.round(num(v.count, 2, 1, 200)), gap: num(v.gap, 0, -240, 240) }
+  if (!isObj(v)) return null
+  const id = str(v.id, uid('mod_')), on = v.on !== false
+  if (v.kind === 'mirror') return { id, kind: 'mirror', on, axis: v.axis === 2 ? 2 : 0, clip: v.clip !== false }
+  if (v.kind === 'radial') return { id, kind: 'radial', on, count: Math.round(num(v.count, 6, 2, 64)) }
+  if (v.kind === 'linear') return { id, kind: 'linear', on, count: Math.round(num(v.count, 3, 2, 40)), gap: num(v.gap, 0, -240, 240) }
   return null
 }
 
@@ -280,19 +336,21 @@ function readObject(v: unknown): Object3D | undefined {
       .map((t) => ({ height: num(t.height, 1, 0, 240), scale: num(t.scale, 1, 0.05, 20), ...(typeof t.twist === 'number' && { twist: num(t.twist, 0, -360, 360) }) }))
   if (params.kind === 'custom' && !params.footprint) return undefined
   if (params.kind === 'mesh') {
+    params.width = num(q.width, 0, 0, 240)
+    params.height = num(q.height, 0, 0, 240)
     params.mesh = readMesh(q.mesh)
     if (!params.mesh) return undefined
+    if (Array.isArray(q.modifiers)) params.modifiers = q.modifiers.map(readModifier).filter((m): m is Modifier => !!m)
   }
-  if (Array.isArray(q.modifiers)) params.modifiers = q.modifiers.slice(0, 32).map(readModifier).filter((m): m is Modifier => !!m)
   const faces: ObjectFace[] = []
   for (const f of v.faces) {
     if (!isObj(f) || !Array.isArray(f.net) || !Array.isArray(f.xyz) || f.net.length !== f.xyz.length || f.net.length < 3) return undefined
     const net = f.net.map(pt)
     const xyz = f.xyz.map(v3)
     if (net.some((x) => !x) || xyz.some((x) => !x)) return undefined
-    faces.push({ name: str(f.name, 'Face').slice(0, 60), net: net as Pt[], xyz: xyz as V3[] })
+    faces.push({ name: str(f.name, 'Face').slice(0, 60), net: net as Pt[], xyz: xyz as V3[], ...(typeof f.id === 'string' ? { id: f.id } : {}) })
   }
-  return faces.length ? { params, faces } : undefined
+  return faces.length || params.kind === 'mesh' ? { params, faces } : undefined
 }
 
 function readTrace(t: unknown, panelW: number, i: number): TraceImage | null {

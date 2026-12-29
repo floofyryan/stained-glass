@@ -36,6 +36,11 @@ import { inSmallTape, seamPlan } from '../geometry/seams'
 import { InchInput } from './InchInput'
 import { panelOf } from '../geometry/outline'
 import { hosted, saveFileOrWarn } from './save'
+import { faceLabel } from '../mesh/mesh'
+import { doorsOf, hardwareList, isLid } from '../hardware/hardware'
+import { hangerSpots } from '../hardware/panel'
+import { hasJig, jigAngle } from '../geometry/jigs'
+import { useModel } from '../store/model'
 import { angleGroups, jointTotals, objectJoints, seamTags } from '../geometry/assembly'
 import { fmtIn } from '../model/units'
 
@@ -159,8 +164,8 @@ export function PrintMode() {
   const plan = useMemo(() => seamPlan(pieces, assigned, project.seams), [pieces, assigned, project.seams])
   const small = useMemo(() => inSmallTape(pieces, assigned, project.seams), [pieces, assigned, project.seams])
   const whole: PrintSource = useMemo(
-    () => ({ width: project.width, height: project.height, outline: project.shape && project.shape.kind !== 'rect' ? panelOf(project.width, project.height, project.shape).lines : undefined, lines: [...panelOf(project.width, project.height, project.shape).folds, ...project.lines], pieces, cutting, assigned, library, leadWidth: plan.width, wider: plan.wider, smallTape: project.seams.smallTape && small.length ? { width: project.seams.smallTape, edge: edgeShape(project.seams.smallEdge)?.name, ids: new Set(small.map((p) => p.id)) } : undefined, seamTags: project.shape?.object && seamLetters ? seamTags(project.shape.object, 0.3) : undefined, paint: project.paint }),
-    [project.width, project.height, project.shape, project.lines, project.paint, project.seams, plan, small, pieces, cutting, assigned, library, seamLetters],
+    () => ({ width: project.width, height: project.height, outline: project.shape && project.shape.kind !== 'rect' ? panelOf(project.width, project.height, project.shape).lines : undefined, lines: [...panelOf(project.width, project.height, project.shape).folds, ...project.lines], pieces, cutting, assigned, library, leadWidth: plan.width, wider: plan.wider, smallTape: project.seams.smallTape && small.length ? { width: project.seams.smallTape, edge: edgeShape(project.seams.smallEdge)?.name, ids: new Set(small.map((p) => p.id)) } : undefined, seamTags: project.shape?.object && seamLetters ? seamTags(project.shape.object, 0.3) : undefined, paint: project.paint, hangers: hangerSpots(project) }),
+    [project, plan, small, pieces, cutting, assigned, library, seamLetters],
   )
   const parts = useSectionPrint(whole)
   const src = parts.src
@@ -208,8 +213,8 @@ export function PrintMode() {
     const tot = jointTotals(object)
     const seams = objectJoints(object)
       .filter((j) => j.kind === 'seam')
-      .map((j) => ({ label: j.label!, a: object.faces[j.a].name, b: object.faces[j.b!].name, length: j.length, angle: j.angle }))
-    return assemblyPages({ name: project.name, panels: object.faces.length, joints: tot.joints, jointLength: tot.jointLength, angles: angleGroups(object), seams }, defaultPageSpec(benchPaper), (v) => fmtIn(v, 16))
+      .map((j) => ({ label: j.label!, a: object.faces[j.a].name, b: object.faces[j.b!].name, length: j.length, angle: j.angle, opens: j.opens }))
+    return assemblyPages({ name: project.name, panels: object.faces.length, joints: tot.joints, jointLength: tot.jointLength, angles: angleGroups(object).map((g) => ({ ...g, noJig: hasJig(useModel.getState().jigs, g.angle) === false ? `no ${jigAngle(g.angle)}° jig` : undefined })), seams, doors: object.params.mesh ? doorsOf(object.params.mesh).map((d) => ({ name: isLid(d.h) ? 'Lid' : 'Door', face: faceLabel(object.params.mesh!.faces.find((f) => f.id === d.face)!) })) : [], hardware: object.params.mesh ? hardwareList(object.params.mesh) : [] }, defaultPageSpec(benchPaper), (v) => fmtIn(v, 16))
   }, [bySection, object, withAssembly, project.name, benchPaper])
   const pages = useMemo(() => (bySection ? inTurn(bySection) : [...patternPages, ...cutPages, ...benchPages]), [bySection, patternPages, cutPages, benchPages])
   // different papers go to different printers, so they are separate files

@@ -61,6 +61,7 @@ export function drawPdf(doc: jsPDF, pages: Page[]) {
       } else if (p.kind === 'circle') {
         doc.setDrawColor(...rgb(p.stroke))
         doc.setLineWidth(p.width ?? 0.01)
+        if (p.fill) doc.setFillColor(...rgb(p.fill))
         doc.circle(p.x, p.y, p.r, p.fill ? 'FD' : 'S')
       } else {
         doc.setFont('helvetica', p.bold ? 'bold' : 'normal')

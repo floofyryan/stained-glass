@@ -5,6 +5,7 @@
  * through edits, which is how its glass design follows it.
  */
 import type { Mesh, MeshFace, Object3D, Pt, V3 } from '../model/types'
+import { faceClashes } from './clash'
 import { area3, flatten2D, newell, vcross, vdist, vdot, vmean, vnorm, vsub } from './v3'
 
 export type EdgeKey = string
@@ -62,13 +63,23 @@ export function flatness(ps: V3[]): number {
   return Math.max(...ps.map((p) => Math.abs(vdot(vsub(p, c), n))))
 }
 
+/** The biggest number used in a plain face id (f12); ids made by features (x3.side2) are left out. */
+export const lastFaceNo = (m: Mesh) => m.faces.reduce((a, f) => Math.max(a, Number(/^f(\d+)/.exec(f.id)?.[1] ?? 0)), 0)
+
 /** Next free face id. */
 export function nextFaceId(m: Mesh): () => string {
-  let k = m.faces.reduce((a, f) => Math.max(a, Number(f.id.replace(/\D/g, '')) || 0), 0)
+  let k = lastFaceNo(m)
   return () => `f${++k}`
 }
 
-export const faceLabel = (f: MeshFace) => f.name ?? `Face ${f.id.replace(/\D/g, '')}`
+/** What a face is called on screen: its own name, or one from how it was made (x3.s1 → Side 2). */
+export function faceLabel(f: MeshFace): string {
+  if (f.name) return f.name
+  const [id, part] = f.id.split('~')
+  const made = /\.([a-z]+)(\d*)$/.exec(id)
+  const base = made ? `${{ s: 'Side', cap: 'End', base: 'Base', in: 'Border', cut: 'Cut face', lid: 'Opening', b: 'Bevel', r: 'Panel' }[made[1]] ?? 'Face'}${made[2] ? ` ${Number(made[2]) + 1}` : ''}` : `Face ${id.replace(/^f/, '')}`
+  return part ? `${base} (${part})` : base
+}
 
 /** Drop unused vertices, repeated corners and faces with fewer than three corners. */
 export function cleanup(m: Mesh): { mesh: Mesh; remap: number[] } {
@@ -88,25 +99,29 @@ export function cleanup(m: Mesh): { mesh: Mesh; remap: number[] } {
       verts.push(p)
     }
   })
-  const seams = (m.seams ?? [])
-    .map((k) => edgeEnds(k).map((i) => remap[i]))
-    .filter(([a, b]) => a >= 0 && b >= 0)
-    .map(([a, b]) => edgeKey(a, b))
-  return { mesh: { verts, faces: faces.map((f) => ({ ...f, loop: f.loop.map((i) => remap[i]) })), seams }, remap }
+  const carry = (keys: EdgeKey[] | undefined) =>
+    (keys ?? [])
+      .map((k) => edgeEnds(k).map((i) => remap[i]))
+      .filter(([a, b]) => a >= 0 && b >= 0)
+      .map(([a, b]) => edgeKey(a, b))
+  return { mesh: { ...m, verts, faces: faces.map((f) => ({ ...f, loop: f.loop.map((i) => remap[i]) })), seams: carry(m.seams) }, remap }
 }
 
 /** Join vertices closer than tol. */
 export function weld(m: Mesh, tol = 1e-5): Mesh {
-  const key = (p: V3) => p.map((x) => Math.round(x / tol)).join(',')
+  // corners of different solids stay apart, even where the solids touch
+  const body: string[] = m.verts.map(() => '')
+  for (const f of m.faces) if (f.body) for (const v of f.loop) body[v] = f.body
   const seen = new Map<string, number>()
   const remap = m.verts.map((p, i) => {
-    const k = key(p)
+    const k = p.map((x) => Math.round(x / tol)).join(',') + body[i]
     const j = seen.get(k)
     if (j !== undefined) return j
     seen.set(k, i)
     return i
   })
-  return cleanup({ ...m, faces: m.faces.map((f) => ({ ...f, loop: f.loop.map((i) => remap[i]) })), seams: (m.seams ?? []).map((k) => edgeKey(...(edgeEnds(k).map((i) => remap[i]) as [number, number]))) }).mesh
+  const carry = (keys: EdgeKey[] | undefined) => keys?.map((k) => edgeKey(...(edgeEnds(k).map((i) => remap[i]) as [number, number])))
+  return cleanup({ ...m, faces: m.faces.map((f) => ({ ...f, loop: f.loop.map((i) => remap[i]) })), seams: carry(m.seams) }).mesh
 }
 
 /** A built object as a mesh: shared corners become shared vertices; face names are kept. */
@@ -228,19 +243,22 @@ export function faceBox(ps: V3[]): [number, number] {
 }
 
 export type MeshIssue = {
-  kind: 'bent' | 'big' | 'small' | 'sliver' | 'sharp' | 'nonmanifold' | 'open' | 'flipped' | 'tiny-edge'
+  kind: 'bent' | 'big' | 'small' | 'sliver' | 'sharp' | 'nonmanifold' | 'open' | 'flipped' | 'tiny-edge' | 'crossing' | 'doubled'
   severity: 'error' | 'warn'
   text: string
   faces?: string[]
   edges?: EdgeKey[]
 }
 
-export type CheckOptions = { flatTol: number; sheet: [number, number]; minPiece: number; minAngle: number; sharpJoint: number }
+export type CheckOptions = { flatTol: number; sheet: [number, number]; /** how much of a sheet's length and width can't be used */ waste?: number; minPiece: number; minAngle: number; sharpJoint: number }
 export const DEFAULT_CHECK: CheckOptions = { flatTol: 1 / 32, sheet: [6, 4], minPiece: 0.5, minAngle: 15, sharpJoint: 30 }
 
 /** Everything about the mesh that would be hard or impossible in glass. */
 export function checkMesh(m: Mesh, o: CheckOptions = DEFAULT_CHECK): MeshIssue[] {
   const out: MeshIssue[] = []
+  const hits = faceClashes(m)
+  if (hits.crossing.length) out.push({ kind: 'crossing', severity: 'error', text: `${hits.crossing.length} faces cut through each other. Join the shapes into one, or move them apart.`, faces: hits.crossing })
+  if (hits.doubled.length) out.push({ kind: 'doubled', severity: 'error', text: `${hits.doubled.length} faces lie on top of each other, which would be two layers of glass. Join the shapes into one.`, faces: hits.doubled })
   const E = edges(m)
   const non = [...E.entries()].filter(([, e]) => e.faces.length > 2).map(([k]) => k)
   if (non.length) out.push({ kind: 'nonmanifold', severity: 'error', text: `${non.length} edge${non.length > 1 ? 's are' : ' is'} shared by more than two faces.`, edges: non })
@@ -254,7 +272,7 @@ export function checkMesh(m: Mesh, o: CheckOptions = DEFAULT_CHECK): MeshIssue[]
     }
     if (dir(f) === dir(g)) flipped.push(k)
   }
-  if (flipped.length) out.push({ kind: 'flipped', severity: 'warn', text: 'Some faces point inward. Use Recalculate normals.', edges: flipped })
+  if (flipped.length) out.push({ kind: 'flipped', severity: 'warn', text: 'Some faces point inward.', edges: flipped })
   const short = [...E.entries()].filter(([, e]) => vdist(m.verts[e.a], m.verts[e.b]) < 0.05).map(([k]) => k)
   if (short.length) out.push({ kind: 'tiny-edge', severity: 'warn', text: `${short.length} edge${short.length > 1 ? 's are' : ' is'} under 1/16". Merge those corners.`, edges: short })
   const bent: string[] = [], big: string[] = [], small: string[] = [], sliver: string[] = []
@@ -262,7 +280,7 @@ export function checkMesh(m: Mesh, o: CheckOptions = DEFAULT_CHECK): MeshIssue[]
     const ps = faceVerts(m, f)
     if (flatness(ps) > o.flatTol) bent.push(f.id)
     const [L, S] = faceBox(ps)
-    const [SL, SS] = [Math.max(...o.sheet), Math.min(...o.sheet)]
+    const [SL, SS] = [Math.max(...o.sheet) - (o.waste ?? 0), Math.min(...o.sheet) - (o.waste ?? 0)]
     if (L > SL + 1e-6 || S > SS + 1e-6) big.push(f.id)
     if (S < o.minPiece) small.push(f.id)
     // corner angles
@@ -278,8 +296,8 @@ export function checkMesh(m: Mesh, o: CheckOptions = DEFAULT_CHECK): MeshIssue[]
     }
   }
   const plural = (n: number, a: string, b: string) => `${n} ${n === 1 ? a : b}`
-  if (bent.length) out.push({ kind: 'bent', severity: 'error', text: `${plural(bent.length, 'face is', 'faces are')} not flat (more than ${fmtTol(o.flatTol)} off). Flatten, planarize or split into triangles.`, faces: bent })
-  if (big.length) out.push({ kind: 'big', severity: 'warn', text: `${plural(big.length, 'face is', 'faces are')} bigger than a ${o.sheet[0]}×${o.sheet[1]}" sheet. Cut them (loop cut, knife or subdivide).`, faces: big })
+  if (bent.length) out.push({ kind: 'bent', severity: 'error', text: `${plural(bent.length, 'face is', 'faces are')} not flat (more than ${fmtTol(o.flatTol)} off).`, faces: bent })
+  if (big.length) out.push({ kind: 'big', severity: 'warn', text: `${plural(big.length, 'face is', 'faces are')} bigger than a ${o.sheet[0]}×${o.sheet[1]}" sheet${o.waste ? ' has room for' : ''}.`, faces: big })
   if (small.length) out.push({ kind: 'small', severity: 'warn', text: `${plural(small.length, 'face is', 'faces are')} narrower than ${o.minPiece}": hard to cut and foil.`, faces: small })
   if (sliver.length) out.push({ kind: 'sliver', severity: 'warn', text: `${plural(sliver.length, 'face has', 'faces have')} a corner sharper than ${o.minAngle}°, which tends to snap.`, faces: sliver })
   const sharp: EdgeKey[] = []
@@ -313,3 +331,35 @@ export function faceAsObjectFace(m: Mesh, f: MeshFace): { name: string; net: Pt[
 }
 
 export const unitNormal = (ps: V3[]) => vnorm(newell(ps))
+
+/**
+ * The angle between the two pieces of glass at an edge, measured inside the
+ * object in degrees: 90 at a box's corner, 180 where they lie flat, more where
+ * the corner turns inwards. What a jig is set to, and what the assembly sheet
+ * says. Null where fewer than two pieces of glass meet.
+ */
+export const edgeAngle = (m: Mesh, key: EdgeKey): number | null => edgeCorner(m, key)?.angle ?? null
+
+/**
+ * An edge's angle with where it lies: `from` runs into the first piece, square
+ * to the edge, and turning it towards `inside` by the angle reaches the second.
+ * `reach` is how far the narrower piece goes from the edge.
+ */
+export function edgeCorner(m: Mesh, key: EdgeKey): { angle: number; from: V3; inside: V3; reach: number; faces: [number, number] } | null {
+  const e = edges(m).get(key)
+  const is = e?.faces.filter((i) => !m.faces[i].open) ?? []
+  if (is.length !== 2) return null
+  const fs = is.map((i) => m.faces[i])
+  const side = (f: MeshFace) => {
+    const n = newell(faceVerts(m, f))
+    const i = f.loop.findIndex((v, k) => edgeKey(v, f.loop[(k + 1) % f.loop.length]) === key)
+    const a = m.verts[f.loop[i]]
+    const into = vnorm(vcross(n, vsub(m.verts[f.loop[(i + 1) % f.loop.length]], a)))
+    return { n, into, reach: Math.max(...faceVerts(m, f).map((p) => vdot(vsub(p, a), into))) }
+  }
+  const A = side(fs[0]), B = side(fs[1])
+  const between = (Math.acos(Math.max(-1, Math.min(1, vdot(A.n, B.n)))) * 180) / Math.PI
+  // the second piece is behind the first at an outside corner
+  const angle = Math.round((vdot(A.n, B.into) < 1e-9 ? 180 - between : 180 + between) * 10) / 10
+  return { angle, from: A.into, inside: [-A.n[0], -A.n[1], -A.n[2]], reach: Math.min(A.reach, B.reach), faces: [is[0], is[1]] }
+}

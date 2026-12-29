@@ -1,26 +1,30 @@
-/** Parse a length in inches. Accepts "1.25", "3/16", "1 1/2", "1-1/2", with optional `in` or `"`. */
+const UNITS: [RegExp, number][] = [[/\s*(millimet(er|re)s?|mm)$/, 1 / 25.4], [/\s*(centimet(er|re)s?|cm)$/, 1 / 2.54], [/\s*(feet|foot|ft|')$/, 12], [/\s*(inches|inch|in|"|”)$/, 1]]
+
+/** Parse a length in inches. Accepts "1.25", "3/16", "6/2", "1 1/2", "1-1/2", "-3/8", and other units: 10mm, 2.5 cm, 1ft. */
 export function parseInches(input: string): number | null {
-  let s = input.trim().toLowerCase().replace(/(inches|inch|in|")$/, '').trim()
+  let s = input.trim().toLowerCase()
+  let k = 1
+  for (const [re, f] of UNITS)
+    if (re.test(s)) {
+      s = s.replace(re, '').trim()
+      k = f
+      break
+    }
+  const neg = /^[-−]/.test(s)
+  if (neg) s = s.slice(1).trim()
   if (!s) return null
   s = s.replace(/(\d)-(\d+\/)/, '$1 $2')
   const parts = s.split(/\s+/)
+  if (parts.length > 2 || (parts.length === 2 && !parts[1].includes('/'))) return null
   let total = 0
   for (const part of parts) {
-    let v: number
-    if (part.includes('/')) {
-      const [n, d] = part.split('/')
-      const num = Number(n)
-      const den = Number(d)
-      if (!isFinite(num) || !isFinite(den) || den === 0) return null
-      v = num / den
-    } else {
-      v = Number(part)
-      if (!isFinite(v)) return null
-    }
-    total += v
+    const m = /^(\d*\.?\d+|\d+\.)(?:\/(\d*\.?\d+))?$/.exec(part)
+    if (!m) return null
+    const den = m[2] === undefined ? 1 : Number(m[2])
+    if (!den) return null
+    total += Number(m[1]) / den
   }
-  if (parts.length > 2) return null
-  return total
+  return (neg ? -total : total) * k
 }
 
 function gcd(a: number, b: number): number {

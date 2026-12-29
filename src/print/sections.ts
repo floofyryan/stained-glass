@@ -5,6 +5,7 @@
  */
 import { leadInside, type Section } from '../geometry/sections'
 import { BAR_WIDTH, barInside, estimateWeight, type Edge } from '../geometry/structure'
+import { closestOnPoly } from '../geometry/polygon'
 import { cross, dist, lerp, norm, perp, scale, sub } from '../geometry/vec'
 import type { Bar, LeadLine, Pt, SeamMethod } from '../model/types'
 import { fmtIn } from '../model/units'
@@ -37,6 +38,8 @@ export function sectionSource(whole: PrintSource, section: Section, bars: Bar[])
         return { ...c, outline: c.outline.map(mv), holes: c.holes.map((h) => h.map(mv)) }
       }),
       seamTags: undefined,
+      // each hanger goes on the section whose edge it sits on
+      hangers: whole.hangers?.filter((h) => closestOnPoly(h, section.outer).d < 0.02).map(mv),
       paint: whole.paint?.map((s) => ({ ...s, pts: s.pts.map(mv) })),
     },
   }

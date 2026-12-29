@@ -33,7 +33,7 @@ import {
   type Drawing,
   type PrintSource,
 } from './layout'
-import { makePdf, toSvg } from './render'
+import { drawPdf, makePdf, toSvg } from './render'
 import { bbox } from '../geometry/polygon'
 import { panelOf } from '../geometry/outline'
 import { finish, packSteps, turn } from './pack'
@@ -150,6 +150,13 @@ describe('clipping', () => {
 })
 
 describe('print scale', () => {
+  it('draws an outline round each group of an object in two parts, with nothing between them', () => {
+    const square = (x: number): LeadLine[] => [[x, 0], [x + 1, 0], [x + 1, 1], [x, 1]].map(([a, b], i, q) => ({ id: `${x}${i}`, p0: { x: a, y: b }, p1: { x: q[(i + 1) % 4][0], y: q[(i + 1) % 4][1] } }))
+    const d = patternDrawing({ ...source(0), lines: [], pieces: [], outline: [...square(0), ...square(3)] }, { glassNames: false, grain: false, tint: false })
+    const edges = d.prims.filter((p) => p.kind === 'poly' && p.closed && p.stroke)
+    expect(edges).toHaveLength(2)
+    for (const e of edges) if (e.kind === 'poly') expect(Math.max(...e.pts.map((q) => q.x)) - Math.min(...e.pts.map((q) => q.x))).toBeCloseTo(1)
+  })
   it('pattern SVG is true size: inches as user units and width in inches', () => {
     const src = source(0)
     const d = patternDrawing(src, opts)
@@ -187,6 +194,13 @@ describe('print scale', () => {
     expect(squares.filter(([w, h]) => Math.abs(w - 72) < 0.01 && Math.abs(h - 72) < 0.01).length).toBe(pages.length)
   })
 
+  it('fills circles in their own colour in the PDF, so the letters in them can be read', () => {
+    const calls: unknown[][] = []
+    const doc = new Proxy({}, { get: (_, k) => (...a: unknown[]) => calls.push([k, ...a]) })
+    drawPdf(doc as never, [{ width: 8.5, height: 11, title: '', prims: [{ kind: 'circle', x: 1, y: 1, r: 0.1, stroke: '#000', fill: '#ffffff' }] }])
+    const at = calls.findIndex((c) => c[0] === 'circle')
+    expect(calls.slice(0, at)).toContainEqual(['setFillColor', 255, 255, 255])
+  })
   it('a straight lead line of known length prints at that length in the PDF', async () => {
     const line: LeadLine = { id: 'l', p0: { x: 1, y: 1 }, p1: { x: 4, y: 1 } } // 3 in
     const d: Drawing = { width: 5, height: 4, prims: [{ kind: 'poly', pts: [line.p0, line.p1], closed: false, stroke: '#000', width: 0.1 }] }

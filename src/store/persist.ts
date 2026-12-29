@@ -10,7 +10,7 @@ const SAVE_DELAY = 500
 
 /** ids known to be in the database, so an untouched blank panel isn't saved as clutter */
 const stored = new Set<string>()
-const worthSaving = (p: Project) => stored.has(p.id) || p.lines.length > 0 || !!p.traces?.length
+const worthSaving = (p: Project) => stored.has(p.id) || p.lines.length > 0 || !!p.traces?.length || !!p.shape?.object
 
 export async function listProjects(): Promise<Project[]> {
   const raw = await dbAll<unknown>('projects')

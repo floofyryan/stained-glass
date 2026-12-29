@@ -1,12 +1,14 @@
 import { moveStructure } from '../geometry/structure'
 import { insidePanel, loopFromLines, outlineLines, outlinePath, panelOf, shapeParams, SHAPE_LABELS } from '../geometry/outline'
-import type { PanelShape } from '../model/types'
+import type { PanelHangers, PanelShape } from '../model/types'
 import { flattenLine, isCurve } from '../geometry/bezier'
 import { dist } from '../geometry/vec'
 import type { LeadLine } from '../model/types'
 import { fmtIn } from '../model/units'
 import { usePieces } from '../store/analysis'
 import { newLineId, useStore } from '../store/store'
+import { isMotif } from '../geometry/motifs'
+import { MotifControls, ShapePicker } from './MotifControls'
 import { InchInput } from './InchInput'
 import { clipLinesToPanel, refitLines, type BorderDesign, type ShapeKind, type SymmetryMode } from '../geometry/shapes'
 import { copyFaceDesign, matchingFaceMaps, OBJECT_LABELS, repeatCopies } from '../geometry/object3d'
@@ -161,6 +163,7 @@ export function DrawPanel() {
       {tool === 'shape' && <ShapeOptions />}
       {tool === 'shape' && <StarterShapes />}
       {tool === 'shape' && <MyShapes />}
+      {tool === 'shape' && <MotifSection />}
       {tool === 'shape' && <LettersSection />}
       {tool === 'shape' && <BoughtSection />}
       {tool === 'paint' && <PaintOptions />}
@@ -273,6 +276,7 @@ export function DrawPanel() {
       </Section>
       <SymmetrySection />
       <PicturesSection />
+      <HangersSection />
       <BorderSection />
       <Section id="snap" title="Snapping & view" defaultOpen={false}>
         <label className="check">
@@ -308,19 +312,11 @@ function mirrorSelection(sel: LeadLine[]) {
   set({ selection: [...sel.map((l) => l.id), ...added] })
 }
 
-const SHAPES: { id: ShapeKind; label: string; icon: string }[] = [
-  { id: 'rect', label: 'Rectangle', icon: 'M4 6h16v12H4z' },
-  {
-    id: 'ellipse',
-    label: 'Ellipse',
-    icon: 'M12 5c4.4 0 8 3.1 8 7s-3.6 7-8 7-8-3.1-8-7 3.6-7 8-7z',
-  },
-  { id: 'polygon', label: 'Polygon', icon: 'M12 3l8 6-3 10H7L4 9z' },
-  {
-    id: 'star',
-    label: 'Star',
-    icon: 'M12 3l2.6 6 6.4.6-4.9 4.2 1.5 6.2L12 16.8 6.4 20l1.5-6.2L3 9.6 9.4 9z',
-  },
+const SHAPES: { id: ShapeKind; label: string }[] = [
+  { id: 'rect', label: 'Rectangle' },
+  { id: 'ellipse', label: 'Ellipse' },
+  { id: 'polygon', label: 'Polygon' },
+  { id: 'star', label: 'Star' },
 ]
 
 function ShapeOptions() {
@@ -330,15 +326,7 @@ function ShapeOptions() {
   return (
     <section>
       <h3>Shape</h3>
-      <div className="seg icons">
-        {SHAPES.map((k) => (
-          <button key={k.id} className={shape.kind === k.id ? 'active' : ''} title={k.label} onClick={() => setShape({ kind: k.id })}>
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round">
-              <path d={k.icon} />
-            </svg>
-          </button>
-        ))}
-      </div>
+      <ShapePicker plain={SHAPES} motifs={false} value={shape.kind} onChange={(kind) => setShape({ kind })} />
       {(shape.kind === 'polygon' || shape.kind === 'star') && (
         <div className="row">
           <label>{shape.kind === 'star' ? 'Points' : 'Sides'}</label>
@@ -361,8 +349,20 @@ function ShapeOptions() {
           <input type="range" min={0.2} max={0.85} step={0.05} value={1.05 - shape.innerRatio} onChange={(e) => setShape({ innerRatio: 1.05 - +e.target.value })} />
         </div>
       )}
-      <p className="hint">Shapes join up with the lines they cross. Symmetry copies them too.</p>
+      <p className="hint">Shapes join up with the lines they cross. Pick a curve with the select tool to bend it. Symmetry copies them too.</p>
     </section>
+  )
+}
+
+/** The flowers and leaves of the 3D tools, folded away from the plain shapes. */
+function MotifSection() {
+  const shape = useStore((s) => s.shape)
+  const setShape = (patch: Partial<typeof shape>) => useStore.getState().set({ shape: { ...shape, ...patch } })
+  return (
+    <Section id="motifs" title="Flowers & leaves" defaultOpen={false}>
+      <ShapePicker plain={[]} value={shape.kind} onChange={(kind) => setShape({ kind })} />
+      {isMotif(shape.kind) && <MotifControls value={shape.motif} flower={shape.kind === 'flower'} onChange={(c) => setShape({ motif: { ...shape.motif, ...c } })} />}
+    </Section>
   )
 }
 
@@ -373,6 +373,48 @@ const SYM_MODES: { id: SymmetryMode; label: string; title: string }[] = [
   { id: 'mirror-xy', label: '⊞', title: 'Mirror four ways' },
   { id: 'radial', label: '✳', title: 'Rotate around the centre' },
 ]
+
+/** Rings or chain to hang a flat panel by. (A 3D object's are put on in Model.) */
+function HangersSection() {
+  const project = useStore((s) => s.project)
+  if (project.shape?.object) return null
+  const h = project.hangers
+  const put = (hangers: PanelHangers | undefined) => useStore.getState().update((p) => {
+    const { hangers: _, ...rest } = p
+    return hangers ? { ...rest, hangers } : rest
+  }, { label: hangers ? 'Hangers' : 'Remove hangers', kind: 'settings' })
+  const start: PanelHangers = h ?? { kind: 'ring', count: 2, inset: Math.min(1, project.width / 4), size: 0.5 }
+  return (
+    <Section id="hangers" title="Hangers" defaultOpen={false} note={h ? `${h.count} ${h.kind === 'ring' ? (h.count > 1 ? 'rings' : 'ring') : h.count > 1 ? 'chains' : 'chain'}` : 'none'}>
+      <div className="seg">
+        {([[undefined, 'None'], ['ring', 'Rings'], ['chain', 'Chain']] as const).map(([k, label]) => (
+          <button key={label} className={h?.kind === k ? 'active' : ''} onClick={() => put(k && { ...start, kind: k })}>
+            {label}
+          </button>
+        ))}
+      </div>
+      {h && (
+        <>
+          <div className="row">
+            <label>How many</label>
+            <input type="number" aria-label="How many hangers" min={1} max={6} value={h.count} onChange={(e) => put({ ...h, count: Math.max(1, Math.min(6, Math.round(+e.target.value) || 1)) })} />
+          </div>
+          {h.count > 1 && (
+            <div className="row">
+              <label>In from the sides</label>
+              <InchInput value={h.inset} min={0} max={project.width / 2} onChange={(inset) => put({ ...h, inset })} />
+            </div>
+          )}
+          <div className="row">
+            <label>Ring size</label>
+            <InchInput value={h.size} min={0.1} max={4} onChange={(size) => put({ ...h, size })} />
+          </div>
+          <p className="hint">Marked on the printed pattern. Solder them where a lead line or the border seam meets the top, not to a plain edge.</p>
+        </>
+      )}
+    </Section>
+  )
+}
 
 function SymmetrySection() {
   const fresh = useFresh()

@@ -4,14 +4,17 @@ import { camera, faceOnView, frameOf, splitByFace, type CamView } from '../geome
 import { faceNormal, faceTo3D } from '../geometry/object3d'
 import { pointInPolygon } from '../geometry/polygon'
 import type { Piece } from '../geometry/regions'
-import type { LeadLine, Object3D, ObjectFace, Pt, V3 } from '../model/types'
-import { LEAD, createGlassScene, type GlassScene, type SceneData, type SceneFace } from './viewport/glassScene'
+import { doorsOf } from '../hardware/hardware'
+import { rotateAbout } from '../mesh/v3'
+import { hardwareSolids } from '../hardware/shapes'
+import type { LeadLine, Mesh, Object3D, ObjectFace, Pt, V3 } from '../model/types'
+import { drawGaps } from './viewport/drawGaps'
+import { CLEAR, LEAD, createGlassScene, type GlassScene, type SceneData, type SceneFace } from './viewport/glassScene'
 import { widerBand, type SeamPlan } from '../geometry/seams'
 import type { PointerInfo, ScreenFace, ViewCtx, ViewTool } from './viewport/types'
 
 export type ViewPiece = { id?: string; outer: Pt[]; holes?: Pt[][]; color: string | null; /** rings that thicken its side of its seams, in wider tape */ bands?: Pt[][] }
 
-const CLEAR = '#dfe8ea'
 
 function rgb(hex: string): [number, number, number] {
   const v = parseInt(hex.replace('#', '').padEnd(6, '0').slice(0, 6), 16)
@@ -29,7 +32,8 @@ export const VIEWS = {
   home: { yaw: -0.6, pitch: 0.45 },
 }
 export type ViewName = keyof typeof VIEWS
-export type ViewJump = { name?: ViewName; face?: number; point?: V3; n: number }
+/** keep: remember the view it leaves, for back to return to */
+export type ViewJump = { name?: ViewName; face?: number; point?: V3; keep?: boolean; back?: boolean; n: number }
 
 /** What to show: an object in its glass, or bare faces (a mesh being modelled). */
 export type Display = {
@@ -65,10 +69,21 @@ type Props = {
   onPick?: (face: number | null) => void
   onHover?: (face: number | null) => void
   view?: ViewJump
+  /** places with no glass, to mark */
+  gaps?: V3[][]
+  /** the model whose hinges, hangers and so on are shown (else the object's own), and the one picked */
+  hardware?: Mesh | null
+  pickedHardware?: string | null
+  /** how far its lids and doors stand open (degrees, by name) */
+  ajar?: Record<string, number>
   /** a tool that takes clicks and keys first (draw, paint, modelling) */
   tool?: ViewTool | null
   /** number keys 1, 3, 7 pick views (the numpad always does) */
   digitViews?: boolean
+  /** two-finger scrolling orbits (trackpad) or zooms (mouse) */
+  nav?: 'mouse' | 'trackpad'
+  /** everything is being fitted in the view */
+  onFit?: () => void
   /** start turning slowly until touched */
   spin?: boolean
   className?: string
@@ -130,26 +145,35 @@ export function Viewer3D(props: Props) {
   const glCanvas = useRef<HTMLCanvasElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const view = useRef<View>({ ...VIEWS.home, zoom: 1, panX: 0, panY: 0, ortho: false, spinning: spin, to: null, drag: null })
+  const before = useRef<{ yaw: number; pitch: number; zoom: number; panX: number; panY: number } | null>(null)
+  const gaps = useRef(props.gaps)
+  gaps.current = props.gaps
   const glass = useRef<GlassScene | null>(null)
   const ctxRef = useRef<ViewCtx | null>(null)
   const hoverRef = useRef<number | null>(null)
   const pointers = useRef(new Map<number, { x: number; y: number }>())
   const pinch = useRef<{ d: number; zoom: number; mx: number; my: number; panX: number; panY: number } | null>(null)
-  const cbs = useRef({ onPick: props.onPick, onHover: props.onHover, tool })
-  cbs.current = { onPick: props.onPick, onHover: props.onHover, tool }
+  const cbs = useRef({ onPick: props.onPick, onHover: props.onHover, tool, nav: props.nav ?? 'mouse', onFit: props.onFit })
+  cbs.current = { onPick: props.onPick, onHover: props.onHover, tool, nav: props.nav ?? 'mouse', onFit: props.onFit }
 
   // what's shown: posed object faces with their glass, or the given faces
+  const { ajar, hardware } = props
   const shown = useMemo(() => {
+    const doors = hardware && ajar && Object.values(ajar).some((a) => a > 0) ? doorsOf(hardware).filter((d) => ajar[d.h.id]) : []
+    const swing = (fs: ObjectFace[], id: (i: number) => string | undefined) => (doors.length ? fs.map((f, i) => {
+      const d = doors.find((x) => x.face === id(i))
+      return d ? { ...f, xyz: f.xyz.map((p) => rotateAbout(p, d.turn.o, d.turn.u, (ajar![d.h.id] * Math.PI) / 180)) } : f
+    }) : fs)
     if (props.display) {
-      const d = props.display
+      const d = { ...props.display, faces: swing(props.display.faces, (i) => hardware?.faces[i]?.id) }
       return { faces: d.faces, net: d.faces, scene: sceneFor(d.faces, d.faces, d.pieces ?? [], d.lines ?? [], d.tints, props.metal) }
     }
     if (!object) return { faces: [] as ObjectFace[], net: [] as ObjectFace[], scene: { faces: [], lead: 0.07, edge: 0.11 } as SceneData }
     const posed = foldedFaces(object, fold)
-    const faces = object.faces.map((f, i) => ({ ...f, xyz: posed[i] }))
+    const faces = swing(object.faces.map((f, i) => ({ ...f, xyz: posed[i] })), (i) => object.faces[i].id)
     const tints = object.faces.map((_, i) => (i === picked ? '#e08a14' : null))
     return { faces, net: object.faces, scene: sceneFor(faces, object.faces, props.pieces ?? [], props.lines ?? [], tints, props.metal) }
-  }, [props.display, object, fold, props.pieces, props.lines, picked, props.metal])
+  }, [props.display, object, fold, props.pieces, props.lines, picked, ajar, hardware, props.metal])
   const frameSrc = props.frameFaces ?? object?.faces ?? shown.faces
   const data = useRef({ shown, frameSrc, seamLabels, highlight, picked, object })
   data.current = { shown, frameSrc, seamLabels, highlight, picked, object }
@@ -158,6 +182,13 @@ export function Viewer3D(props: Props) {
     glass.current?.setData(shown.scene)
   }, [shown])
 
+  const own = object?.params.kind === 'mesh' && fold === 1 ? object.params.mesh : null
+  const metalOf = props.hardware === undefined ? own : props.hardware
+  const metal = useMemo(() => (metalOf ? hardwareSolids(metalOf, props.pickedHardware, ajar) : null), [metalOf, props.pickedHardware, ajar])
+  const metalRef = useRef(metal)
+  metalRef.current = metal
+  useEffect(() => glass.current?.setMetal(metal), [metal])
+
   const goTo = (name: ViewName, keepZoom = true) => {
     const v = view.current
     const t = VIEWS[name]
@@ -165,7 +196,7 @@ export function Viewer3D(props: Props) {
     v.to = { yaw: shortWay(v.yaw, t.yaw), pitch: t.pitch, zoom: keepZoom ? v.zoom : 1, panX: keepZoom ? v.panX : 0, panY: keepZoom ? v.panY : 0 }
   }
   /** Look straight at a face (or at a point) and centre it. */
-  const frameOn = (face: number | null, point?: V3) => {
+  const frameOn = (face: number | null, point?: V3, below = 0) => {
     const ctx = ctxRef.current
     const d = data.current
     if (!ctx) return
@@ -181,17 +212,32 @@ export function Viewer3D(props: Props) {
       target = f.xyz.reduce((a, p) => [a[0] + p[0] / f.xyz.length, a[1] + p[1] / f.xyz.length, a[2] + p[2] / f.xyz.length] as V3, [0, 0, 0] as V3)
       const rf = Math.max(...f.xyz.map((p) => Math.hypot(p[0] - target[0], p[1] - target[1], p[2] - target[2]))) || 1
       zoom = Math.max(0.2, Math.min(12, (0.85 * ctx.frame.radius) / rf))
+      // with a bar along the top: as large as fits under it
+      for (let i = 0; below && i < 3; i++) {
+        const c = camera({ ...v, yaw, pitch, zoom, panX: 0, panY: 0 }, ctx.frame)
+        const s = f.xyz.map((p) => c.proj(p))
+        const w = (Math.max(...s.map((p) => p.x)) - Math.min(...s.map((p) => p.x))) / ctx.dpr, h = (Math.max(...s.map((p) => p.y)) - Math.min(...s.map((p) => p.y))) / ctx.dpr
+        zoom = Math.max(0.2, Math.min(12, zoom * Math.min((ctx.w - 160) / w, (ctx.h - below - 50) / h)))
+      }
     } else if (point) target = point
     else return
     const cam = camera({ ...v, yaw, pitch, zoom, panX: 0, panY: 0 }, ctx.frame)
     const p = cam.proj(target)
     const Wd = ctx.w * ctx.dpr, Hd = ctx.h * ctx.dpr
-    v.to = { yaw, pitch, zoom, panX: (Wd / 2 - p.x) / ctx.dpr, panY: (Hd / 2 - p.y) / ctx.dpr }
+    // the middle of what's seen, which on a sloping outline isn't the average of its corners
+    const ys = face !== null && below ? d.shown.faces[face].xyz.map((q) => cam.proj(q).y) : [p.y]
+    const y = (Math.min(...ys) + Math.max(...ys)) / 2
+    v.to = { yaw, pitch, zoom, panX: (Wd / 2 - p.x) / ctx.dpr, panY: (Hd / 2 - y) / ctx.dpr + (below ? below / 2 - 10 : 0) }
   }
   useEffect(() => {
     if (!jump) return
-    if (jump.name) goTo(jump.name, jump.name !== 'home')
-    else if (jump.face !== undefined || jump.point) frameOn(jump.face ?? null, jump.point)
+    const v = view.current
+    if (jump.keep) before.current ??= { yaw: v.yaw, pitch: v.pitch, zoom: v.zoom, panX: v.panX, panY: v.panY }
+    if (jump.back) {
+      if (before.current) v.to = { ...before.current, yaw: shortWay(v.yaw, before.current.yaw) }
+      before.current = null
+    } else if (jump.name) goTo(jump.name, jump.name !== 'home')
+    else if (jump.face !== undefined || jump.point) frameOn(jump.face ?? null, jump.point, jump.keep ? 100 : 0)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [jump])
 
@@ -199,6 +245,7 @@ export function Viewer3D(props: Props) {
     const g = glCanvas.current ? createGlassScene(glCanvas.current) : null
     glass.current = g
     if (g) g.setData(data.current.shown.scene)
+    g?.setMetal(metalRef.current)
     return () => {
       g?.dispose()
       glass.current = null
@@ -330,6 +377,7 @@ export function Viewer3D(props: Props) {
           g.fillText(tag.label, q.x, q.y + 0.5 * dpr)
         }
       }
+      if (gaps.current?.length) drawGaps(g, ctx, gaps.current)
       cbs.current.tool?.draw?.(g, ctx)
       drawGizmo(g, cam, Wd, dpr, gizmoHits)
     }
@@ -390,7 +438,12 @@ export function Viewer3D(props: Props) {
     let byTool = false
     // right-click goes to the tool first (to cancel an operation); a right-drag it doesn't take pans
     if (!onGizmo && !orbitBtn && (!panBtn || e.button === 2) && ctxRef.current && cbs.current.tool?.down?.(p, ctxRef.current)) byTool = true
-    v.drag = { x: e.clientX, y: e.clientY, yaw: v.yaw, pitch: v.pitch, panX: v.panX, panY: v.panY, pan: panBtn && !(e.button === 1 && !e.shiftKey), moved: false, byTool, gizmo: onGizmo }
+    v.drag = { x: e.clientX, y: e.clientY, yaw: v.yaw, pitch: v.pitch, panX: v.panX, panY: v.panY, pan: (panBtn && !(e.button === 1 && !e.shiftKey)) || (!byTool && e.button === 0 && e.shiftKey), moved: false, byTool, gizmo: onGizmo }
+  }
+  // what's under the pointer changes the cursor, without drawing the page again
+  const showCursor = () => {
+    const c = cbs.current.tool?.cursor?.()
+    if (c && canvas.current) canvas.current.style.cursor = c
   }
   const move = (e: React.PointerEvent) => {
     const v = view.current
@@ -406,7 +459,9 @@ export function Viewer3D(props: Props) {
     const ctx = ctxRef.current
     const p = info(e)
     if (!v.drag) {
-      if (ctx && cbs.current.tool?.move?.(p, ctx, false)) return
+      const took = ctx && cbs.current.tool?.move?.(p, ctx, false)
+      showCursor()
+      if (took) return
       const f = faceUnder(p.q)
       if (f !== hoverRef.current) {
         hoverRef.current = f
@@ -418,6 +473,7 @@ export function Viewer3D(props: Props) {
     if (Math.abs(dx) + Math.abs(dy) > 3) v.drag.moved = true
     if (v.drag.byTool) {
       if (ctx) cbs.current.tool?.move?.(p, ctx, true)
+      showCursor()
       return
     }
     if (v.drag.pan) {
@@ -475,6 +531,17 @@ export function Viewer3D(props: Props) {
       const v = view.current
       v.spinning = false
       v.to = null
+      if (cbs.current.nav === 'trackpad' && !e.ctrlKey) {
+        // two fingers turn the view; with Shift they slide it (pinching arrives as Ctrl + wheel)
+        if (e.shiftKey) {
+          v.panX -= e.deltaX || e.deltaY
+          v.panY -= e.deltaX ? e.deltaY : 0
+        } else {
+          v.yaw -= e.deltaX * 0.006
+          v.pitch = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, v.pitch - e.deltaY * 0.006))
+        }
+        return
+      }
       const r = cv.getBoundingClientRect()
       const k = Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015))
       const zoom = Math.max(0.2, Math.min(12, v.zoom * k))
@@ -504,10 +571,19 @@ export function Viewer3D(props: Props) {
       else if (k === 'Numpad7' || (digit && k === 'Digit7')) goTo(opp ? 'bottom' : 'top')
       else if (k === 'Numpad5' || (digit && k === 'Digit5')) v.ortho = !v.ortho
       else if (k === 'Numpad9') goTo(v.pitch > 0 ? 'bottom' : 'top')
-      else if (k === 'Home' || (k === 'KeyF' && !e.ctrlKey)) goTo('home', false)
+      else if (k === 'Home' || (k === 'KeyF' && !e.ctrlKey)) {
+        cbs.current.onFit?.()
+        goTo('home', false)
+      }
       else if (k === 'NumpadDecimal' || k === 'Period') {
+        const ff = cbs.current.tool?.focusFace?.() ?? null
+        const pl = cbs.current.tool?.focusPlane?.() ?? null
         const fp = cbs.current.tool?.focus?.()
-        if (fp) frameOn(null, fp)
+        if (ff !== null) frameOn(ff)
+        else if (pl) {
+          const o = faceOnView(pl.n)
+          v.to = { yaw: shortWay(v.yaw, o.yaw), pitch: o.pitch, zoom: v.zoom, panX: 0, panY: 0 }
+        } else if (fp) frameOn(null, fp)
         else if (data.current.picked !== null) frameOn(data.current.picked)
         else goTo('home', false)
       } else if (k === 'Numpad4' || (k === 'ArrowLeft' && !cbs.current.tool)) v.to = { yaw: v.yaw - step, pitch: v.pitch, zoom: v.zoom, panX: v.panX, panY: v.panY }
@@ -528,6 +604,10 @@ export function Viewer3D(props: Props) {
     }
   }
   const cursor = tool?.cursor?.() ?? 'grab'
+  // a tool may have changed it since
+  useEffect(() => {
+    if (canvas.current) canvas.current.style.cursor = tool?.cursor?.() ?? 'grab'
+  }, [tool])
   return (
     <div className={`viewer3d ${props.className ?? ''}`} style={{ width: W, height: H }}>
       <canvas ref={glCanvas} className="viewer3d-gl" style={{ width: W, height: H }} aria-hidden />
