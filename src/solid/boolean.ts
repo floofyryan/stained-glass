@@ -10,7 +10,7 @@
  */
 import type { Manifold } from 'manifold-3d'
 import type { Mesh, MeshFace, V3 } from '../model/types'
-import { cleanup, edgeEnds, edgeKey, edges } from '../mesh/mesh'
+import { cleanup, edgeEnds, edgeKey, edges, type EdgeInfo } from '../mesh/mesh'
 import { newell, vcross, vdist, vdot, vlen, vnorm, vsub } from '../mesh/v3'
 import { solid } from './engine'
 import { splitHoles, type HoleStyle } from './splitHoles'
@@ -34,7 +34,12 @@ function faceTriangles(ps: V3[]): [number, number, number][] {
   return solid()!.triangulate([ps.map((p) => [vdot(p, u), vdot(p, w)] as [number, number])], 1e-9) as [number, number, number][]
 }
 
-export const isClosed = (m: Mesh) => m.faces.length > 0 && [...edges(m).values()].every((e) => e.faces.length === 2)
+/** As many faces run along an edge one way as the other: where two corners of a solid meet along a line there are four. */
+export const balanced = (m: Mesh, e: EdgeInfo) => e.faces.reduce((s, i) => {
+  const l = m.faces[i].loop
+  return s + (l[(l.indexOf(e.a) + 1) % l.length] === e.b ? 1 : -1)
+}, 0) === 0
+export const isClosed = (m: Mesh) => m.faces.length > 0 && [...edges(m).values()].every((e) => e.faces.length === 2 || balanced(m, e))
 
 /** A closed mesh as an engine solid. faceID = first + face number. The caller deletes it. */
 function toManifold(m: Mesh, first: number): Manifold | null {

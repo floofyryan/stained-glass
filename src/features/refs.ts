@@ -54,6 +54,8 @@ export const bodyIds = (m: Mesh) => [...new Set(m.faces.map(bodyId))]
 export function bodyName(m: Mesh, id: string): string {
   const b = m.bodies?.find((x) => x.id === id)
   if (b) return b.name
+  // the one it began with, wherever it comes in the list now
+  if (!id) return 'Part 1'
   const i = bodyIds(m).indexOf(id)
   return `Part ${i < 0 ? 1 : i + 1}`
 }

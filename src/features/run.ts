@@ -7,6 +7,7 @@ import { pointInPolygon } from '../geometry/polygon'
 import { combine, isClosed, NOT_READY, type BoolOp, type SolidError } from '../solid/boolean'
 import { doorsOf, keepHardware, spotsOf } from '../hardware/hardware'
 import { solid } from '../solid/engine'
+import { sortOut } from '../solid/mend'
 import { splitHoles } from '../solid/splitHoles'
 import { stitch } from '../solid/stitch'
 import { curveProblem, trimAt } from './curves'
@@ -71,9 +72,21 @@ export function runFeature(m: Mesh, f: Feature, ctx: RunContext = {}): RunOut {
 
 // ---- helpers ----------------------------------------------------------------
 
+/** A part with its openings closed, if nothing is wrong with it. */
+const whole = (b: Mesh, key?: string): Mesh | null => {
+  const E = edges(b)
+  // a pane on its own would close into a solid with nothing in it
+  if (b.faces.length > 1 && b.faces.some((f) => f.loop.every((v, i) => E.get(edgeKey(v, f.loop[(i + 1) % f.loop.length]))!.faces.length === 1))) return null
+  const c = closeRims(b, key)
+  return c && isClosed(c) ? c : null
+}
 const ready = (m: Mesh, id: string): Mesh | SolidError => {
-  const b = closeRims(takeBody(m, id), `rim${id}`)
-  return b && isClosed(b) ? b : { error: 'This part has edges shared by three or more faces, or loose faces, so it has no clear inside. Fix those in the glass check first.' }
+  const b = whole(takeBody(m, id), `rim${id}`)
+  if (b) return b
+  // something is wrong somewhere in it: work with what does have an inside
+  const s = sortOut(takeBody(m, id))
+  const c = s && closeRims(s.solid, `rim${id}`)
+  return c && isClosed(c) ? c : { error: 'This part has edges shared by three or more faces, or loose faces, so it has no clear inside. Fix those in the glass check first.' }
 }
 
 /** One solid of the model joined with, cut by or intersected with a tool. */
@@ -82,7 +95,20 @@ function solidOp(m: Mesh, body: string, tool: Mesh, op: BoolOp, o: { rename?: Ma
   if (isErr(a)) return a
   const r = combine(a, tool, op, { rename: o.rename, keepSeams: o.seam })
   if (isErr(r)) return r
-  return { mesh: putBody(m, body, r.mesh) }
+  return { mesh: withLoose(putBody(m, body, r.mesh), m, body) }
+}
+/** Glass that isn't part of a solid's outside (an inner wall, a loose piece) stays where it was. */
+function withLoose(out: Mesh, before: Mesh, body: string, into = body): Mesh {
+  const b = takeBody(before, body)
+  if (whole(b)) return out
+  const s = sortOut(b)
+  if (!s?.extra.length) return out
+  const k = out.verts.length, taken = new Set(out.faces.map((f) => f.id))
+  const add = s.extra.filter((f) => !taken.has(f.id)).map((f): MeshFace => {
+    const { body: _b, ...g } = f
+    return { ...g, loop: f.loop.map((v) => v + k), ...(into ? { body: into } : {}) }
+  })
+  return tidy({ ...out, verts: [...out.verts, ...s.verts], faces: [...out.faces, ...add] })
 }
 
 /** Do two solids overlap or share part of a face? (Then this is the two of them joined.) */
@@ -93,14 +119,16 @@ function joined(m: Mesh, body: string, tool: Mesh): Mesh | null {
   if ([0, 1, 2].some((k) => p.min[k] > q.max[k] + 1e-6 || q.min[k] > p.max[k] + 1e-6)) return null
   const r = combine(a, tool, 'join')
   if (isErr(r)) return null
-  return faceParts(r.mesh).length < faceParts(a).length + faceParts(tool).length ? r.mesh : null
+  // meeting only along a line isn't joined: there is nothing to hold them together
+  return faceParts(r.mesh, true).length < faceParts(a, true).length + faceParts(tool, true).length ? r.mesh : null
 }
 
 /** Two parts made into one, under the first one's name. */
 function merge(m: Mesh, body: string, id: string, seam = false): { mesh: Mesh } | SolidError {
   const other = ready(m, id)
   if (isErr(other)) return other
-  return solidOp(putBody(m, id, null), body, other, 'join', { seam })
+  const r = solidOp(putBody(m, id, null), body, other, 'join', { seam })
+  return isErr(r) ? r : { mesh: withLoose(r.mesh, m, id, body) }
 }
 
 /** What was just added to a part reaches others: they become one with it. Parts that only lay beside it already are left as they were. */
@@ -144,8 +172,7 @@ function addTool(m: Mesh, tool: Mesh, op: SolidOp, body: string | string[] | nul
     for (const id of hit.slice(1)) {
       const r = solidOp(out, id, tool, 'join')
       if (isErr(r)) return r
-      const grown = takeBody(r.mesh, id)
-      const s = solidOp(putBody(r.mesh, id, null), first, grown, 'join')
+      const s = merge(r.mesh, first, id)
       if (isErr(s)) return s
       out = s.mesh
     }

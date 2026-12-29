@@ -3,6 +3,7 @@ import type { Frame, Mesh, MeshFace, Pt, V3 } from '../model/types'
 import { cleanup, faceParts, weld } from '../mesh/mesh'
 import { flatten2D, newell, vadd, vcross, vdist, vdot, vnorm, vscale, vsub } from '../mesh/v3'
 import { splitHoles } from '../solid/splitHoles'
+import { stitch } from '../solid/stitch'
 import { triangulate2D } from '../mesh/ops'
 import { to3 } from './frame'
 import type { Region } from './regions'
@@ -43,7 +44,7 @@ export function regionLoops(r: Region): { verts: V3[]; loops: number[][] } {
   const outer = put(r.outer), holes = r.holes.map(put)
   const loops = holes.length ? splitHoles(verts, outer, holes, r.frame.n, 'corners') : [outer]
   // a split can put a new corner on a neighbour's edge
-  const m = weld({ verts, faces: loops.map((loop, i) => ({ id: `a${i}`, loop })) }, 1e-7)
+  const m = stitch(weld({ verts, faces: loops.map((loop, i) => ({ id: `a${i}`, loop })) }, 1e-7))
   return { verts: m.verts, loops: m.faces.map((f) => f.loop) }
 }
 

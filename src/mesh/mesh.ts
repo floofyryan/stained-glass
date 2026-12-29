@@ -197,8 +197,8 @@ export function orientOutward(m: Mesh, opts: { keep?: number[]; outward?: boolea
   return { ...m, faces }
 }
 
-/** Separate pieces of the mesh: faces joined by edges. */
-export function faceParts(m: Mesh): number[][] {
+/** Separate pieces of the mesh: faces joined by edges. apart: an edge where more than two faces meet doesn't join them. */
+export function faceParts(m: Mesh, apart = false): number[][] {
   const E = edges(m)
   const seen = m.faces.map(() => false)
   const out: number[][] = []
@@ -212,7 +212,9 @@ export function faceParts(m: Mesh): number[][] {
       part.push(fi)
       const f = m.faces[fi]
       f.loop.forEach((a, j) => {
-        for (const g of E.get(edgeKey(a, f.loop[(j + 1) % f.loop.length]))!.faces)
+        const beside = E.get(edgeKey(a, f.loop[(j + 1) % f.loop.length]))!.faces
+        if (apart && beside.length > 2) return
+        for (const g of beside)
           if (!seen[g]) {
             seen[g] = true
             q.push(g)

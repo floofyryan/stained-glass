@@ -3,13 +3,14 @@ import { objectJoints } from '../geometry/assembly'
 import { newProject } from '../model/defaults'
 import { applyObject, meshParams } from '../store/features'
 import type { Mesh, V3 } from '../model/types'
-import { checkMesh, edgeAngle, edgeCorner, edges, edgeEnds, faceVerts, flatness, meshBounds } from '../mesh/mesh'
+import { checkMesh, edgeAngle, edgeCorner, edges, edgeEnds, faceVerts, flatness, meshBounds, weld } from '../mesh/mesh'
 import { primitive } from '../mesh/shapes'
 import { newell, vdot, vnorm } from '../mesh/v3'
 import { isClosed, volume } from '../solid/boolean'
 import { loadSolid } from '../solid/engine'
+import { stitch } from '../solid/stitch'
 import { FLOOR } from './frame'
-import { refEdge, refFace } from './refs'
+import { bodyIds, bodyName, refEdge, refFace } from './refs'
 import { refRegion, regionsOn } from './regions'
 import { runFeature } from './run'
 import { closeRims } from './solids'
@@ -385,6 +386,9 @@ describe('parts that meet', () => {
     expect(r.joins).toEqual(['Part 2'])
     sound(r.mesh, 12 * 4 * 4)
     expect(r.mesh.faces.length).toBe(6)
+    // and short of it, the two still have names of their own
+    const two = go(pair(), 1).mesh
+    expect(bodyIds(two).map((id) => bodyName(two, id)).sort()).toEqual(['Part 1', 'Part 2'])
   })
   it('pulled into it or right through it is one part too; short of it, both are left alone', () => {
     sound(go(pair(), 6).mesh, 192)
@@ -537,5 +541,63 @@ describe('pulling an edge', () => {
     expect(r.joins).toEqual(['Part 2'])
     expect(isClosed(r.mesh)).toBe(true)
     expect(flat(r.mesh)).toBe(true)
+  })
+})
+
+const weldAll = (m: Mesh) => weld(m)
+const tidyUp = (m: Mesh) => stitch(weld(m))
+describe('a part with something wrong in it', () => {
+  const parts = (m: Mesh) => new Set(m.faces.map((f) => f.body ?? '')).size
+  /** a window drawn on the front and pushed in, and the top pulled up */
+  const works = (m: Mesh, vol: number) => {
+    const top = pullFace(m, UP, 1)
+    expect(flat(top.mesh)).toBe(true)
+    const n = rect(m, FRONT, 0, 0, 1, 1)
+    const out = pull(n, 1), into = pull(n, -0.5)
+    for (const [r, v] of [[out, vol + 1], [into, vol - 0.5]] as const) {
+      // what is wrong with it is still there, and still in the check, but the rest is right
+      const body = r.mesh.faces.filter((f) => !f.id.startsWith('bad'))
+      expect(volume({ ...r.mesh, faces: body })).toBeCloseTo(v, 3)
+    }
+    return out.mesh
+  }
+  const add = (m: Mesh, vs: V3[], id = 'bad') => ({ ...m, verts: [...m.verts, ...vs], faces: [...m.faces, { id, loop: vs.map((_, i) => m.verts.length + i) }] })
+
+  it('shapes that meet only along an edge or at a corner stay two parts', () => {
+    const m = box(4, 4, 4)
+    for (const at of [[4, 0, 4], [4, 4, 0], [4, 4, 4]] as V3[]) {
+      const r = run(m, { kind: 'shape', name: 'Cube', mesh: box(4, 4, 4), at, op: 'auto' })
+      expect(r.op).toBe('new')
+      expect(parts(r.mesh)).toBe(2)
+    }
+  })
+  it('two blocks already joined along an edge can still be pulled and drawn on', () => {
+    const a = box(4, 4, 4)
+    const m = weldAll({ verts: [...a.verts, ...a.verts.map((p): V3 => [p[0] + 4, p[1], p[2] - 4])], faces: [...a.faces, ...a.faces.map((f, i) => ({ id: `z${i}`, loop: f.loop.map((v) => v + a.verts.length) }))] })
+    expect([...edges(m).values()].some((e) => e.faces.length === 4)).toBe(true)
+    const f = m.faces.find((x) => !x.id.startsWith('z') && vdot(newell(faceVerts(m, x)), FRONT) > 0.999)!
+    const r = run(m, { kind: 'pull', faces: [refFace(m, f)], d: 1, extent: { to: 'distance' }, op: 'auto', seam: false })
+    expect(volume(r.mesh)).toBeCloseTo(128 + 16, 3)
+  })
+  it('an inner wall, a loose piece, or a fin doesn’t stop the rest being worked on, and isn’t lost', () => {
+    const m = box(4, 4, 4)
+    const wall = tidyUp(add(m, [[0, 0, -2], [0, 0, 2], [0, 4, 2], [0, 4, -2]]))
+    const loose = add(m, [[8, 0, 0], [9, 0, 0], [9, 1, 0]])
+    const fin = tidyUp(add(m, [[2, 0, 2], [5, 0, 5], [5, 4, 5], [2, 4, 2]]))
+    for (const x of [wall, loose, fin]) expect(works(x, 64).faces.some((f) => f.id.startsWith('bad'))).toBe(true)
+  })
+  it('two layers of glass shut inside a part go when it is next worked on', () => {
+    const a = box(4, 4, 4)
+    const m = weldAll({ verts: [...a.verts, ...a.verts.map((p): V3 => [p[0] + 4, p[1], p[2]])], faces: [...a.faces, ...a.faces.map((f, i) => ({ id: `z${i}`, loop: f.loop.map((v) => v + a.verts.length) }))] })
+    const r = pullFace(m, FRONT, 1).mesh
+    expect(volume(r)).toBeCloseTo(128 + 16, 3)
+    expect(checkMesh(r).filter((i) => i.kind === 'nonmanifold')).toEqual([])
+  })
+  it('a shape drawn across the rim of a small face still makes a solid', () => {
+    const b = run(box(4, 4, 4), { kind: 'shape', name: 'Ball', mesh: primitive('ball'), at: [0, 4, 0], op: 'auto' }).mesh
+    for (const f of b.faces.slice(0, 12)) {
+      const n = run(b, { kind: 'sketch', on: refFace(b, f), sketch: { name: 'R', frame: FLOOR, curve: { kind: 'rect', x: 0, y: 0, w: 0.5, h: 0.5 } } }).mesh
+      expect(isClosed(pull(n, 0.5).mesh)).toBe(true)
+    }
   })
 })
