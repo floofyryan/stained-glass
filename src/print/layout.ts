@@ -6,6 +6,7 @@
  */
 import { flattenLine } from '../geometry/bezier'
 import { tapeFirst } from '../geometry/copper'
+import type { PlacedShape } from '../geometry/fittings'
 import { flattenLoops } from '../geometry/loops'
 import { bbox, pointInPolygon, type Poly } from '../geometry/polygon'
 import { labelPoint, type Piece } from '../geometry/regions'
@@ -208,6 +209,8 @@ export type PrintSource = {
   lines: LeadLine[]
   /** wire and tape on top of the glass, drawn at full size */
   copper?: CopperLine[]
+  /** hinges, rings and other hardware, in place */
+  fittings?: PlacedShape[]
   pieces: Piece[]
   cutting: CuttingPiece[]
   assigned: Map<string, PieceAssignment>
@@ -276,6 +279,10 @@ export function patternDrawing(src: PrintSource, o: DrawOptions): Drawing {
       ]
   for (const pts of outlines) prims.push({ kind: 'poly', pts, closed: true, stroke: INK, width: w })
   for (const c of tapeFirst(src.copper ?? [])) prims.push({ kind: 'poly', pts: flattenLine(c, 0.005), closed: false, stroke: COPPER, width: Math.max(0.02, c.width) })
+  for (const s of src.fittings ?? []) {
+    if (s.fill === 'light' && s.of.kind !== 'hinge' && s.of.kind !== 'clasp') continue // just a shine
+    prims.push(s.wire ? { kind: 'poly', pts: s.pts, closed: s.closed, stroke: COPPER, width: Math.max(0.02, s.wire) } : { kind: 'poly', pts: s.pts, closed: s.closed, stroke: COPPER, width: 0.015, fill: '#faefe4' })
+  }
   for (const p of src.pieces) prims.push(...pieceLabels(p.outer, p.holes, p.number, lib.get(src.assigned.get(p.id)?.glassId ?? ''), src.assigned.get(p.id), o, p.label))
   for (const t of src.seamTags ?? []) {
     prims.push({ kind: 'circle', x: t.at.x, y: t.at.y, r: 0.13, stroke: INK, width: 0.012, fill: '#ffffff' })
@@ -297,6 +304,19 @@ function pieceLabels(outer: Poly, holes: Poly[], number: number, g: GlassSheet |
   }
   if (o.grain && g && g.grain !== 'none' && span > 0.6) out.push(...arrow({ x: lp.x, y: lp.y - size * 1.1 }, grainAngleOf(a, g), Math.min(0.7, span * 0.45), 0.012))
   return out
+}
+
+/** A drawing with room for what sticks out past its edge, such as hanging rings. */
+export function withOverhang(d: Drawing, fittings: PlacedShape[] = []): Drawing {
+  const pts = fittings.flatMap((s) => s.pts)
+  if (!pts.length) return d
+  const room = 0.06
+  const l = Math.max(0, room - Math.min(...pts.map((p) => p.x)))
+  const t = Math.max(0, room - Math.min(...pts.map((p) => p.y)))
+  const r = Math.max(0, Math.max(...pts.map((p) => p.x)) + room - d.width)
+  const b = Math.max(0, Math.max(...pts.map((p) => p.y)) + room - d.height)
+  if (!l && !t && !r && !b) return d
+  return { width: d.width + l + r, height: d.height + t + b, prims: d.prims.map((p) => (p.kind === 'poly' ? { ...p, pts: p.pts.map((q) => ({ x: q.x + l, y: q.y + t })) } : { ...p, x: p.x + l, y: p.y + t })) }
 }
 
 export type TemplatePlacement = { pieceId: string; dx: number; dy: number; rotated: boolean }

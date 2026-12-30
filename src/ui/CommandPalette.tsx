@@ -3,10 +3,11 @@
  * recent project, or (in Model) run any modelling command.
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { FITTING_KINDS, FITTINGS } from '../geometry/fittings'
 import type { Project } from '../model/types'
 import { listProjects, openProject } from '../store/persist'
 import { useModel } from '../store/model'
-import { useStore, type CopperTool, type Mode, type Tool } from '../store/store'
+import { useStore, type AccessoryTool, type Mode, type Tool } from '../store/store'
 import { OPERATORS } from './model/operators'
 import { STEP_LABELS, stepsFor } from './workflow'
 
@@ -17,22 +18,25 @@ const TOOL_NAMES: [Tool, string, string][] = [
   ['line', 'Straight line', 'L'],
   ['curve', 'Quick curve', 'C'],
   ['shape', 'Shapes', 'S'],
+  ['text', 'Text', 'T'],
   ['image', 'Pictures', 'I'],
   ['pan', 'Pan', 'H'],
 ]
 
-const COPPER_NAMES: [CopperTool, string, string][] = [
+const ACCESSORY_NAMES: [AccessoryTool, string, string][] = [
   ['pen', 'Pen', 'P'],
   ['line', 'Straight line', 'L'],
   ['curve', 'Quick curve', 'C'],
   ['shape', 'Shapes', 'S'],
+  ['text', 'Text', 'T'],
+  ['fitting', 'Hardware', 'A'],
 ]
 
 const STEP_WORDS: Record<Mode, string> = {
   model: 'shape 3d mesh blender',
   draw: 'lines lead pieces',
   glass: 'colour color fill',
-  copper: 'wire tape foil overlay decoration pen',
+  accessories: 'copper wire tape overlay decoration pen hinges hooks rings hanging clasp feet knobs gems hardware fittings',
   check: 'cuttability problems issues',
   seams: 'foil lead width',
   layout: 'sheets nest cut',
@@ -56,8 +60,9 @@ export function CommandPalette({ onClose, onLibrary }: { onClose: () => void; on
     const is3d = !!st.project.shape?.object
     const out: Cmd[] = []
     stepsFor(is3d).forEach((m, k) => out.push({ id: `step-${m}`, label: `Go to ${STEP_LABELS[m]}`, group: 'Step', key: String(k + 1), words: STEP_WORDS[m], run: () => set({ mode: m, selectedPiece: null }) }))
-    for (const [t, name, key] of TOOL_NAMES) out.push({ id: `tool-${t}`, label: `${name} tool`, group: 'Draw', key, run: () => set({ mode: 'draw', tool: t }) })
-    for (const [t, name, key] of COPPER_NAMES) out.push({ id: `copper-${t}`, label: `${name} tool`, group: 'Copper', key, words: 'wire tape bézier bezier', run: () => set({ mode: 'copper', copperTool: t }) })
+    for (const [t, name, key] of TOOL_NAMES) out.push({ id: `tool-${t}`, label: `${name} tool`, group: 'Draw', key, words: t === 'text' ? 'letters numbers name date write' : undefined, run: () => set({ mode: 'draw', tool: t }) })
+    for (const [t, name, key] of ACCESSORY_NAMES) out.push({ id: `accessory-${t}`, label: `${name} tool`, group: 'Accessories', key, words: t === 'fitting' ? 'fittings' : `copper wire tape ${t === 'text' ? 'letters numbers name date write' : 'bézier bezier'}`, run: () => set({ mode: 'accessories', accessoryTool: t }) })
+    for (const k of FITTING_KINDS) out.push({ id: `fitting-${k}`, label: `Add a ${FITTINGS[k].label.toLowerCase()}`, group: 'Accessories', words: `hardware ${FITTINGS[k].many}`, run: () => set({ mode: 'accessories', accessoryTool: 'fitting', selection: [], fitting: { ...useStore.getState().fitting, kind: k } }) })
     out.push(
       { id: 'projects', label: 'Projects…', group: 'App', words: 'new open sample backup import', run: () => set({ projectsOpen: true }) },
       { id: 'library', label: 'My glass…', group: 'App', words: 'library sheets colours', run: onLibrary },

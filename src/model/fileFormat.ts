@@ -4,7 +4,8 @@
  * whole glass library. Imports are checked and filled in with defaults.
  */
 import { defaultChecks, defaultLayout, defaultSeams, uid } from './defaults'
-import { GLASS_TYPES, type CopperLine, type GlassSheet, type LeadLine, type Mesh, type MeshFace, type Modifier, type Object3D, type ObjectFace, type ObjectKind, type ObjectParams, type PanelShape, type PathSeg, type V3, type PieceAssignment, type Project, type Pt, type TraceImage } from './types'
+import { FITTING_KINDS, FITTINGS } from '../geometry/fittings'
+import { GLASS_TYPES, type CopperLine, type Fitting, type FittingKind, type GlassSheet, type LeadLine, type Mesh, type MeshFace, type Modifier, type Object3D, type ObjectFace, type ObjectKind, type ObjectParams, type PanelShape, type PathSeg, type V3, type PieceAssignment, type Project, type Pt, type TraceImage } from './types'
 
 export const FILE_APP = 'glass-studio'
 export const FILE_VERSION = 1
@@ -53,7 +54,15 @@ function readCopper(v: unknown): CopperLine | null {
   const l = readLine(v)
   if (!l || !isObj(v)) return null
   const kind = v.kind === 'tape' ? 'tape' : 'wire'
-  return { ...l, kind, width: num(v.width, kind === 'tape' ? 3 / 16 : 0.04, 0.005, 3) }
+  return { ...l, kind, width: num(v.width, kind === 'tape' ? 3 / 16 : 0.04, 0.005, 3), ...(typeof v.group === 'string' ? { group: v.group } : {}) }
+}
+
+function readFitting(v: unknown): Fitting | null {
+  if (!isObj(v) || !FITTING_KINDS.includes(v.kind as FittingKind)) return null
+  const at = pt(v.at)
+  if (!at) return null
+  const kind = v.kind as FittingKind
+  return { id: str(v.id, uid('ft_')), kind, at, angle: num(v.angle, 0, -360, 360), size: num(v.size, FITTINGS[kind].start, 0.1, 12), ...(kind === 'gem' && /^#[0-9a-f]{6}$/i.test(str(v.color, '')) ? { color: v.color as string } : {}) }
 }
 
 function readAssignment(v: unknown): PieceAssignment | null {
@@ -116,6 +125,8 @@ export function readProject(v: unknown): Project {
   if (shape) p.shape = shape
   const copper = (Array.isArray(v.copper) ? v.copper : []).map(readCopper).filter((c): c is CopperLine => !!c)
   if (copper.length) p.copper = copper
+  const fittings = (Array.isArray(v.fittings) ? v.fittings : []).map(readFitting).filter((f): f is Fitting => !!f)
+  if (fittings.length) p.fittings = fittings
   return p
 }
 

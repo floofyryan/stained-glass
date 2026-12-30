@@ -11,11 +11,27 @@ export type LeadLine = {
 }
 
 export type CopperKind = 'wire' | 'tape'
-/** Copper laid on top of the glass (the Copper step). Decoration: it never divides a piece. */
+/** Copper laid on top of the glass (the Accessories step). Decoration: it never divides a piece. */
 export type CopperLine = LeadLine & {
+  /** the strokes of one piece of text share this, so they are picked and moved as one */
+  group?: string
   kind: CopperKind
   /** thickness of the wire, or width of the tape (in) */
   width: number
+}
+
+export type FittingKind = 'hinge' | 'clasp' | 'ring' | 'hook' | 'foot' | 'knob' | 'gem'
+/** A piece of hardware fixed to the glass or its edge (the Accessories step). It never changes what is cut. */
+export type Fitting = {
+  id: string
+  kind: FittingKind
+  at: Pt
+  /** the way it faces, degrees clockwise from up the page; on an edge it faces out */
+  angle: number
+  /** length or width as it is sold (in) */
+  size: number
+  /** glass gems */
+  color?: string
 }
 
 export type TraceImage = {
@@ -140,6 +156,8 @@ export type Project = {
   assignments: PieceAssignment[]
   /** copper wire and tape on top of the glass */
   copper?: CopperLine[]
+  /** hinges, rings and other hardware */
+  fittings?: Fitting[]
   /** pictures to trace over, bottom first */
   traces?: TraceImage[]
   seams: SeamSettings

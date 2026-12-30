@@ -34,7 +34,7 @@ export const copperSize = (kind: CopperKind, width: number) =>
 
 /** Do something made for lead lines to copper; every line keeps its own material and size. */
 export const eachCopper = (copper: CopperLine[], fn: (lines: LeadLine[]) => LeadLine[]): CopperLine[] =>
-  copper.flatMap((c) => fn([c]).map((l) => ({ ...l, kind: c.kind, width: c.width })))
+  copper.flatMap((c) => fn([c]).map((l) => ({ ...l, kind: c.kind, width: c.width, ...(c.group ? { group: c.group } : {}) })))
 
 /** Move copper with the design: every point goes through the same mapping. */
 export const mapCopper = (copper: CopperLine[], f: (p: Pt) => Pt): CopperLine[] =>

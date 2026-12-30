@@ -1,13 +1,15 @@
 import { panelOf } from '../geometry/outline'
 import { create } from 'zustand'
 import { newProject, starterLibrary, uid } from '../model/defaults'
-import type { CopperKind, CopperLine, GlassSheet, LeadLine, Project } from '../model/types'
+import type { CopperKind, CopperLine, Fitting, FittingKind, GlassSheet, LeadLine, Project, Pt } from '../model/types'
 import type { LayoutPlan } from './analysis'
 import { dedupeLines, type ShapeKind, type Symmetry } from '../geometry/shapes'
 import { eachCopper, onGlass } from '../geometry/copper'
+import { carryFittings, FITTINGS, GEM_COLOR, repeatFittings } from '../geometry/fittings'
+import type { TextAround, WireStyle } from '../geometry/text'
 import { repeatCopies } from '../geometry/object3d'
 import { describe, diffProjects, isEmpty, mapDiff, rebase, type Step, type StepEdit, type StepMeta } from './timeline'
-import { runEdit } from './features'
+import { applyText, runEdit, type TextSettings } from './features'
 import { faceRemap, OBJECT_LABELS } from '../geometry/object3d'
 import { SHAPE_LABELS } from '../geometry/outline'
 
@@ -19,7 +21,7 @@ function remapSteps(steps: Step[], from: Project, to: Project): Step[] {
   const m = faceRemap(a, b)
   const out: Step[] = []
   for (const s of steps) {
-    out.push({ ...s, diff: mapDiff(s.diff, m.line, m.point) })
+    out.push({ ...s, diff: mapDiff(s.diff, m.line, m.point, (fs) => carryFittings(fs, a, b)) })
     // a later step that changes the object again maps from its own object onwards
     if ('shape' in s.diff.fields) return [...out, ...steps.slice(out.length)]
   }
@@ -30,13 +32,19 @@ function editLabel(e: StepEdit, old: string): string {
   if (e.kind === 'shape') return `Shape: ${SHAPE_LABELS[e.shape?.kind ?? 'rect']}`
   if (e.kind === 'object') return `${OBJECT_LABELS[e.params.kind]} sizes`
   if (e.kind === 'border') return `Border ${Math.round(e.width * 100) / 100}"`
+  if (e.kind === 'text') return textLabel(e.text)
   return old
 }
 
-export type Mode = 'model' | 'draw' | 'glass' | 'copper' | 'check' | 'seams' | 'layout' | 'print'
-/** Draw's tools. The pen belongs to the Copper step. */
-export type Tool = 'select' | 'line' | 'curve' | 'shape' | 'pan' | 'image'
-export type CopperTool = 'select' | 'pen' | 'line' | 'curve' | 'shape' | 'pan'
+const textLabel = (t: TextSettings) => {
+  const words = t.value.trim()
+  return `Text “${words.length > 14 ? `${words.slice(0, 13).trim()}…` : words}”`
+}
+
+export type Mode = 'model' | 'draw' | 'glass' | 'accessories' | 'check' | 'seams' | 'layout' | 'print'
+/** Draw's tools. The pen belongs to the Accessories step. */
+export type Tool = 'select' | 'line' | 'curve' | 'shape' | 'text' | 'pan' | 'image'
+export type AccessoryTool = 'select' | 'pen' | 'line' | 'curve' | 'shape' | 'text' | 'fitting' | 'pan'
 
 /** An SVG waiting in the import dialog. */
 export type PendingSvg = { name: string; text: string }
@@ -55,10 +63,14 @@ type State = {
   editingStep: string | null
   mode: Mode
   tool: Tool
-  copperTool: CopperTool
+  accessoryTool: AccessoryTool
   /** what the next copper is drawn with; each material remembers its own size */
   copperPen: { kind: CopperKind; wire: number; tape: number }
-  /** ids of the picked lines: lead, or copper in the Copper step */
+  /** the hardware to put down next; each kind remembers its own size */
+  fitting: { kind: FittingKind; sizes: Partial<Record<FittingKind, number>>; color: string }
+  /** what the text tool writes; the words are shared, the rest is kept for each step */
+  text: { value: string; turn: number; /** just put down: no preview until it is changed */ placed?: boolean; lead: { height: number; around: TextAround; glassId: string }; copper: { height: number; style: WireStyle } }
+  /** ids of what is picked: lead, or copper and hardware in the Accessories step */
   selection: string[]
   /** id of the piece selected in glass/check modes */
   selectedPiece: string | null
@@ -119,9 +131,16 @@ type Actions = {
   deleteLines: (ids: string[]) => void
   /** Lay copper along these lines with the current material, repeated by symmetry and kept on the glass. */
   addCopper: (lines: LeadLine[]) => void
-  deleteCopper: (ids: string[]) => void
-  /** Add the symmetric copies of some copper lines; returns the new ids. */
-  repeatCopper: (ids: string[]) => string[]
+  /** Put hardware down, repeated by symmetry; returns the id of the one put down. */
+  addFitting: (f: Omit<Fitting, 'id'>) => string
+  /** Remove copper and hardware. */
+  deleteAccessories: (ids: string[]) => void
+  /** Add the symmetric copies of some copper and hardware; returns the new ids. */
+  repeatAccessories: (ids: string[]) => string[]
+  /** The text tool's settings for the step in use, at a point. */
+  textAt: (at: Pt) => TextSettings
+  /** Write the text there; says what is wrong if it can't. */
+  addText: (at: Pt) => string | null
   focusOn: (x: number, y: number) => void
 }
 
@@ -164,8 +183,10 @@ export const useStore = create<State & Actions>((set, get) => ({
   editingStep: null,
   mode: 'draw',
   tool: 'line',
-  copperTool: 'pen',
+  accessoryTool: 'pen',
   copperPen: { kind: 'wire', wire: 0.04, tape: 3 / 16 },
+  fitting: { kind: 'hinge', sizes: {}, color: GEM_COLOR },
+  text: { value: '', turn: 0, lead: { height: 3, around: 'box', glassId: '' }, copper: { height: 1, style: 'script' } },
   selection: [],
   selectedPiece: null,
   activeGlass: null,
@@ -264,8 +285,8 @@ export const useStore = create<State & Actions>((set, get) => ({
   loadProject: (p) => set({ project: p, start: p, steps: [], cursor: 0, pendingBase: null, pendingMeta: null, editingStep: null, selection: [], selectedPiece: null, activeGlass: null, selectedTrace: null, cut: null }),
   setLibrary: (fn) => set({ library: fn(get().library) }),
   set: (partial) => {
-    // picked lead means nothing among the copper, and the other way round
-    const crossing = partial.mode && (partial.mode === 'copper') !== (get().mode === 'copper')
+    // picked lead means nothing among the accessories, and the other way round
+    const crossing = partial.mode && (partial.mode === 'accessories') !== (get().mode === 'accessories')
     set(crossing ? { selection: [], ...partial } : partial)
   },
   addLines: (lines) => {
@@ -297,29 +318,73 @@ export const useStore = create<State & Actions>((set, get) => ({
       return added.length ? { ...p, copper: [...all, ...added.map((l): CopperLine => ({ ...l, kind, width }))] } : p
     })
   },
-  deleteCopper: (ids) => {
+  addFitting: (f) => {
+    const { symmetry } = get()
+    const one: Fitting = { ...f, id: newFittingId() }
+    get().update((p) => {
+      const all = p.fittings ?? []
+      const copies = repeatFittings([one], symmetry, panelOf(p.width, p.height, p.shape), p.shape?.object, all, newFittingId)
+      return { ...p, fittings: [...all, one, ...copies] }
+    })
+    return one.id
+  },
+  deleteAccessories: (ids) => {
     if (!ids.length) return
     const s = new Set(ids)
-    get().update((p) => ({ ...p, copper: (p.copper ?? []).filter((c) => !s.has(c.id)) }))
+    const gone = (get().project.fittings ?? []).filter((f) => s.has(f.id))
+    const k = FITTINGS[gone[0]?.kind ?? 'hinge']
+    const only = gone.length === ids.length && gone.every((f) => f.kind === gone[0].kind)
+    get().update((p) => ({
+      ...p,
+      ...(p.copper?.some((c) => s.has(c.id)) ? { copper: p.copper.filter((c) => !s.has(c.id)) } : {}),
+      ...(p.fittings?.some((f) => s.has(f.id)) ? { fittings: p.fittings.filter((f) => !s.has(f.id)) } : {}),
+    }), only ? { label: `Removed ${gone.length === 1 ? k.label.toLowerCase() : `${gone.length} ${k.many}`}`, kind: 'fitting' } : true)
     set({ selection: [] })
   },
-  repeatCopper: (ids) => {
+  repeatAccessories: (ids) => {
     const { symmetry } = get()
-    let added: CopperLine[] = []
+    let added: string[] = []
     get().update((p) => {
       const all = p.copper ?? []
       const panel = panelOf(p.width, p.height, p.shape)
-      added = []
+      const copper: CopperLine[] = []
       for (const c of all.filter((x) => ids.includes(x.id))) {
-        const same = [...all, ...added].filter((x) => x.kind === c.kind && x.width === c.width)
-        added.push(...eachCopper([c], (ls) => repeatCopies(ls, symmetry, panel, same, newCopperId)))
+        const same = [...all, ...copper].filter((x) => x.kind === c.kind && x.width === c.width)
+        const made = eachCopper([c], (ls) => repeatCopies(ls, symmetry, panel, same, newCopperId))
+        // copied text is a word of its own
+        copper.push(...made.map((x) => (x.group ? { ...x, group: `${x.group}+` } : x)))
       }
-      return added.length ? { ...p, copper: [...all, ...added] } : p
+      const fs = p.fittings ?? []
+      const fittings = repeatFittings(fs.filter((f) => ids.includes(f.id)), symmetry, panel, p.shape?.object, fs, newFittingId)
+      added = [...copper, ...fittings].map((x) => x.id)
+      return { ...p, ...(copper.length ? { copper: [...all, ...copper] } : {}), ...(fittings.length ? { fittings: [...fs, ...fittings] } : {}) }
     })
-    return added.map((c) => c.id)
+    return added
+  },
+  textAt: (at) => {
+    const { mode, text, copperPen, library } = get()
+    const on = mode === 'accessories' ? 'copper' : 'lead'
+    const glassId = library.some((g) => g.id === text.lead.glassId) ? text.lead.glassId : undefined
+    return { on, value: text.value, at, turn: text.turn, height: text[on].height, around: text.lead.around, ...(glassId ? { glassId } : {}), style: text.copper.style, kind: copperPen.kind, width: copperPen[copperPen.kind] }
+  },
+  addText: (at) => {
+    get().commitPending()
+    const t = get().textAt(at)
+    const before = get().project
+    const r = applyText(before, t)
+    if ('error' in r) return r.error
+    get().update(() => r, { label: textLabel(t), kind: 'text', edit: { kind: 'text', text: t } })
+    set({ text: { ...get().text, placed: true } })
+    if (t.on === 'copper') {
+      // picked, ready to be moved into place
+      const had = new Set((before.copper ?? []).map((c) => c.id))
+      set({ accessoryTool: 'select', selection: (r.copper ?? []).filter((c) => !had.has(c.id)).map((c) => c.id) })
+    }
+    return null
   },
   focusOn: (x, y) => set({ focus: { x, y, nonce: Math.random() } }),
 }))
 
 export const newLineId = () => uid('ln_')
 export const newCopperId = () => uid('cu_')
+export const newFittingId = () => uid('ft_')

@@ -5,6 +5,7 @@ import { useStore } from '../store/store'
 export function EmptyGuide() {
   const empty = useStore((s) => s.project.lines.length === 0 && !(s.project.traces ?? []).length)
   const is3d = useStore((s) => !!s.project.shape?.object)
+  const writing = useStore((s) => s.tool === 'text')
   const [hidden, setHidden] = useState(false)
   // it makes way as soon as you start on the canvas
   useEffect(() => {
@@ -13,7 +14,8 @@ export function EmptyGuide() {
     window.addEventListener('pointerdown', on)
     return () => window.removeEventListener('pointerdown', on)
   }, [empty, hidden])
-  if (!empty || hidden) return null
+  // the text tool says what to do itself, and shows the words where this would be
+  if (!empty || hidden || writing) return null
   const { set } = useStore.getState()
   return (
     <div className="empty-guide" role="note">

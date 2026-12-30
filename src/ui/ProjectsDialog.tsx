@@ -1,5 +1,6 @@
 import { outlinePath, panelOf } from '../geometry/outline'
 import { useEffect, useRef, useState } from 'react'
+import { FittingShapes } from './fittingLayer'
 import { lineToSvgPath } from '../geometry/bezier'
 import { newProject, uid } from '../model/defaults'
 import { exportBackup, exportProject } from '../model/fileFormat'
@@ -37,6 +38,7 @@ function Thumb({ p, size = 96 }: { p: Project; size?: number }) {
       {(p.copper ?? []).map((c) => (
         <path key={c.id} d={lineToSvgPath(c)} fill="none" stroke="#b8642f" strokeWidth={Math.max(c.width, 1.6 / s)} strokeLinecap="round" />
       ))}
+      <FittingShapes fittings={p.fittings ?? []} object={p.shape?.object} px={1 / s} />
     </svg>
   )
 }

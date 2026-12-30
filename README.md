@@ -173,19 +173,32 @@ move.
 - **Glass**: keep a library of your sheets (photo, colour, type, size, quantity,
   grain). Pick a glass, then click the pieces to fill, or pick a piece first and
   then its glass. Preview the panel lit from behind.
-- **Copper** (optional): draw copper wire or copper tape on top of the glass, for
-  veins, stems, outlines and scrolls. It is decoration: it never divides a piece
-  or changes what is cut.
-  - Choose wire (12 to 22 gauge) or tape (1/8" to 1/2"), then draw with the **Pen**
-    (P: click for a corner, drag for a smooth curve), straight lines, quick curves
-    or shapes. The pen runs on over lead lines until you press Enter, and ends
-    snap to lead, copper and the edge.
-  - Select copper to move or reshape it, or to change its material or size.
-    Symmetry works as it does in Draw, and on a 3D object *Draw copper* in the 3D
-    view lays it straight on the faces.
-  - *What you need* adds up the length of each size. Copper shows on the glass, in
-    3D and, in brown at full size, on the printed pattern. It is saved, undone and
-    resized with the rest of the design.
+- **Accessories** (optional): copper and hardware added to the finished glass. None of
+  it divides a piece or changes what is cut.
+  - **Copper** wire (12 to 22 gauge) or tape (1/8" to 1/2"), for veins, stems,
+    outlines and scrolls. Draw with the **Pen** (P: click for a corner, drag for a
+    smooth curve), straight lines, quick curves or shapes. The pen runs on over lead
+    lines until you press Enter, and ends snap to lead, copper and the edge. Select
+    copper to move or reshape it, or to change its material or size.
+  - **Hinges & hardware** (A): hinges, clasps, hanging rings, hooks, ball feet, knobs
+    and glass gems, each in the usual sizes. Click to add one, drag to move it. The
+    ones that belong on an edge find it and turn to face out by themselves, and stay
+    on it when the panel changes size. On a 3D object a hinge joins the two faces that
+    meet there, and *Add hardware* in the 3D view puts one straight on the object.
+  - Symmetry works as it does in Draw, and *Draw copper* in the 3D view lays it
+    straight on the faces.
+  - *What you need* adds up the length of each copper size and counts the hardware.
+    It all shows on the glass, in 3D and, in brown at full size, on the printed
+    pattern. It is saved, undone and resized with the rest of the design.
+- **Text** (T, in Draw and in Accessories): type a name, date or number, then click
+  where it goes. It lines up with the centre, and gets smaller if there isn't room.
+  - In **Draw** it makes block letters out of pieces you can cut, joined to the design
+    by a box or by a strip that runs on to the next lead. Letters 3" or taller pass
+    every cutting check; smaller ones have tight curves. You can choose the letters'
+    glass, and pieces they divide keep theirs.
+  - In **Accessories** it is bent from copper wire or tape, joined-up or plain. A word
+    is picked and moved as one.
+  - Click its step in the timeline to change the words, size or place later.
 - **Check**: flags hanging lines first: every line has to join another line or the
   edge (a fold counts, on a 3D object) at both ends. Each one is marked on the
   drawing with what is wrong (one end or neither end joined, or how far it
@@ -210,3 +223,11 @@ move.
   it, marked "from backup".
 
 See [PLAN.md](PLAN.md) for the data model and algorithms.
+
+## Credits
+
+The wire lettering is made from the Hershey Fonts, originally created by Dr. A. V.
+Hershey while working at the U. S. National Bureau of Standards. The format of the
+font data in the distribution they were taken from was originally created by James
+Hurt, Cognition, Inc., 900 Technology Park Drive, Billerica, MA 01821
+(mit-eddie!ci-dandelion!hurt).

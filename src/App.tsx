@@ -9,7 +9,7 @@ import { EmptyGuide } from './ui/EmptyGuide'
 import { CheckBadge } from './ui/NextStep'
 import { openText, useQuickStatus } from './ui/workflow'
 import { useEffect, type ReactNode } from 'react'
-import { useStore, type CopperTool, type Mode, type Tool } from './store/store'
+import { useStore, type AccessoryTool, type Mode, type Tool } from './store/store'
 import { Canvas } from './ui/Canvas'
 import { DrawPanel } from './ui/DrawPanel'
 import { DrawOverlay } from './ui/layers'
@@ -20,7 +20,7 @@ import { assignPiece } from './store/assign'
 import { LibraryDialog } from './ui/LibraryDialog'
 import { useState } from 'react'
 import { CheckMode } from './ui/CheckMode'
-import { CopperMode } from './ui/CopperMode'
+import { AccessoriesMode } from './ui/AccessoriesMode'
 import { SeamsMode } from './ui/SeamsMode'
 import { CommandPalette } from './ui/CommandPalette'
 import { isTextBox, takesLetters } from './ui/keys'
@@ -31,14 +31,14 @@ const MODES: { id: Mode; label: string }[] = [
   { id: 'model', label: 'Model' },
   { id: 'draw', label: 'Draw' },
   { id: 'glass', label: 'Glass' },
-  { id: 'copper', label: 'Copper' },
+  { id: 'accessories', label: 'Accessories' },
   { id: 'check', label: 'Check' },
   { id: 'seams', label: 'Seams' },
   { id: 'layout', label: 'Sheets' },
   { id: 'print', label: 'Print' },
 ]
 
-const TOOLS: { id: Tool | CopperTool; label: string; short: string; key: string; icon: ReactNode }[] = [
+const TOOLS: { id: Tool | AccessoryTool; label: string; short: string; key: string; icon: ReactNode }[] = [
   { id: 'select', label: 'Select & edit', short: 'Select', key: 'V', icon: <path d="M5 3l14 8-6 1.5L9.5 19z" /> },
   { id: 'line', label: 'Straight line', short: 'Line', key: 'L', icon: <path d="M4 20L20 4" /> },
   { id: 'curve', label: 'Quick curve: start, end, bend', short: 'Curve', key: 'C', icon: <path d="M4 20C6 8 18 16 20 4" /> },
@@ -69,6 +69,26 @@ const TOOLS: { id: Tool | CopperTool; label: string; short: string; key: string;
     ),
   },
   {
+    id: 'text',
+    label: 'Text: letters and numbers',
+    short: 'Text',
+    key: 'T',
+    icon: <path d="M5 8V5h14v3M12 5v14M9 19h6" />,
+  },
+  {
+    id: 'fitting',
+    label: 'Hardware: hinges, rings, feet and more',
+    short: 'Hardware',
+    key: 'A',
+    icon: (
+      <>
+        <rect x="3" y="4" width="7" height="16" rx="1" />
+        <rect x="14" y="4" width="7" height="16" rx="1" />
+        <path d="M12 3v18M6.5 8.5v.01M6.5 15.5v.01M17.5 8.5v.01M17.5 15.5v.01" />
+      </>
+    ),
+  },
+  {
     id: 'image',
     label: 'Pictures: move and resize what you trace over',
     short: 'Picture',
@@ -84,14 +104,14 @@ const TOOLS: { id: Tool | CopperTool; label: string; short: string; key: string;
   { id: 'pan', label: 'Move the view (or hold Space)', short: 'Pan', key: 'H', icon: <path d="M12 3v18M3 12h18M12 3l-3 3m3-3l3 3M12 21l-3-3m3 3l3-3M3 12l3-3m-3 3l3 3M21 12l-3-3m3 3l-3 3" /> },
 ]
 
-const DRAW_TOOLS: Tool[] = ['select', 'line', 'curve', 'shape', 'image', 'pan']
-const COPPER_TOOLS: CopperTool[] = ['select', 'pen', 'line', 'curve', 'shape', 'pan']
+const DRAW_TOOLS: Tool[] = ['select', 'line', 'curve', 'shape', 'text', 'image', 'pan']
+const ACCESSORY_TOOLS: AccessoryTool[] = ['select', 'pen', 'line', 'curve', 'shape', 'text', 'fitting', 'pan']
 /** The tools of a step that has any: what they are, and picking one. */
 const toolsOf = (mode: Mode) => {
   const { set } = useStore.getState()
-  const pick = <T extends Tool | CopperTool>(ids: T[], choose: (id: T) => void) => ids.map((id) => ({ ...TOOLS.find((t) => t.id === id)!, pick: () => choose(id) }))
+  const pick = <T extends Tool | AccessoryTool>(ids: T[], choose: (id: T) => void) => ids.map((id) => ({ ...TOOLS.find((t) => t.id === id)!, pick: () => choose(id) }))
   if (mode === 'draw') return pick(DRAW_TOOLS, (tool) => set({ tool }))
-  if (mode === 'copper') return pick(COPPER_TOOLS, (copperTool) => set({ copperTool }))
+  if (mode === 'accessories') return pick(ACCESSORY_TOOLS, (accessoryTool) => set({ accessoryTool }))
   return []
 }
 
@@ -124,8 +144,8 @@ function useShortcuts() {
         return
       }
       if (mod || e.altKey || takesLetters(t)) return
-      if ((e.key === 'Delete' || e.key === 'Backspace') && st.mode === 'copper') {
-        st.deleteCopper(st.selection)
+      if ((e.key === 'Delete' || e.key === 'Backspace') && st.mode === 'accessories') {
+        st.deleteAccessories(st.selection)
         return
       }
       if ((e.key === 'Delete' || e.key === 'Backspace') && st.mode === 'draw') {
@@ -145,9 +165,12 @@ function useShortcuts() {
         st.set({ mode: step.id, selectedPiece: null })
         return
       }
-      toolsOf(st.mode)
-        .find((x) => x.key.toLowerCase() === k)
-        ?.pick()
+      const tool = toolsOf(st.mode).find((x) => x.key.toLowerCase() === k)
+      if (tool) {
+        // a tool that opens a text box shouldn't start it off with its own key
+        e.preventDefault()
+        tool.pick()
+      }
       if (k === 'f') window.dispatchEvent(new Event('gs-fit'))
       if (k === '=' || k === '+') window.dispatchEvent(new CustomEvent('gs-zoom', { detail: 1.25 }))
       if (k === '-') window.dispatchEvent(new CustomEvent('gs-zoom', { detail: 0.8 }))
@@ -228,7 +251,7 @@ function GlassMode() {
 
 export default function App() {
   const mode = useStore((s) => s.mode)
-  const tool = useStore((s) => (s.mode === 'copper' ? s.copperTool : s.tool))
+  const tool = useStore((s) => (s.mode === 'accessories' ? s.accessoryTool : s.tool))
   const name = useStore((s) => s.project.name)
   const canUndo = useStore((s) => s.cursor > 0 || !!s.pendingBase)
   const canRedo = useStore((s) => s.cursor < s.steps.length)
@@ -385,7 +408,7 @@ export default function App() {
           </>
         )}
         {mode === 'glass' && <GlassMode />}
-        {mode === 'copper' && <CopperMode />}
+        {mode === 'accessories' && <AccessoriesMode />}
         {mode === 'check' && <CheckMode />}
         {mode === 'seams' && <SeamsMode />}
         {mode === 'layout' && <LayoutMode />}

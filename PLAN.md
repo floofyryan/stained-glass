@@ -13,8 +13,10 @@ Built for a hobbyist whose glass is mostly 4 × 6 in sheets in mixed colours and
    dangling lines.
 3. **Glass library** – sheets with photo, colour, type, size, quantity, grain. Assign
    glass to pieces; preview the panel lit from behind.
-4. **Copper** – copper wire or tape drawn on top of the glass with a Bézier pen and the
-   other line tools. Decoration only: kept apart from the lead, never used to find pieces.
+4. **Accessories** – copper wire or tape drawn on top of the glass with a Bézier pen and the
+   other line tools, and hardware (hinges, rings, feet…) placed on edges and faces. Kept
+   apart from the lead, never used to find pieces. Text works here (bent wire) and in
+   Draw (block letters made of cuttable pieces).
 5. **Cuttability checks** – deep inside curves, thin points, tiny pieces, pieces too
    big for any owned sheet, islands. Suggest split lines (one click to apply).
 6. **Seams** – copper foil or lead came with adjustable gaps; cutting pieces shrink
@@ -38,6 +40,9 @@ src/
     regions.ts     planar-graph piece detection, gaps, dangling lines
     offset.ts      per-edge polygon offset (inward) with self-intersection cleanup
     seams.ts       finished pieces → cutting pieces
+    copper.ts      wire and tape on top of the glass: sizes, totals
+    fittings.ts    hardware: catalogue, seating on edges, outlines, which 3D face each part is on
+    text.ts        lettering: glassFont.ts (cuttable block letters) and wireFont.ts (single strokes)
     checks.ts      cuttability analysis + split suggestions
     nesting.ts     raster nesting on sheets, grain, cutting room, shortfall
     scraps.ts      maximal free rectangles → reusable scraps
@@ -101,6 +106,7 @@ type Project = {
   lines: LeadLine[]
   assignments: PieceAssignment[]
   copper?: CopperLine[]   // LeadLine & { kind: 'wire' | 'tape'; width } on top of the glass
+  fittings?: Fitting[]    // { kind: 'hinge' | 'ring' | …; at; angle; size } hardware on the glass or its edge
   traces?: TraceImage[]   // pictures to trace over, bottom first
   seams: SeamSettings
   layout: LayoutSettings

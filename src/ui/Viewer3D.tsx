@@ -4,9 +4,10 @@ import { camera, faceOnView, frameOf, splitByFace, type CamView } from '../geome
 import { faceNormal, faceTo3D } from '../geometry/object3d'
 import { pointInPolygon } from '../geometry/polygon'
 import type { Piece } from '../geometry/regions'
-import type { CopperLine, LeadLine, Object3D, ObjectFace, Pt, V3 } from '../model/types'
+import type { CopperLine, Fitting, LeadLine, Object3D, ObjectFace, Pt, V3 } from '../model/types'
 import { tapeFirst } from '../geometry/copper'
-import { createGlassScene, type GlassScene, type SceneData, type SceneFace } from './viewport/glassScene'
+import { placedShapes, shapeColor } from '../geometry/fittings'
+import { createGlassScene, type GlassScene, type SceneData, type FaceShape, type SceneFace } from './viewport/glassScene'
 import type { PointerInfo, ScreenFace, ViewCtx, ViewTool } from './viewport/types'
 
 export type ViewPiece = { id?: string; outer: Pt[]; holes?: Pt[][]; color: string | null }
@@ -49,6 +50,8 @@ type Props = {
   lines?: LeadLine[]
   /** copper on the glass, in net coordinates */
   copper?: CopperLine[]
+  /** hinges, rings and other hardware, in net coordinates */
+  fittings?: Fitting[]
   /** … or faces to show directly (the Model step's edit mode) */
   display?: Display
   /** faces used to place the camera (so editing doesn't move the view) */
@@ -94,19 +97,21 @@ function shortWay(from: number, to: number) {
 }
 
 /** Lead lines and pieces sorted onto the faces they lie on. */
-function sceneFor(faces: ObjectFace[], netFaces: ObjectFace[], pieces: ViewPiece[], lines: LeadLine[], tints?: (string | null)[], copper: CopperLine[] = []): SceneData {
+function sceneFor(faces: ObjectFace[], netFaces: ObjectFace[], pieces: ViewPiece[], lines: LeadLine[], tints?: (string | null)[], copper: CopperLine[] = [], fittings: Fitting[] = []): SceneData {
   const o = { params: {} as Object3D['params'], faces: netFaces }
   const perFace: Pt[][][] = faces.map(() => [])
   for (const l of lines) for (const part of splitByFace(o, l)) perFace[part.face]?.push(part.pts)
   const onFace: { pts: Pt[]; width: number }[][] = faces.map(() => [])
   for (const c of tapeFirst(copper)) for (const part of splitByFace(o, c)) onFace[part.face]?.push({ pts: part.pts, width: c.width })
+  const parts: FaceShape[][] = faces.map(() => [])
+  for (const s of placedShapes(fittings, o)) parts[s.face]?.push({ pts: s.pts, closed: s.closed, wire: s.wire, color: shapeColor(s), kind: s.of.kind, main: s.fill === 'metal' || s.fill === 'gem' })
   const sf: SceneFace[] = faces.map((f, i) => {
     const net = netFaces[i].net
     const mine = pieces.filter((p) => {
       const q = p.outer.reduce((a, b) => ({ x: a.x + b.x / p.outer.length, y: a.y + b.y / p.outer.length }), { x: 0, y: 0 })
       return pointInPolygon(q, net) || p.outer.every((w) => pointInPolygon(w, net))
     })
-    return { net, xyz: f.xyz, pieces: mine.length ? mine : [{ outer: net, color: null }], lines: perFace[i], copper: onFace[i], tint: tints?.[i] ?? null }
+    return { net, xyz: f.xyz, pieces: mine.length ? mine : [{ outer: net, color: null }], lines: perFace[i], copper: onFace[i], hardware: parts[i], tint: tints?.[i] ?? null }
   })
   let size = 1
   const pts = faces.flatMap((f) => f.xyz)
@@ -145,8 +150,8 @@ export function Viewer3D(props: Props) {
     const posed = foldedFaces(object, fold)
     const faces = object.faces.map((f, i) => ({ ...f, xyz: posed[i] }))
     const tints = object.faces.map((_, i) => (i === picked ? '#e08a14' : null))
-    return { faces, net: object.faces, scene: sceneFor(faces, object.faces, props.pieces ?? [], props.lines ?? [], tints, props.copper) }
-  }, [props.display, object, fold, props.pieces, props.lines, props.copper, picked])
+    return { faces, net: object.faces, scene: sceneFor(faces, object.faces, props.pieces ?? [], props.lines ?? [], tints, props.copper, props.fittings) }
+  }, [props.display, object, fold, props.pieces, props.lines, props.copper, props.fittings, picked])
   const frameSrc = props.frameFaces ?? object?.faces ?? shown.faces
   const data = useRef({ shown, frameSrc, seamLabels, highlight, picked, object })
   data.current = { shown, frameSrc, seamLabels, highlight, picked, object }
@@ -631,6 +636,23 @@ function paint2D(g: CanvasRenderingContext2D, cam: ReturnType<typeof camera>, sc
         else g.moveTo(s.x, s.y)
       })
       g.stroke()
+    }
+    for (const s of face.hardware ?? []) {
+      if (s.wire) {
+        g.beginPath()
+        s.pts.concat(s.closed ? [s.pts[0]] : []).forEach((q, k) => {
+          const c = cam.proj(to3(q))
+          if (k) g.lineTo(c.x, c.y)
+          else g.moveTo(c.x, c.y)
+        })
+        g.strokeStyle = s.color
+        g.lineWidth = lw * 1.6
+        g.stroke()
+      } else {
+        path(s.pts)
+        g.fillStyle = s.color
+        g.fill()
+      }
     }
     path(face.net)
     if (face.tint) {

@@ -9,14 +9,20 @@ import { shapeFromDrag, symmetryGuides, symmetryTransforms } from '../geometry/s
 import { takeFiles } from './dropIn'
 import { isProjectFile } from './openFile'
 import { add, dist, sub } from '../geometry/vec'
-import type { CopperLine, LeadLine, Pt } from '../model/types'
+import { FITTINGS, fittingBox, fittingSize, onFitting, seat } from '../geometry/fittings'
+import { nearestOnEdge } from '../geometry/outline'
+import type { TextPlace } from '../geometry/text'
+import type { CopperLine, Fitting, FittingKind, LeadLine, Pt } from '../model/types'
+import { settleText } from '../store/features'
 import { fmtIn } from '../model/units'
 import { usePieces } from '../store/analysis'
 import { newCopperId, newLineId, useStore } from '../store/store'
 import { CopperLines } from './copperLayer'
+import { FittingShapes } from './fittingLayer'
+import { focusText, textMiddle } from './TextOptions'
 import { pressedBySpace, takesLetters } from './keys'
 import { constrainAngle, snapPoint, type SnapResult } from './snap'
-import { ViewContext } from './viewContext'
+import { useView, ViewContext } from './viewContext'
 
 /** Hints for the tool in use. Without a keyboard, only what fingers can do. */
 const touch = typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches
@@ -34,7 +40,8 @@ type Drag =
   | { type: 'endpoint'; refs: { id: string; end: 'p0' | 'p1' }[]; origin: Pt; moved: boolean }
   | { type: 'control'; id: string; which: 'c1' | 'c2'; anchor: Pt; partners: { id: string; which: 'c1' | 'c2'; len: number }[] }
   | { type: 'pen'; /** the path stops at this point */ ends: boolean }
-  | { type: 'line'; ids: string[]; start: Pt; origs: Map<string, LeadLine>; moved: boolean }
+  | { type: 'line'; ids: string[]; start: Pt; origs: Map<string, LeadLine>; fits: Map<string, Fitting>; moved: boolean }
+  | { type: 'fitting'; id: string; grab: Pt; start: Pt; moved: boolean }
   | { type: 'image'; id: string; start: Pt; orig: Pt; moved: boolean }
   | { type: 'image-resize'; id: string; anchor: Pt; aspect: number }
   | { type: 'shape'; start: Pt; alt: boolean; shift: boolean }
@@ -43,6 +50,7 @@ type Drag =
 const SNAP_PX = 10
 const HIT_PX = 7
 const NO_COPPER: CopperLine[] = []
+const NO_FITTINGS: Fitting[] = []
 
 export function Canvas({ children, overlay, onPieceClick }: { children?: ReactNode; /** a card shown over the drawing */ overlay?: ReactNode; onPieceClick?: (pieceId: string | null, p: Pt, mods: { shift: boolean }) => void }) {
   const wrapRef = useRef<HTMLDivElement>(null)
@@ -67,9 +75,9 @@ export function Canvas({ children, overlay, onPieceClick }: { children?: ReactNo
 
   const project = useStore((s) => s.project)
   const mode = useStore((s) => s.mode)
-  // Draw works on the lead, Copper on the wire and tape over it, with the same tools
-  const copper = mode === 'copper'
-  const tool = useStore((s) => (s.mode === 'copper' ? s.copperTool : s.tool))
+  // Draw works on the lead, Accessories on the copper over it, with the same tools
+  const copper = mode === 'accessories'
+  const tool = useStore((s) => (s.mode === 'accessories' ? s.accessoryTool : s.tool))
   const selection = useStore((s) => s.selection)
   const snapGrid = useStore((s) => s.snapGrid)
   const gridSize = useStore((s) => s.gridSize)
@@ -78,12 +86,17 @@ export function Canvas({ children, overlay, onPieceClick }: { children?: ReactNo
   const shape = useStore((s) => s.shape)
   const selectedTrace = useStore((s) => s.selectedTrace)
   const copperWidth = useStore((s) => s.copperPen[s.copperPen.kind])
+  const fitting = useStore((s) => s.fitting)
+  const text = useStore((s) => s.text)
+  const pickedFace = useStore((s) => s.pickedFace)
   const { update, checkpoint, set } = useStore.getState()
   const lines: LeadLine[] = copper ? (project.copper ?? NO_COPPER) : project.lines
   const addLines = copper ? useStore.getState().addCopper : useStore.getState().addLines
   const newId = copper ? newCopperId : newLineId
+  const fittings = project.fittings ?? NO_FITTINGS
   /** Change the lines being drawn, as part of a drag. */
   const dragLines = (fn: <T extends LeadLine>(l: T) => T) => update((p) => (copper ? { ...p, copper: (p.copper ?? []).map(fn) } : { ...p, lines: p.lines.map(fn) }), false)
+  const dragFittings = (fn: (f: Fitting) => Fitting) => update((p) => ({ ...p, fittings: (p.fittings ?? []).map(fn) }), false)
   const { pieces } = usePieces()
 
   const W = project.width
@@ -257,6 +270,49 @@ export function Canvas({ children, overlay, onPieceClick }: { children?: ReactNo
     return best
   }
 
+  // ---- hardware and text -----------------------------------------------------
+  /** Where hardware goes for a pointer here: on a joint or line close by, or square on the edge. */
+  const land = (kind: FittingKind, size: number, p: Pt, angle: number): { at: Pt; angle: number; s: SnapResult } => {
+    const reach = SNAP_PX * 1.6 * px
+    const s = doSnap(p)
+    const offEdge = (q: Pt) => Math.min(nearestOnEdge(panel, q).d, ...panel.folds.map((l) => nearestOnLine(l, q).d))
+    const edgy = FITTINGS[kind].edge && offEdge(s.p) > 1e-3 && offEdge(p) <= reach
+    return { ...seat(kind, size, edgy ? p : s.p, panel, reach, angle), s: edgy ? { p, kind: 'none' } : s }
+  }
+  const nextFitting = (p: Pt): { f: Fitting; s: SnapResult } => {
+    const { kind } = fitting
+    const size = fitting.sizes[kind] ?? FITTINGS[kind].start
+    const { s, ...at } = land(kind, size, p, 0)
+    return { f: { id: '', kind, size, ...at, ...(kind === 'gem' ? { color: fitting.color } : {}) }, s }
+  }
+  const selected = lines.filter((l) => selection.includes(l.id))
+  /** Text keeps its letters: it has no handles to bend them by. */
+  const groupOf = (l: LeadLine) => (l as CopperLine).group
+  const handled = selected.filter((l) => !groupOf(l))
+  const fittingAt = (p: Pt) => (copper ? [...fittings].reverse().find((f) => onFitting(f, p, 3 * px)) : undefined)
+  /** Pick a fitting up, ready to be moved. */
+  const grabFitting = (f: Fitting, p: Pt, more: boolean) => {
+    const next = more ? (selection.includes(f.id) ? selection.filter((x) => x !== f.id) : [...selection, f.id]) : selection.includes(f.id) ? selection : [f.id]
+    set({ selection: next, ...(more ? {} : { fitting: { ...fitting, kind: f.kind } }) })
+    checkpoint({ label: `Moved ${FITTINGS[f.kind].label.toLowerCase()}`, kind: 'fitting' })
+    if (next.length > 1 && next.includes(f.id)) grabAll(next, p)
+    else drag.current = { type: 'fitting', id: f.id, grab: sub(f.at, p), start: p, moved: false }
+  }
+  /** Dragging one of several picked things moves them all. */
+  const grabAll = (ids: string[], p: Pt) => {
+    const picked = new Set(ids)
+    drag.current = {
+      type: 'line',
+      ids,
+      start: p,
+      origs: new Map(lines.filter((x) => picked.has(x.id)).map((x) => [x.id, x])),
+      fits: new Map(copper ? fittings.filter((x) => picked.has(x.id)).map((x) => [x.id, x]) : []),
+      moved: false,
+    }
+  }
+  /** The text, where it would go for a pointer here (or in the middle, while it is being typed). */
+  const nextText = (p: Pt | null): TextPlace | null => settleText(project, useStore.getState().textAt(p ?? textMiddle(project, pickedFace)), p ? SNAP_PX * px : 0)
+
   // ---- pointer handling ----------------------------------------------------
   const onPointerDown = (e: React.PointerEvent) => {
     const p = toWorld(e)
@@ -296,9 +352,23 @@ export function Canvas({ children, overlay, onPieceClick }: { children?: ReactNo
       setShapeEnd(s.p)
       return
     }
+    if (tool === 'text') {
+      const place = nextText(p)
+      // after the press itself, which would take the typing cursor away again
+      if (!place) return void setTimeout(focusText)
+      const err = useStore.getState().addText({ x: place.m[4], y: place.m[5] })
+      if (err) setToast(err)
+      return
+    }
+    if (tool === 'fitting') {
+      const hit = fittingAt(p)
+      if (hit) return grabFitting(hit, p, e.shiftKey)
+      set({ selection: [useStore.getState().addFitting(nextFitting(p).f)] })
+      return
+    }
     if (tool === 'select') {
       // control handles of selected curves
-      for (const id of selection) {
+      for (const { id } of handled) {
         const l = lines.find((x) => x.id === id)
         if (l && isCurve(l))
           for (const which of ['c1', 'c2'] as const)
@@ -324,10 +394,12 @@ export function Canvas({ children, overlay, onPieceClick }: { children?: ReactNo
               return
             }
       }
+      const fit = fittingAt(p)
+      if (fit) return grabFitting(fit, p, e.shiftKey)
       // endpoints (moves every coincident end)
       let endHit: Pt | null = null
       let bestD = HIT_PX * px * 1.2
-      for (const l of lines)
+      for (const l of lines.filter((x) => !groupOf(x)))
         for (const q of [l.p0, l.p1]) {
           const d = dist(q, p)
           if (d < bestD) {
@@ -348,14 +420,16 @@ export function Canvas({ children, overlay, onPieceClick }: { children?: ReactNo
       }
       const l = hitLine(p)
       if (l) {
+        // the whole word, for text
+        const g = groupOf(l)
+        const own = g ? lines.filter((x) => groupOf(x) === g).map((x) => x.id) : [l.id]
         let next = selection
-        if (e.shiftKey) next = selection.includes(l.id) ? selection.filter((x) => x !== l.id) : [...selection, l.id]
-        else if (!selection.includes(l.id)) next = [l.id]
+        if (e.shiftKey) next = selection.includes(l.id) ? selection.filter((x) => !own.includes(x)) : [...selection, ...own]
+        else if (!selection.includes(l.id)) next = own
         set({ selection: next })
         checkpoint()
         // dragging a selected line moves the whole selection
-        const ids = next.includes(l.id) ? next : [l.id]
-        drag.current = { type: 'line', ids, start: p, origs: new Map(lines.filter((x) => ids.includes(x.id)).map((x) => [x.id, x])), moved: false }
+        grabAll(next.includes(l.id) ? next : [l.id], p)
       } else set({ selection: [] })
       return
     }
@@ -495,6 +569,17 @@ export function Canvas({ children, overlay, onPieceClick }: { children?: ReactNo
         const o = d.origs.get(l.id)
         return o ? { ...l, p0: mv(o.p0)!, p1: mv(o.p1)!, ...(o.c1 && o.c2 ? { c1: mv(o.c1), c2: mv(o.c2) } : {}) } : l
       })
+      if (d.fits.size) dragFittings((f) => (d.fits.has(f.id) ? { ...f, at: add(d.fits.get(f.id)!.at, delta) } : f))
+      return
+    }
+    if (d?.type === 'fitting') {
+      if (!d.moved && dist(p, d.start) < 3 * px) return
+      d.moved = true
+      const f = fittings.find((x) => x.id === d.id)
+      if (!f) return
+      const { s, ...at } = land(f.kind, f.size, add(p, d.grab), f.angle)
+      setSnap(s)
+      dragFittings((x) => (x.id === d.id ? { ...x, ...at } : x))
       return
     }
     if (drawing && tool === 'pen') {
@@ -502,7 +587,8 @@ export function Canvas({ children, overlay, onPieceClick }: { children?: ReactNo
     } else if (drawing && (tool === 'line' || tool === 'curve')) {
       if (draft?.kind === 'curve' && draft.p1) setSnap(null)
       else setSnap(doSnap(p, undefined, e.shiftKey && draft ? draft.p0 : undefined))
-    } else setSnap(null)
+    } else if (drawing && tool === 'fitting') setSnap(fittingAt(p) ? null : nextFitting(p).s)
+    else setSnap(null)
   }
 
   const onPointerUp = () => {
@@ -609,6 +695,8 @@ export function Canvas({ children, overlay, onPieceClick }: { children?: ReactNo
     }
     start()
     latest.current.up()
+    // no finger, no pointer: nothing more is about to be put down there
+    if (tool === 'text' || tool === 'fitting') setCursor(null)
   }
 
   // ---- render ----------------------------------------------------------------
@@ -617,7 +705,7 @@ export function Canvas({ children, overlay, onPieceClick }: { children?: ReactNo
       ? 'grab'
       : !drawing
         ? 'pointer'
-        : tool === 'line' || tool === 'curve' || tool === 'pen' || tool === 'shape'
+        : tool === 'line' || tool === 'curve' || tool === 'pen' || tool === 'shape' || tool === 'text' || (tool === 'fitting' && !(cursor && fittingAt(cursor)))
           ? 'crosshair'
           : tool === 'image'
             ? 'move'
@@ -671,7 +759,16 @@ export function Canvas({ children, overlay, onPieceClick }: { children?: ReactNo
     )
   }
 
-  if (copper && preview)
+  // hardware about to be put down, shown in place
+  if (copper && tool === 'fitting' && cursor && !drag.current && !fittingAt(cursor))
+    preview = (
+      <g className="fitting-ghost">
+        <FittingShapes fittings={[nextFitting(cursor).f]} px={px} />
+      </g>
+    )
+  const placing = drawing && tool === 'text' && (cursor || !text.placed) ? nextText(cursor) : null
+
+  if (copper && preview && tool !== 'fitting')
     preview = (
       <>
         <g className="copper-ghost" style={{ strokeWidth: Math.max(copperWidth, 2.5 * px) }}>
@@ -693,7 +790,7 @@ export function Canvas({ children, overlay, onPieceClick }: { children?: ReactNo
     for (let y = gridSize; y < H; y += gridSize) grid.push(<line key={'y' + y} x1={0} y1={y} x2={W} y2={y} />)
   }
 
-  const selected = lines.filter((l) => selection.includes(l.id))
+  const selectedFittings = copper ? fittings.filter((f) => selection.includes(f.id)) : []
   const handleR = 5 * px
 
   return (
@@ -782,10 +879,17 @@ export function Canvas({ children, overlay, onPieceClick }: { children?: ReactNo
                     {selected.map((l) => (
                       <path key={l.id} d={lineToSvgPath(l)} className="copper-picked" />
                     ))}
+                    <FittingShapes fittings={fittings} object={project.shape?.object} px={px} />
+                    {selectedFittings.map((f) => {
+                      const b = fittingBox(f.kind, f.size)
+                      const m = 4 * px
+                      return <rect key={f.id} className="fitting-picked" x={b.x0 - m} y={b.y0 - m} width={b.x1 - b.x0 + 2 * m} height={b.y1 - b.y0 + 2 * m} rx={3 * px} transform={`translate(${f.at.x} ${f.at.y}) rotate(${f.angle})`} />
+                    })}
                   </>
                 ) : (
                   <>
                     <CopperLines copper={project.copper ?? NO_COPPER} faint />
+                    <FittingShapes fittings={fittings} object={project.shape?.object} px={px} faint />
                     <g className="lines">
                       {panel.folds.map((l) => (
                         <path key={l.id} d={lineToSvgPath(l)} className="lead fold" />
@@ -797,7 +901,7 @@ export function Canvas({ children, overlay, onPieceClick }: { children?: ReactNo
                     <path className="panel-edge" d={outlineD} />
                   </>
                 )}
-                {selected.map((l) => (
+                {handled.map((l) => (
                   <g key={l.id} className="handles">
                     {isCurve(l) && (
                       <>
@@ -811,6 +915,7 @@ export function Canvas({ children, overlay, onPieceClick }: { children?: ReactNo
                     <rect x={l.p1.x - handleR} y={l.p1.y - handleR} width={handleR * 2} height={handleR * 2} className="handle" />
                   </g>
                 ))}
+                {placing && <TextGhost place={placing} outline={outlineD} reach={W + H} copper={copper ? copperWidth : null} waiting={!cursor} />}
                 {preview}
                 {preview &&
                   ghostTransforms.map((m, i) => (
@@ -848,10 +953,16 @@ export function Canvas({ children, overlay, onPieceClick }: { children?: ReactNo
           {toast}
         </div>
       )}
-      {drawing && (tool === 'line' || tool === 'curve' || tool === 'pen' || tool === 'shape' || tool === 'image') && (
+      {drawing && (tool === 'line' || tool === 'curve' || tool === 'pen' || tool === 'shape' || tool === 'image' || tool === 'text' || tool === 'fitting') && (
         <div className="canvas-hint">
           {hint(
-            tool === 'shape'
+            tool === 'text'
+              ? placing
+                ? ['Click where the text should go']
+                : ['Type your words in the panel first']
+              : tool === 'fitting'
+                ? [`Click ${FITTINGS[fitting.kind].edge ? 'an edge' : 'the glass'} to add a ${fittingSize(fitting.kind, fitting.sizes[fitting.kind] ?? FITTINGS[fitting.kind].start)} ${FITTINGS[fitting.kind].label.toLowerCase()}`, 'Drag one to move it']
+                : tool === 'shape'
               ? shape.kind === 'polygon' || shape.kind === 'star'
                 ? ['Drag out from the centre', 'Shift for 15° steps']
                 : ['Drag corner to corner', 'Shift for a square or circle', 'Alt from the centre']
@@ -874,5 +985,47 @@ export function Canvas({ children, overlay, onPieceClick }: { children?: ReactNo
         </div>
       )}
     </div>
+  )
+}
+
+/** Text about to be put down: solid letters for glass, bent lines for copper. */
+function TextGhost({ place, outline, reach, copper, waiting }: { place: TextPlace; outline: string; reach: number; /** width of the wire or tape, or null for glass */ copper: number | null; /** still being typed */ waiting: boolean }) {
+  const { px } = useView()
+  const around = useStore((s) => s.text.lead.around)
+  const { layout, box: b, m } = place
+  const at = `matrix(${m.join(' ')})`
+  const mid = `M0 ${-reach}V${reach}`
+  return (
+    <g className={`text-ghost ${waiting ? 'waiting' : ''}`}>
+      <clipPath id="text-clip">
+        <path d={outline} />
+      </clipPath>
+      {copper === null ? (
+        <g clipPath="url(#text-clip)">
+          <g transform={at}>
+            {layout.parts.map((p, i) => (
+              <path key={i} className="text-fill" d={p.map((l, k) => (k ? lineToSvgPath(l).replace(/^M[^LC]*/, '') : lineToSvgPath(l))).join('') + 'Z'} />
+            ))}
+            {layout.lines.map((l, i) => (
+              <path key={i} className="draft" d={lineToSvgPath(l)} />
+            ))}
+            <path className="draft" d={around === 'box' ? `M${b.x0} ${b.y0}H${b.x1}V${b.y1}H${b.x0}Z` : `M${-reach} ${b.y0}H${reach}M${-reach} ${b.y1}H${reach}`} />
+          </g>
+        </g>
+      ) : (
+        <g transform={at}>
+          <g className="copper-ghost" style={{ strokeWidth: Math.max(copper, 2.5 * px) }}>
+            {layout.lines.map((l, i) => (
+              <path key={i} className="draft" d={lineToSvgPath(l)} />
+            ))}
+          </g>
+        </g>
+      )}
+      {!waiting && place.centred.x && (
+        <g clipPath="url(#text-clip)">
+          <path className="centre-line" d={mid} transform={at} />
+        </g>
+      )}
+    </g>
   )
 }

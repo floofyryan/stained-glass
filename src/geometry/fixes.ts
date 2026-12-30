@@ -10,7 +10,7 @@ import { detectPieces, type Gap } from './regions'
 import { applyAffine, symmetryTransforms, type Symmetry } from './shapes'
 import { dist, segmentIntersection } from './vec'
 
-type IdFn = () => string
+export type IdFn = () => string
 const END_TOL = 1e-3
 
 /** Where a point lands under each symmetry copy (itself first), without repeats. */
@@ -72,7 +72,7 @@ function headingAt({ line: l, atEnd }: End): Pt {
 }
 
 /** First thing a ray from `o` in direction `d` hits: another line or the panel edge, exactly on it. */
-function firstHit(o: Pt, d: Pt, lines: LeadLine[], skip: string, panel: Panel): Pt | null {
+export function firstHit(o: Pt, d: Pt, lines: LeadLine[], skip: string, panel: Panel): Pt | null {
   const far = { x: o.x + d.x * 1e4, y: o.y + d.y * 1e4 }
   let best: { t: number; p: Pt; on: LeadLine } | null = null
   for (const l of [...lines.filter((x) => x.id !== skip), ...fixed(panel)]) {

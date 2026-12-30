@@ -1,9 +1,11 @@
-import { insidePanel, loopFromLines, outlineLines, outlinePath, panelOf, shapeParams, SHAPE_LABELS } from '../geometry/outline'
+import { insidePanel, nearestOnEdge, loopFromLines, outlineLines, outlinePath, panelOf, shapeParams, SHAPE_LABELS } from '../geometry/outline'
 import type { PanelShape } from '../model/types'
 import { flattenLine, isCurve, lineLength, splitLine, toggleCurve } from '../geometry/bezier'
 import { eachCopper, mapCopper, onGlass } from '../geometry/copper'
+import { shiftFittings } from '../geometry/fittings'
 import type { LeadLine } from '../model/types'
 import { fmtIn } from '../model/units'
+import { TextOptions } from './TextOptions'
 import { usePieces } from '../store/analysis'
 import { newLineId, useStore } from '../store/store'
 import { InchInput, justCorrected } from './InchInput'
@@ -13,7 +15,7 @@ import { copyFaceDesign, matchingFaceMaps, OBJECT_LABELS, repeatCopies } from '.
 import { ObjectDialog } from './ObjectDialog'
 import { Section } from './Section'
 import { NextStep } from './NextStep'
-import { applyBorder, applyObject, applyShape, copperPatch } from '../store/features'
+import { applyBorder, applyObject, applyShape, copperPatch, fittingPatch, refitAccessories } from '../store/features'
 import { useMemo, useState } from 'react'
 import { takeFiles } from './dropIn'
 import { OpenLead } from './OpenLead'
@@ -38,7 +40,7 @@ export function DrawPanel() {
       // lines that reached the old edge reach the new one; anything past it is cut off
       const lines = refitLines(project.lines, from, to, newLineId)
       const cut = (w < project.width - 1e-9 || h < project.height - 1e-9) && JSON.stringify(lines) !== JSON.stringify(project.lines)
-      update((p) => ({ ...p, ...copperPatch(p, (cu) => eachCopper(cu, (ls) => refitLines(ls, from, to, newLineId))), width: w, height: h, lines, assignments: p.assignments.filter((a) => insidePanel(to, a.seed)) }), { label: `Size ${fmtIn(w)} × ${fmtIn(h)}`, kind: 'settings' })
+      update((p) => ({ ...p, ...refitAccessories(p, to), width: w, height: h, lines, assignments: p.assignments.filter((a) => insidePanel(to, a.seed)) }), { label: `Size ${fmtIn(w)} × ${fmtIn(h)}`, kind: 'settings' })
       if (cut) window.dispatchEvent(new CustomEvent('gs-toast', { detail: 'Lines past the new edge were cut off. Undo brings them back, or use “Scale design” to resize it all.' }))
       return
     }
@@ -77,6 +79,7 @@ export function DrawPanel() {
         })),
         assignments: p.assignments.map((a) => ({ ...a, seed: f(a.seed) })),
         ...copperPatch(p, (cu) => mapCopper(cu, f)),
+        ...fittingPatch(p, (fs) => shiftFittings(fs, f)),
         ...(p.traces ? { traces: p.traces.map((t) => ({ ...t, x: t.x * sx, y: t.y * sy, width: t.width * sx })) } : {}),
       }
     }, { label: 'Scaled the design', kind: 'settings' })
@@ -132,6 +135,7 @@ export function DrawPanel() {
         </section>
       )}
 
+      {tool === 'text' && <TextOptions />}
       {tool === 'shape' && <ShapeOptions />}
       <section>
         <h3>Pieces</h3>
@@ -247,7 +251,7 @@ const SHAPES: { id: ShapeKind; label: string; icon: string }[] = [
 ]
 
 export function ShapeOptions() {
-  const copper = useStore((s) => s.mode === 'copper')
+  const copper = useStore((s) => s.mode === 'accessories')
   const shape = useStore((s) => s.shape)
   const { set } = useStore.getState()
   const setShape = (patch: Partial<typeof shape>) => set({ shape: { ...shape, ...patch } })
@@ -592,11 +596,10 @@ function PanelShapePicker() {
         <div className="row small">
           <button
             onClick={() =>
-              useStore.getState().update((p) => ({
-                ...p,
-                height: p.width,
-                lines: refitLines(p.lines, panelOf(p.width, p.height, p.shape), panelOf(p.width, p.width, p.shape), newLineId),
-              }))
+              useStore.getState().update((p) => {
+                const to = panelOf(p.width, p.width, p.shape)
+                return { ...p, height: p.width, ...refitAccessories(p, to), lines: refitLines(p.lines, panelOf(p.width, p.height, p.shape), to, newLineId) }
+              })
             }
           >
             Make it a circle
@@ -638,6 +641,7 @@ function applySelectionAsEdge(): string | null {
     shape,
     lines: clipLinesToPanel(p.lines.filter((l) => !ids.has(l.id)).map(tl), panel, 'inside', newLineId),
     ...copperPatch(p, (cu) => eachCopper(mapCopper(cu, T), (ls) => onGlass(ls, panel, newLineId))),
+    ...fittingPatch(p, (fs) => shiftFittings(fs, T).filter((f) => insidePanel(panel, f.at) || nearestOnEdge(panel, f.at).d < 0.05)),
     assignments: p.assignments.map((a) => ({ ...a, seed: T(a.seed) })).filter((a) => insidePanel(panel, a.seed)),
     traces: p.traces?.map((t) => ({ ...t, x: t.x - minX, y: t.y - minY })),
   }))

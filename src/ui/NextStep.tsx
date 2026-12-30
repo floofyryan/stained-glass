@@ -5,8 +5,8 @@ import { openText, STEP_LABELS, stepsFor, useCheckSummary, useQuickStatus } from
 const NEXT_TEXT: Record<Mode, string> = {
   model: 'Draw the lead',
   draw: 'Choose glass',
-  glass: 'Add copper',
-  copper: 'Check it can be cut',
+  glass: 'Add accessories',
+  accessories: 'Check it can be cut',
   check: 'Set the seams',
   seams: 'Fit on your sheets',
   layout: 'Print the pattern',
@@ -17,6 +17,7 @@ const NEXT_TEXT: Record<Mode, string> = {
 export function NextStep({ mode }: { mode: Mode }) {
   const q = useQuickStatus()
   const copper = useStore((s) => s.project.copper?.length ?? 0)
+  const fittings = useStore((s) => s.project.fittings?.length ?? 0)
   const { set } = useStore.getState()
   const STEP_ORDER = stepsFor(useStore((s) => !!s.project.shape?.object))
   const i = STEP_ORDER.indexOf(mode)
@@ -31,8 +32,9 @@ export function NextStep({ mode }: { mode: Mode }) {
     if (!q.pieces || q.pieces <= 1) [note, tone] = ['Draw some lead lines first, so there are pieces to fill.', 'todo']
     else if (q.unassigned) [note, tone] = [`${q.unassigned} of ${q.pieces} pieces still need glass.`, 'todo']
     else note = 'Every piece has glass.'
-  } else if (mode === 'copper') {
-    note = copper ? `${copper} copper line${copper === 1 ? '' : 's'} on the glass.` : 'Copper is optional. Skip this step if your design has none.'
+  } else if (mode === 'accessories') {
+    const have = [copper && `${copper} copper line${copper === 1 ? '' : 's'}`, fittings && `${fittings} piece${fittings === 1 ? '' : 's'} of hardware`].filter(Boolean)
+    note = have.length ? `${have.join(' and ')} added.` : 'Accessories are optional. Skip this step if your design has none.'
   } else if (mode === 'check') {
     return <CheckNext prev={STEP_ORDER[i - 1]} next={next} />
   }

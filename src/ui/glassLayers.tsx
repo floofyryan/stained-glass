@@ -7,6 +7,7 @@ import type { GlassSheet } from '../model/types'
 import { usePieces } from '../store/analysis'
 import { useStore } from '../store/store'
 import { CopperLines } from './copperLayer'
+import { FittingShapes } from './fittingLayer'
 import { PieceNumbers } from './layers'
 import { useView } from './viewContext'
 
@@ -124,6 +125,7 @@ export function GlassFills({ highlight, dimUnassigned, under }: { highlight?: st
         <rect x={0} y={0} width={W} height={H} fill="url(#backlight)" style={{ mixBlendMode: 'multiply' }} pointerEvents="none" />
         <LeadLines lit />
         <CopperLines copper={project.copper ?? []} lit />
+        <FittingShapes fittings={project.fittings ?? []} object={project.shape?.object} px={px} lit />
       </g>
     )
   }
@@ -148,6 +150,7 @@ export function GlassFills({ highlight, dimUnassigned, under }: { highlight?: st
       })}
       <LeadLines />
       {!under && <CopperLines copper={project.copper ?? []} />}
+      {!under && <FittingShapes fittings={project.fittings ?? []} object={project.shape?.object} px={px} />}
       {pieces.map((p) => {
         const g = glassOf(p)
         if (under || !g || g.grain === 'none') return null

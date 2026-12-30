@@ -45,12 +45,16 @@ export function ObjectView() {
   const tool = useDesignTool(mode, () => setMode('orbit'))
   const lines = useStore((s) => s.project.lines)
   const copper = useStore((s) => s.project.copper)
-  // in the Copper step the drawing tools lay copper instead of lead
-  const what = useStore((s) => (s.mode === 'copper' ? 'copper' : 'lead'))
+  const fittings = useStore((s) => s.project.fittings)
+  // in the Accessories step the drawing tools lay copper instead of lead
+  const what = useStore((s) => (s.mode === 'accessories' ? 'copper' : 'lead'))
   const vp = useMemo(() => {
     const lib = new Map(library.map((g) => [g.id, g]))
     return viewPieces(pieces, (id) => lib.get(assigned.get(id)?.glassId ?? '')?.color ?? null)
   }, [pieces, assigned, library])
+
+  // glass is painted in the other steps, hardware added in this one
+  useEffect(() => setMode((m) => (m === (what === 'copper' ? 'paint' : 'place') ? 'orbit' : m)), [what])
 
   // play: lay it flat, then fold it up
   const raf = useRef(0)
@@ -114,6 +118,7 @@ export function ObjectView() {
         pieces={vp}
         lines={lines}
         copper={copper}
+        fittings={fittings}
         tool={tool}
         spin={mode === 'orbit'}
         size={docked ? paneSize : big ? 440 : 260}

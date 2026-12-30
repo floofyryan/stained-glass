@@ -21,7 +21,7 @@ const project = (over: Partial<Project> = {}): Project => ({ ...newProject(), wi
 const store = () => useStore.getState()
 const load = (p: Project) => {
   store().loadProject(p)
-  store().set({ mode: 'copper', symmetry: { mode: 'off', count: 8, mirror: false }, copperPen: { kind: 'wire', wire: 0.04, tape: 0.25 } })
+  store().set({ mode: 'accessories', symmetry: { mode: 'off', count: 8, mirror: false }, copperPen: { kind: 'wire', wire: 0.04, tape: 0.25 } })
 }
 
 describe('copper on the glass', () => {
@@ -87,7 +87,7 @@ describe('copper in the project', () => {
   it('repeats with symmetry, now or later', () => {
     store().addCopper([L(1, 1, 3, 2)])
     store().set({ symmetry: { mode: 'mirror-xy', count: 8, mirror: false } })
-    expect(store().repeatCopper([store().project.copper![0].id])).toHaveLength(3)
+    expect(store().repeatAccessories([store().project.copper![0].id])).toHaveLength(3)
     store().addCopper([L(1, 4, 3, 4)])
     expect(store().project.copper).toHaveLength(8)
     expect(new Set(store().project.copper!.map((c) => c.id)).size).toBe(8)
@@ -104,7 +104,7 @@ describe('copper in the project', () => {
     store().redo()
     expect(store().project.lines).toHaveLength(2)
     expect(store().project.copper).toHaveLength(2)
-    store().deleteCopper(store().project.copper!.map((c) => c.id))
+    store().deleteAccessories(store().project.copper!.map((c) => c.id))
     expect(store().steps.at(-1)!.label).toBe('Removed 2 copper lines')
     store().undo()
     expect(store().project.copper).toHaveLength(2)
@@ -115,9 +115,9 @@ describe('copper in the project', () => {
     store().set({ selection: ['a'] })
     store().set({ mode: 'check' })
     expect(store().selection).toEqual(['a'])
-    store().set({ mode: 'copper' })
+    store().set({ mode: 'accessories' })
     expect(store().selection).toEqual([])
-    store().set({ selection: ['c'], copperTool: 'select' })
+    store().set({ selection: ['c'], accessoryTool: 'select' })
     expect(store().selection).toEqual(['c'])
     store().set({ mode: 'draw' })
     expect(store().selection).toEqual([])

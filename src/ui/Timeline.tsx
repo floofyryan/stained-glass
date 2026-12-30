@@ -1,3 +1,5 @@
+import { TEXT_SIZES } from '../geometry/text'
+import type { TextSettings } from '../store/features'
 import { useEffect, useRef, useState } from 'react'
 import { OBJECT_LABELS } from '../geometry/object3d'
 import { SHAPE_LABELS, shapeParams } from '../geometry/outline'
@@ -25,6 +27,8 @@ const ICONS: Record<StepKind | 'start', string> = {
   settings: 'M4 7h10M18 7h2M4 17h4M12 17h8M16 5v4M10 15v4',
   picture: 'M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 6',
   copper: 'M3 16c3-10 6-10 6-4s4 8 6 0 3-6 6-4',
+  fitting: 'M4 5h6v14H4zM14 5h6v14h-6zM12 4v16',
+  text: 'M5 8V5h14v3M12 5v14M9 19h6',
   other: 'M5 12h14',
 }
 
@@ -156,6 +160,7 @@ function StepPopover({ step, onClose }: { step: Step; onClose: () => void }) {
       <p className="hint">The design is shown as it was just after this step. Steps after it are greyed until you move forward.</p>
       {step.edit?.kind === 'shape' && <ShapeEdit value={step.edit.shape ?? { kind: 'rect' }} onApply={(shape) => apply({ kind: 'shape', shape })} />}
       {step.edit?.kind === 'border' && <BorderEdit value={step.edit} onApply={apply} />}
+      {step.edit?.kind === 'text' && <TextEdit value={step.edit.text} onApply={(text) => apply({ kind: 'text', text })} />}
       {step.edit?.kind === 'object' && step.edit.params.kind !== 'mesh' && <button onClick={() => setObjOpen(true)}>Change sizes…</button>}
       {step.edit?.kind === 'object' && step.edit.params.kind === 'mesh' && <p className="hint">A change made in the Model step. Undo it, or delete the step, to take it out.</p>}
       {objOpen && step.edit?.kind === 'object' && (
@@ -273,6 +278,72 @@ function BorderEdit({ value, onApply }: { value: Extract<StepEdit, { kind: 'bord
         Apply and replay
       </button>
       <p className="hint">Border {fmtIn(value.width)} now.</p>
+    </>
+  )
+}
+
+function TextEdit({ value, onApply }: { value: TextSettings; onApply: (t: TextSettings) => void }) {
+  const [v, setV] = useState(value)
+  const library = useStore((s) => s.library)
+  const project = useStore((s) => s.project)
+  const lead = v.on === 'lead'
+  const size = TEXT_SIZES[v.on]
+  return (
+    <>
+      <div className="row">
+        <label htmlFor="tl-words">Words</label>
+        <input id="tl-words" type="text" maxLength={60} value={v.value} onChange={(e) => setV({ ...v, value: e.target.value })} />
+      </div>
+      <div className="row">
+        <label>Height</label>
+        <InchInput value={v.height} min={size.min} max={size.max} onChange={(height) => setV({ ...v, height })} />
+      </div>
+      <div className="row">
+        <label>Turn</label>
+        <NumInput value={v.turn} min={-180} max={180} step={15} onChange={(turn) => setV({ ...v, turn })} />
+        <span>°</span>
+      </div>
+      <div className="row" title="The middle of the text, measured from the left edge">
+        <label>From left</label>
+        <InchInput value={v.at.x} min={0} max={project.width} onChange={(x) => setV({ ...v, at: { ...v.at, x } })} />
+      </div>
+      <div className="row" title="The middle of the text, measured from the top edge">
+        <label>From top</label>
+        <InchInput value={v.at.y} min={0} max={project.height} onChange={(y) => setV({ ...v, at: { ...v.at, y } })} />
+      </div>
+      {lead ? (
+        <>
+          <div className="row">
+            <label htmlFor="tl-around">Letters go</label>
+            <select id="tl-around" value={v.around} onChange={(e) => setV({ ...v, around: e.target.value as TextSettings['around'] })}>
+              <option value="box">In a box</option>
+              <option value="strip">In a strip</option>
+            </select>
+          </div>
+          <div className="row">
+            <label htmlFor="tl-glass">Letter glass</label>
+            <select id="tl-glass" value={library.some((g) => g.id === v.glassId) ? v.glassId : ''} onChange={(e) => setV({ ...v, glassId: e.target.value || undefined })}>
+              <option value="">None</option>
+              {library.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        </>
+      ) : (
+        <div className="row">
+          <label htmlFor="tl-style">Lettering</label>
+          <select id="tl-style" value={v.style} onChange={(e) => setV({ ...v, style: e.target.value as TextSettings['style'] })}>
+            <option value="script">Joined-up</option>
+            <option value="plain">Plain</option>
+          </select>
+        </div>
+      )}
+      <button className="primary" onClick={() => onApply(v)}>
+        Apply and replay
+      </button>
     </>
   )
 }
