@@ -108,6 +108,31 @@ describe('tiling', () => {
   })
 })
 
+describe('designs that leave paper empty', () => {
+  const box2 = (x: number, y: number, s: number): LeadLine[] => {
+    const c = [{ x, y }, { x: x + s, y }, { x: x + s, y: y + s }, { x, y: y + s }]
+    return c.map((p0, i) => ({ id: `o${x}${i}`, p0, p1: c[(i + 1) % 4] }))
+  }
+  const of = (outline: LeadLine[], width: number, height: number): PrintSource => ({ ...source(0), width, height, outline, lines: [], pieces: [], cutting: [], assigned: new Map() })
+
+  it('draws each part of a 3D object as its own outline', () => {
+    const d = patternDrawing(of([...box2(0, 0, 4), ...box2(30, 30, 4)], 34, 34), opts)
+    const outlines = d.prims.filter((p) => p.kind === 'poly' && p.closed)
+    expect(outlines.map((p) => (p.kind === 'poly' ? p.pts.length : 0))).toEqual([4, 4])
+  })
+
+  it('leaves out blank pages, and keeps an empty one inside a big piece', () => {
+    const apart = patternDrawing(of([...box2(0, 0, 4), ...box2(30, 30, 4)], 34, 34), opts)
+    const all = tilePages(34, 34, spec)
+    const pages = tiledPages(apart, spec, 'P')
+    expect(pages.length).toBeLessThan(all.length)
+    expect(pages[0].title).toBe('P A1')
+    expect(pages.at(-1)!.title).toBe(`P ${all.at(-1)!.label}`)
+    const whole = patternDrawing(of(box2(0, 0, 34), 34, 34), opts)
+    expect(tiledPages(whole, spec, 'P')).toHaveLength(all.length)
+  })
+})
+
 describe('clipping', () => {
   const B = { x0: 0, y0: 0, x1: 2, y1: 1 }
   it('clips segments', () => {

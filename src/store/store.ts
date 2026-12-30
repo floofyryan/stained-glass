@@ -2,7 +2,8 @@ import { panelOf } from '../geometry/outline'
 import { create } from 'zustand'
 import { newProject, starterLibrary, uid } from '../model/defaults'
 import type { GlassSheet, LeadLine, Project } from '../model/types'
-import { type ShapeKind, type Symmetry } from '../geometry/shapes'
+import type { LayoutPlan } from './analysis'
+import { dedupeLines, type ShapeKind, type Symmetry } from '../geometry/shapes'
 import { repeatCopies } from '../geometry/object3d'
 import { describe, diffProjects, isEmpty, mapDiff, rebase, type Step, type StepEdit, type StepMeta } from './timeline'
 import { runEdit } from './features'
@@ -77,6 +78,8 @@ type State = {
   seamLetters: boolean
   /** the 3D view sits beside the layout instead of floating over it */
   dock3d: boolean
+  /** the cut just recorded: the plan as cut stays on show, and can be undone, until the design or the glass changes */
+  cut: { project: Project; before: GlassSheet[]; after: GlassSheet[]; plan: LayoutPlan; sheets: number; scraps: number } | null
 }
 
 type Actions = {
@@ -111,6 +114,9 @@ type Actions = {
 }
 
 const MAX_HISTORY = 300
+
+/** Room for the 3D view beside the drawing? On small screens it starts closed. */
+export const roomy = () => typeof window === 'undefined' || !window.matchMedia || window.matchMedia('(min-width: 1100px)').matches
 
 const projectAt = (start: Project, steps: Step[], n: number) => (n === 0 ? start : steps[n - 1].after)
 
@@ -161,11 +167,12 @@ export const useStore = create<State & Actions>((set, get) => ({
   shape: { kind: 'rect', sides: 6, innerRatio: 0.5 },
   selectedTrace: null,
   pendingSvg: null,
-  show3d: true,
+  show3d: roomy(),
   hoverFace: null,
   pickedFace: null,
   seamLetters: true,
-  dock3d: false,
+  dock3d: true,
+  cut: null,
 
   update: (fn, history = true) => {
     if (history === false) {
@@ -240,14 +247,16 @@ export const useStore = create<State & Actions>((set, get) => ({
     get().commitPending()
     set({ steps: get().steps.slice(0, get().cursor) })
   },
-  loadProject: (p) => set({ project: p, start: p, steps: [], cursor: 0, pendingBase: null, pendingMeta: null, editingStep: null, selection: [], selectedPiece: null, activeGlass: null, selectedTrace: null }),
+  loadProject: (p) => set({ project: p, start: p, steps: [], cursor: 0, pendingBase: null, pendingMeta: null, editingStep: null, selection: [], selectedPiece: null, activeGlass: null, selectedTrace: null, cut: null }),
   setLibrary: (fn) => set({ library: fn(get().library) }),
   set: (partial) => set(partial),
   addLines: (lines) => {
     const { symmetry } = get()
     get().update((p) => {
       const copies = repeatCopies(lines, symmetry, panelOf(p.width, p.height, p.shape), p.lines, newLineId)
-      return { ...p, lines: [...p.lines, ...lines, ...copies] }
+      // going back over a line that is already there adds nothing
+      const fresh = dedupeLines(lines, p.lines)
+      return fresh.length + copies.length ? { ...p, lines: [...p.lines, ...fresh, ...copies] } : p
     })
   },
   deleteLines: (ids) => {

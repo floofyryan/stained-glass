@@ -1,18 +1,28 @@
 import { outlinePath, panelOf } from '../geometry/outline'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { flushSync } from 'react-dom'
 import { isCurve, lineToSvgPath, nearestOnLine, quadControlThrough, quadToCubic } from '../geometry/bezier'
 import { pieceAt } from '../geometry/regions'
 import { faceAt } from '../geometry/object3d'
 import { ObjectNetLayer } from './ObjectNetLayer'
 import { shapeFromDrag, symmetryGuides, symmetryTransforms } from '../geometry/shapes'
 import { takeFiles } from './dropIn'
+import { isProjectFile } from './openFile'
 import { add, dist, sub } from '../geometry/vec'
 import type { LeadLine, Pt } from '../model/types'
 import { fmtIn } from '../model/units'
 import { usePieces } from '../store/analysis'
 import { newLineId, useStore } from '../store/store'
+import { pressedBySpace, takesLetters } from './keys'
 import { constrainAngle, snapPoint, type SnapResult } from './snap'
 import { ViewContext } from './viewContext'
+
+/** Hints for the tool in use. Without a keyboard, only what fingers can do. */
+const touch = typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches
+const hint = (parts: string[]) =>
+  touch
+    ? [...parts.filter((h) => !/^(Shift|Alt|Enter|Esc)/.test(h)).map((h) => h.replace(/^Click/, 'Tap').replace('then click', 'then tap')), ...(parts.some((h) => /^(Enter|Esc)/.test(h)) ? ['double-tap to stop'] : [])].join(' · ')
+    : parts.join(' · ')
 
 type PenAnchor = { p: Pt; hIn: Pt; hOut: Pt }
 
@@ -32,7 +42,7 @@ type Drag =
 const SNAP_PX = 10
 const HIT_PX = 7
 
-export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPieceClick?: (pieceId: string | null, p: Pt, mods: { shift: boolean }) => void }) {
+export function Canvas({ children, overlay, onPieceClick }: { children?: ReactNode; /** a card shown over the drawing */ overlay?: ReactNode; onPieceClick?: (pieceId: string | null, p: Pt, mods: { shift: boolean }) => void }) {
   const wrapRef = useRef<HTMLDivElement>(null)
   const svgRef = useRef<SVGSVGElement>(null)
   const [size, setSize] = useState({ w: 0, h: 0 })
@@ -48,6 +58,10 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
   const [dropping, setDropping] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
   const drag = useRef<Drag>(null)
+  const fingers = useRef(new Map<number, Pt>())
+  const waiting = useRef<React.PointerEvent | null>(null)
+  const lastTap = useRef<{ at: Pt; time: number } | null>(null)
+  const pinch = useRef<{ gap: number; zoom: number; /** the point of the panel held between the fingers */ mid: Pt } | null>(null)
 
   const project = useStore((s) => s.project)
   const mode = useStore((s) => s.mode)
@@ -154,7 +168,7 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
 
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
-      if (e.code === 'Space' && !(e.target instanceof HTMLInputElement) && !(e.target instanceof HTMLTextAreaElement)) {
+      if (e.code === 'Space' && !takesLetters(e.target) && !pressedBySpace(e.target)) {
         setSpaceDown(true)
         e.preventDefault()
       }
@@ -235,8 +249,7 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
   // ---- pointer handling ----------------------------------------------------
   const onPointerDown = (e: React.PointerEvent) => {
     const p = toWorld(e)
-    svgRef.current!.setPointerCapture(e.pointerId)
-    if (e.button === 1 || spaceDown || tool === 'pan' || (e.button === 0 && !drawing && e.altKey)) {
+    if (e.button === 1 || spaceDown || (drawing && tool === 'pan') || (e.button === 0 && !drawing && e.altKey)) {
       drag.current = { type: 'pan', start: { x: e.clientX, y: e.clientY }, pan }
       return
     }
@@ -361,20 +374,24 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
         }
         const end = s.p
         if (dist(draft.p0, end) < 0.02) return
-        addLines([{ id: newLineId(), p0: draft.p0, p1: end }])
-        const closes = s.kind === 'end' || s.kind === 'line' || s.kind === 'border'
+        const id = newLineId()
+        addLines([{ id, p0: draft.p0, p1: end }])
+        const closes = s.kind === 'border' || meetsLine(end, id)
         setDraft(closes ? null : { kind: 'line', p0: end })
         return
       }
       // curve, third click sets the bend
       const c = quadControlThrough(draft.p0, draft.p1, p)
       const { c1, c2 } = quadToCubic(draft.p0, c, draft.p1)
-      addLines([{ id: newLineId(), p0: draft.p0, p1: draft.p1, c1, c2 }])
-      const endSnap = doSnap(draft.p1)
-      const closes = endSnap.kind === 'border' || project.lines.some((l) => dist(l.p0, draft.p1!) < 1e-6 || dist(l.p1, draft.p1!) < 1e-6) || endSnap.kind === 'line'
+      const id = newLineId()
+      addLines([{ id, p0: draft.p0, p1: draft.p1, c1, c2 }])
+      const closes = doSnap(draft.p1).kind === 'border' || meetsLine(draft.p1, id)
       setDraft(closes ? null : { kind: 'curve', p0: draft.p1 })
     }
   }
+
+  /** Has the line just drawn ended on another one, its own mirrored copy included? Then it is finished. */
+  const meetsLine = (p: Pt, id: string) => useStore.getState().project.lines.some((l) => l.id !== id && nearestOnLine(l, p).d < 1e-3)
 
   const onPointerMove = (e: React.PointerEvent) => {
     const p = toWorld(e)
@@ -532,9 +549,80 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
     setPen(ends ? [] : [b])
   }
 
+  // ---- fingers ---------------------------------------------------------------
+  // One finger works like the mouse, two pinch to zoom and move the view. The
+  // first touch waits until it moves or lifts, so a pinch never draws anything.
+  const latest = useRef({ move: onPointerMove, up: onPointerUp })
+  useLayoutEffect(() => {
+    latest.current = { move: onPointerMove, up: onPointerUp }
+  })
+  const start = () => {
+    const e = waiting.current
+    waiting.current = null
+    if (e) flushSync(() => onPointerDown(e))
+  }
+  const down = (e: React.PointerEvent) => {
+    svgRef.current!.setPointerCapture(e.pointerId)
+    if (e.pointerType !== 'touch') return onPointerDown(e)
+    if (e.isPrimary) fingers.current.clear()
+    fingers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    if (fingers.current.size === 1) {
+      pinch.current = null
+      waiting.current = e
+    } else if (fingers.current.size === 2) {
+      // whatever one finger was already dragging stops here
+      if (drag.current) onPointerUp()
+      waiting.current = null
+      const [a, b] = [...fingers.current.values()]
+      const mid = toWorld({ clientX: (a.x + b.x) / 2, clientY: (a.y + b.y) / 2 })
+      pinch.current = { gap: Math.max(20, dist(a, b)), zoom, mid }
+    }
+  }
+  const moveTo = (e: React.PointerEvent) => {
+    if (e.pointerType !== 'touch') return onPointerMove(e)
+    if (fingers.current.has(e.pointerId)) fingers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    const pc = pinch.current
+    if (pc) {
+      if (fingers.current.size !== 2) return
+      const [a, b] = [...fingers.current.values()]
+      const r = svgRef.current!.getBoundingClientRect()
+      const z = Math.max(2, Math.min(2000, (pc.zoom * dist(a, b)) / pc.gap))
+      setZoom(z)
+      setPan({ x: (a.x + b.x) / 2 - r.left - pc.mid.x * z, y: (a.y + b.y) / 2 - r.top - pc.mid.y * z })
+      return
+    }
+    const w = waiting.current
+    if (w && dist({ x: w.clientX, y: w.clientY }, { x: e.clientX, y: e.clientY }) < 5) return
+    start()
+    latest.current.move(e)
+  }
+  const lift = (e: React.PointerEvent) => {
+    if (e.pointerType !== 'touch') return onPointerUp()
+    fingers.current.delete(e.pointerId)
+    if (pinch.current) {
+      if (!fingers.current.size) pinch.current = null
+      return
+    }
+    if (e.type === 'pointercancel') waiting.current = null
+    if (waiting.current && (draft || pen.length)) {
+      // two quick taps in one place finish the line, as Esc does
+      const tap = { at: { x: e.clientX, y: e.clientY }, time: e.timeStamp }
+      const last = lastTap.current
+      lastTap.current = tap
+      if (last && tap.time - last.time < 350 && dist(last.at, tap.at) < 24) {
+        waiting.current = lastTap.current = null
+        setDraft(null)
+        setPen([])
+        return
+      }
+    }
+    start()
+    latest.current.up()
+  }
+
   // ---- render ----------------------------------------------------------------
   const cursorStyle =
-    spaceDown || tool === 'pan' || drag.current?.type === 'pan'
+    spaceDown || (drawing && tool === 'pan') || drag.current?.type === 'pan'
       ? 'grab'
       : !drawing
         ? 'pointer'
@@ -628,7 +716,7 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
         const files = Array.from(e.dataTransfer.files)
         if (!files.length) return
         const at = toWorld(e)
-        set({ tool: 'image' })
+        if (files.some((f) => !isProjectFile(f))) set({ tool: 'image' })
         void takeFiles(files, at).then((msg) => msg && setToast(msg))
       }}
     >
@@ -638,9 +726,10 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
         width={size.w}
         height={size.h}
         style={{ cursor: cursorStyle }}
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerUp}
+        onPointerDown={down}
+        onPointerMove={moveTo}
+        onPointerUp={lift}
+        onPointerCancel={lift}
         onPointerLeave={() => {
           setCursor(null)
           if (useStore.getState().hoverFace !== null) set({ hoverFace: null })
@@ -739,6 +828,7 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
         {cursor ? `x ${fmtIn(cursor.x)}  y ${fmtIn(cursor.y)}` : ' '}
         <span>{Math.round((zoom / 96) * 100)}%</span>
       </div>
+      {overlay}
       {dropping && <div className="drop-hint">Drop a picture to trace over, or an SVG drawing to turn into lead lines</div>}
       {toast && (
         <div className="canvas-toast" onClick={() => setToast(null)}>
@@ -747,27 +837,27 @@ export function Canvas({ children, onPieceClick }: { children?: ReactNode; onPie
       )}
       {drawing && (tool === 'line' || tool === 'curve' || tool === 'pen' || tool === 'shape' || tool === 'image') && (
         <div className="canvas-hint">
-          {tool === 'shape'
-            ? shape.kind === 'polygon' || shape.kind === 'star'
-              ? 'Drag out from the centre · Shift = 15° steps'
-              : 'Drag corner to corner · Shift = square or circle · Alt = from the centre'
-            : tool === 'image'
-            ? (project.traces ?? []).length
-              ? 'Drag a picture to move it, or its corner to resize · drop or paste more pictures'
-              : 'Drop or paste a picture here to trace over it, or an SVG drawing to turn into lines'
-            : tool === 'pen'
-            ? !pen.length
-              ? 'Click for a corner, or press and drag to pull out Bézier handles'
-              : 'Click or drag the next point · Alt-drag = cusp · ends on lines or the first point · Enter/Esc to stop'
-            : tool === 'curve'
-            ? !draft
-              ? 'Click to start a curve'
-              : !draft.p1
-                ? 'Click where the curve ends'
-                : 'Move to bend, click to place'
-            : !draft
-              ? 'Click to start a line'
-              : 'Click to place · ends automatically on lines · Esc to stop · Shift = 15° steps'}
+          {hint(
+            tool === 'shape'
+              ? shape.kind === 'polygon' || shape.kind === 'star'
+                ? ['Drag out from the centre', 'Shift for 15° steps']
+                : ['Drag corner to corner', 'Shift for a square or circle', 'Alt from the centre']
+              : tool === 'image'
+                ? (project.traces ?? []).length
+                  ? ['Drag a picture to move it, or its corner to resize it']
+                  : ['Drop or paste a picture here to trace over it, or an SVG drawing to turn into lines']
+                : tool === 'pen'
+                  ? !pen.length
+                    ? ['Click for a corner, or drag for a curve']
+                    : ['Click or drag the next point', 'Enter to finish', 'Alt-drag for a sharp bend']
+                  : tool === 'curve'
+                    ? !draft
+                      ? ['Click to start a curve']
+                      : [!draft.p1 ? 'Click where the curve ends' : 'Move to bend it, then click', 'Esc to stop']
+                    : !draft
+                      ? ['Click to start a line']
+                      : ['Click where it ends', 'Esc to stop', 'Shift for 15° steps'],
+          )}
         </div>
       )}
     </div>

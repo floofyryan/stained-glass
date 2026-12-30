@@ -1,14 +1,18 @@
 /** Where the design stands, step by step, for the tab badges and the Next step footer. */
 import { usePieces, useIssues } from '../store/analysis'
-import type { Mode } from '../store/store'
+import { useStore, type Mode } from '../store/store'
 
 export type StepStatus = { count: number; tone: 'todo' | 'warn' | 'ok'; text: string }
 
 /** Open lead (gaps and loose ends) and pieces without glass: cheap, kept live. */
 export function useQuickStatus() {
-  const { pieces, gaps, looseEnds, dangling, assigned } = usePieces()
-  const open = gaps.length + looseEnds.length + dangling.length
-  const unassigned = pieces.filter((p) => !assigned.get(p.id)?.glassId).length
+  const { pieces, gaps, looseEnds, assigned } = usePieces()
+  const library = useStore((s) => s.library)
+  // each open place counts once (the line leading to it isn't another)
+  const open = gaps.length + looseEnds.length
+  const have = new Set(library.map((g) => g.id))
+  // glass that has been deleted from the library no longer counts
+  const unassigned = pieces.filter((p) => !have.has(assigned.get(p.id)?.glassId ?? '')).length
   return { pieces: pieces.length, open, unassigned }
 }
 

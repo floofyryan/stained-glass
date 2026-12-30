@@ -4,7 +4,9 @@ import { loadPhoto, TYPE_LABEL } from '../model/glass'
 import { GLASS_TYPES, type GlassSheet } from '../model/types'
 import { formatFraction } from '../model/units'
 import { useStore } from '../store/store'
+import { usePieces } from '../store/analysis'
 import { InchInput } from './InchInput'
+import { NumInput } from './NumInput'
 import { Modal } from './Modal'
 
 export function Swatch({ glass, size = 36 }: { glass: GlassSheet; size?: number }) {
@@ -38,6 +40,7 @@ const blank = (): GlassSheet => ({
 function GlassForm({ initial, onSave, onCancel }: { initial: GlassSheet; onSave: (g: GlassSheet) => void; onCancel: () => void }) {
   const [g, setG] = useState<GlassSheet>(initial)
   const [busy, setBusy] = useState(false)
+  const [photoErr, setPhotoErr] = useState(false)
   const set = (patch: Partial<GlassSheet>) => setG((x) => ({ ...x, ...patch }))
   return (
     <form
@@ -60,17 +63,22 @@ function GlassForm({ initial, onSave, onCancel }: { initial: GlassSheet; onSave:
             hidden
             onChange={async (e) => {
               const f = e.target.files?.[0]
+              e.target.value = ''
               if (!f) return
               setBusy(true)
+              setPhotoErr(false)
               try {
                 const { dataUrl, avg } = await loadPhoto(f)
                 set({ photo: dataUrl, color: avg })
+              } catch {
+                setPhotoErr(true)
               } finally {
                 setBusy(false)
               }
             }}
           />
         </label>
+        {photoErr && <p className="warn-text">That picture couldn’t be opened. Try a JPG or PNG.</p>}
         {g.photo && (
           <button type="button" className="link" onClick={() => set({ photo: undefined })}>
             Remove photo
@@ -109,7 +117,7 @@ function GlassForm({ initial, onSave, onCancel }: { initial: GlassSheet; onSave:
           </label>
           <label className="field">
             Quantity
-            <input type="number" min={0} max={999} value={g.quantity} onChange={(e) => set({ quantity: Math.max(0, Math.floor(+e.target.value)) })} style={{ width: 70 }} />
+            <NumInput value={g.quantity} min={0} max={999} whole onChange={(quantity) => set({ quantity })} style={{ width: 70 }} />
           </label>
         </div>
         <label className="field">
@@ -146,6 +154,8 @@ export function LibraryDialog({ onClose }: { onClose: () => void }) {
   const [editing, setEditing] = useState<GlassSheet | null>(null)
   const [filter, setFilter] = useState('')
   const [deleting, setDeleting] = useState<string | null>(null)
+  const { pieces, assigned } = usePieces()
+  const usedOn = (id: string) => pieces.filter((p) => assigned.get(p.id)?.glassId === id).length
 
   if (editing)
     return (
@@ -209,7 +219,7 @@ export function LibraryDialog({ onClose }: { onClose: () => void }) {
               {deleting === g.id ? (
                 <>
                   <button className="link danger" onClick={() => setLibrary((l) => l.filter((x) => x.id !== g.id))}>
-                    Really delete?
+                    {usedOn(g.id) ? `Delete? It’s on ${usedOn(g.id)} ${usedOn(g.id) === 1 ? 'piece' : 'pieces'} here` : 'Really delete?'}
                   </button>
                   <button className="link" onClick={() => setDeleting(null)}>
                     Keep
@@ -223,7 +233,7 @@ export function LibraryDialog({ onClose }: { onClose: () => void }) {
             </div>
           </div>
         ))}
-        {!shown.length && <p className="hint">No glass yet. Add the sheets you own.</p>}
+        {!shown.length && <p className="hint">{library.length ? `Nothing matches “${filter}”.` : 'No glass yet. Add the sheets you own.'}</p>}
       </div>
     </Modal>
   )

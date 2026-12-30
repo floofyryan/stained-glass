@@ -9,6 +9,7 @@ import { newLineId, useStore } from '../store/store'
 import { Canvas } from './Canvas'
 import { LeadLines } from './glassLayers'
 import { InchInput } from './InchInput'
+import { NumInput } from './NumInput'
 import { PieceNumbers } from './layers'
 import { useView } from './viewContext'
 import { NextStep } from './NextStep'
@@ -90,6 +91,12 @@ export function CheckMode() {
         <CheckOverlay issues={issues} selected={selected} />
       </Canvas>
       <div className="side-panel">
+        {quick.open > 0 && (
+          <section>
+            <h3>Open lead</h3>
+            <OpenLead />
+          </section>
+        )}
         <section>
           <h3>Cuttability</h3>
           {issues.length === 0 ? (
@@ -120,7 +127,7 @@ export function CheckMode() {
               )}
             </>
           )}
-          {issues.some((i) => i.split) && <p className="hint">Dashed blue lines are suggested splits. Click one in the list to apply it. You can undo.</p>}
+          {issues.some((i) => i.split) && <p className="hint">Dashed blue lines are suggested splits. Use “Apply suggested split” in the list to add one.</p>}
         </section>
         {(issues.length > 0 || selPiece) && <section className="issue-list">
           <h3>
@@ -160,23 +167,10 @@ export function CheckMode() {
             </div>
           ))}
         </section>}
-        {quick.open > 0 && (
-          <section>
-            <h3>Open lead</h3>
-            <OpenLead />
-          </section>
-        )}
         <Section id="check-limits" title="Limits" defaultOpen={false} note="what counts as a problem">
           <div className="row">
             <label>Min area</label>
-            <input
-              type="number"
-              step={0.05}
-              min={0}
-              value={checks.minArea}
-              onChange={(e) => update((p) => ({ ...p, checks: { ...p.checks, minArea: Math.max(0, +e.target.value) } }))}
-              style={{ width: 80 }}
-            />
+            <NumInput value={checks.minArea} min={0} max={100} step={0.05} onChange={(minArea) => update((p) => ({ ...p, checks: { ...p.checks, minArea } }))} style={{ width: 80 }} />
             <span className="num">sq in</span>
           </div>
           <div className="row">

@@ -4,7 +4,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Project } from '../model/types'
-import { flush, listProjects, loadTimeline } from '../store/persist'
+import { listProjects, openProject } from '../store/persist'
 import { useModel } from '../store/model'
 import { useStore, type Mode, type Tool } from '../store/store'
 import { OPERATORS } from './model/operators'
@@ -65,12 +65,7 @@ export function CommandPalette({ onClose, onLibrary }: { onClose: () => void; on
           id: `prj-${p.id}`,
           label: `Open “${p.name}”`,
           group: 'Project',
-          run: async () => {
-            await flush()
-            useStore.getState().loadProject(p)
-            await loadTimeline()
-            useStore.getState().set({ mode: p.shape?.object ? 'model' : 'draw', tool: 'select' })
-          },
+          run: () => void openProject(p),
         })
     return out
   }, [st.project, st.mode, st.show3d, md.edit, projects, onLibrary])

@@ -44,7 +44,7 @@ export function useDesignTool(mode: DesignMode, onExit: () => void): ViewTool | 
 }
 
 const TOOLS: { id: DesignMode; label: string; key: string; title: string }[] = [
-  { id: 'orbit', label: 'Orbit', key: 'Q', title: 'Turn the view: drag to orbit, click a face to find it' },
+  { id: 'orbit', label: 'Turn view', key: 'Q', title: 'Drag to turn the view, click a face to find it' },
   { id: 'draw', label: 'Draw lead', key: 'D', title: 'Draw lead lines on the faces: drag, or click start and end. Shift for 15° steps.' },
   { id: 'erase', label: 'Erase', key: 'X', title: 'Click a lead line to remove it' },
   { id: 'paint', label: 'Paint glass', key: 'P', title: 'Click a piece to give it the chosen glass' },

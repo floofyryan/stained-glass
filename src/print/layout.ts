@@ -5,7 +5,8 @@
  * render.ts turns pages into SVG or PDF.
  */
 import { flattenLine } from '../geometry/bezier'
-import { bbox, type Poly } from '../geometry/polygon'
+import { flattenLoops } from '../geometry/loops'
+import { bbox, pointInPolygon, type Poly } from '../geometry/polygon'
 import { labelPoint, type Piece } from '../geometry/regions'
 import type { CuttingPiece } from '../geometry/seams'
 import type { GlassSheet, LeadLine, PieceAssignment } from '../model/types'
@@ -257,20 +258,18 @@ export function patternDrawing(src: PrintSource, o: DrawOptions): Drawing {
   // lead/foil lines at true width, panel border included
   const w = Math.max(0.02, src.leadWidth)
   for (const l of src.lines) prims.push({ kind: 'poly', pts: flattenLine(l, 0.005), closed: false, stroke: INK, width: w })
-  prims.push({
-    kind: 'poly',
-    pts: src.outline?.length
-      ? src.outline.flatMap((l) => flattenLine(l, 0.005).slice(0, -1))
-      : [
+  // one outline, or one for each part of a 3D object laid out in several
+  const outlines = src.outline?.length
+    ? flattenLoops(src.outline, 0.005)
+    : [
+        [
           { x: 0, y: 0 },
           { x: src.width, y: 0 },
           { x: src.width, y: src.height },
           { x: 0, y: src.height },
         ],
-    closed: true,
-    stroke: INK,
-    width: w,
-  })
+      ]
+  for (const pts of outlines) prims.push({ kind: 'poly', pts, closed: true, stroke: INK, width: w })
   for (const p of src.pieces) prims.push(...pieceLabels(p.outer, p.holes, p.number, lib.get(src.assigned.get(p.id)?.glassId ?? ''), src.assigned.get(p.id), o, p.label))
   for (const t of src.seamTags ?? []) {
     prims.push({ kind: 'circle', x: t.at.x, y: t.at.y, r: 0.13, stroke: INK, width: 0.012, fill: '#ffffff' })
@@ -434,13 +433,19 @@ function crosshair(p: Pt): Prim[] {
   ]
 }
 
-/** Tile a full-size drawing over pages with overlap bands, crosshairs and labels. */
+/** Nothing to print here: an empty window outside every outline. (Empty but inside one big piece, the page is still needed to tape the rest to.) */
+function isBlank(d: Drawing, t: Tile, spec: PageSpec): boolean {
+  const c = { x: t.ox + t.w / 2, y: t.oy + t.h / 2 }
+  return !windowPrims(d, t.ox, t.oy, spec).length && !d.prims.some((p) => p.kind === 'poly' && p.closed && pointInPolygon(c, p.pts))
+}
+
+/** Tile a full-size drawing over pages with overlap bands, crosshairs and labels. Blank pages round it are left out. */
 export function tiledPages(d: Drawing, spec: PageSpec, name: string): Page[] {
   const tiles = tilePages(d.width, d.height, spec)
   const marks = alignmentMarks(tiles, spec, d.width, d.height)
   const b = contentBox(spec)
   const markDrawing: Drawing = { width: d.width, height: d.height, prims: marks.flatMap(crosshair) }
-  return tiles.map((t) => {
+  return tiles.filter((t) => !isBlank(d, t, spec)).map((t) => {
     const prims: Prim[] = []
     // overlap bands: dotted lines where this page repeats its neighbours
     const band = (x0: number, y0: number, x1: number, y1: number) => prims.push({ kind: 'poly', pts: [{ x: x0, y: y0 }, { x: x1, y: y1 }], closed: false, stroke: '#888888', width: 0.006, dash: [0.04, 0.05] })

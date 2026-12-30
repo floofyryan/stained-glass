@@ -174,10 +174,18 @@ export function adjustLast(params: Record<string, number>) {
     md.set({ lastOp: null })
     return
   }
+  let r: OpResult
+  try {
+    r = op.run(op.before, params)
+  } catch {
+    return toast(`${op.label} can’t be done with that number.`)
+  }
+  const { project, steps, cursor } = st
   st.undo()
   useStore.getState().discardAfterMarker()
-  const r = op.run(op.before, params)
   const id = commitMesh(r.mesh, op.label)
+  // it couldn't be made with those numbers: put the step back as it was
+  if (!id) return void useStore.setState({ project, steps, cursor })
   md.set({ sel: r.sel, lastOp: { ...op, params, stepId: id } })
 }
 

@@ -1,7 +1,7 @@
 import { Section } from './Section'
 import { NextStep } from './NextStep'
 import { useMemo, useState } from 'react'
-import { assemblyPages, defaultPageSpec, PAPERS, patternDrawing, templatePages, tiledPages, type Drawing, type Page, type PrintSource } from '../print/layout'
+import { assemblyPages, defaultPageSpec, PAPERS, patternDrawing, templatePages, tiledPages, tilePages, type Drawing, type Page, type PrintSource } from '../print/layout'
 import { makePdf, toSvg } from '../print/render'
 import { useCutting, usePieces } from '../store/analysis'
 import { useStore } from '../store/store'
@@ -67,12 +67,16 @@ export function PrintMode() {
     return out
   }, [pattern, src, o, spec, withPattern, withTemplates, project.name, object, withAssembly])
   const patternPages = withPattern ? tiledPages(pattern, spec, '').length : 0
+  const skipped = withPattern ? tilePages(pattern.width, pattern.height, spec).length - patternPages : 0
 
   const print = () => {
+    // anything left from a print that never reported back
+    document.querySelectorAll('.print-root, .print-style').forEach((x) => x.remove())
     const root = document.createElement('div')
     root.className = 'print-root'
     root.innerHTML = pages.map((p) => `<div class="print-page">${toSvg(p)}</div>`).join('')
     const style = document.createElement('style')
+    style.className = 'print-style'
     style.textContent = `@page { size: ${paper.width}in ${paper.height}in; margin: 0 }`
     document.body.append(root, style)
     document.body.classList.add('printing')
@@ -82,15 +86,17 @@ export function PrintMode() {
       document.body.classList.remove('printing')
       window.removeEventListener('afterprint', done)
     }
+    // some browsers carry on at once and print later, so the pages stay until the print is over
     window.addEventListener('afterprint', done)
     window.print()
-    setTimeout(done, 1000)
   }
   const pdf = async () => {
     setBusy(true)
     try {
       const doc = await makePdf(pages)
       download(`${safeName(project.name)}.pdf`, doc.output('blob'))
+    } catch (e) {
+      window.dispatchEvent(new CustomEvent('gs-toast', { detail: `The PDF couldn’t be made: ${(e as Error).message}` }))
     } finally {
       setBusy(false)
     }
@@ -114,7 +120,8 @@ export function PrintMode() {
 
   const warnings: string[] = []
   if (gaps.length || dangling.length) warnings.push('The design has gaps or loose lines; fix them in Draw so every piece is closed.')
-  const unassigned = pieces.filter((p) => !assigned.get(p.id)?.glassId).length
+  const have = new Set(library.map((g) => g.id))
+  const unassigned = pieces.filter((p) => !have.has(assigned.get(p.id)?.glassId ?? '')).length
   if (unassigned) warnings.push(`${unassigned} piece${unassigned === 1 ? ' has' : 's have'} no glass, so their labels show only the number.`)
   const collapsed = cutting.filter((c) => c.collapsed).length
   if (collapsed) warnings.push(`${collapsed} piece${collapsed === 1 ? ' is' : 's are'} too small to cut after the seam allowance and are left off the templates.`)
@@ -158,7 +165,7 @@ export function PrintMode() {
             <button onClick={svgTemplates}>Templates SVG</button>
           </div>
           {hosted && <p className="hint">Save the PDF, then print it from your PDF viewer.</p>}
-          <p className="hint">Print at 100% or “Actual size”, not “Fit to page”. Check that the square on each page measures 1 in before you cut.</p>
+          <p className="hint">Print at 100% or “Actual size”, not “Fit to page”. Check that the square on each page measures 1 in before you cut.{skipped > 0 && ` ${skipped === 1 ? 'A pattern page with nothing on it is' : `${skipped} pattern pages with nothing on them are`} left out.`}</p>
           {warnings.map((w) => (
             <p key={w} className="warn-text">
               {w}

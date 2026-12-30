@@ -24,6 +24,8 @@ export function ObjectView() {
   const { pieces, assigned } = usePieces()
   const [big, setBig] = useState(false)
   const docked = useStore((s) => s.dock3d)
+  // Model has its own 3D view; Sheets and Print are about flat glass and paper
+  const inModel = useStore((s) => s.mode === 'model' || s.mode === 'layout' || s.mode === 'print')
   // docked, the view fills the width of its pane
   const holder = useRef<HTMLDivElement>(null)
   const [paneSize, setPaneSize] = useState(360)
@@ -33,7 +35,7 @@ export function ObjectView() {
     const ro = new ResizeObserver(() => setPaneSize(Math.max(200, Math.floor(Math.min(el.clientWidth, window.innerHeight * 0.6)))))
     ro.observe(el)
     return () => ro.disconnect()
-  }, [docked, object, open])
+  }, [docked, object, open, inModel])
   const [fold, setFold] = useState(1)
   const [playing, setPlaying] = useState(false)
   const labels = useStore((s) => s.seamLetters)
@@ -42,8 +44,6 @@ export function ObjectView() {
   const [mode, setMode] = useState<DesignMode>('orbit')
   const tool = useDesignTool(mode, () => setMode('orbit'))
   const lines = useStore((s) => s.project.lines)
-  // Model has its own 3D view; Sheets and Print are about flat glass and paper
-  const inModel = useStore((s) => s.mode === 'model' || s.mode === 'layout' || s.mode === 'print')
   const vp = useMemo(() => {
     const lib = new Map(library.map((g) => [g.id, g]))
     return viewPieces(pieces, (id) => lib.get(assigned.get(id)?.glassId ?? '')?.color ?? null)
@@ -183,7 +183,7 @@ export function ObjectView() {
               ? 'Click a lead line to remove it'
               : mode === 'paint'
                 ? 'Pick a glass, then click pieces on the object'
-                : 'Drag to orbit · Shift-drag to pan · scroll to zoom · click a face to find it'}
+                : 'Drag to turn · scroll to zoom · click a face to find it'}
         </p>
       )}
     </div>

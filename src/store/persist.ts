@@ -3,14 +3,19 @@ import { newProject } from '../model/defaults'
 import { readGlass, readProject } from '../model/fileFormat'
 import type { GlassSheet, Project } from '../model/types'
 import { dbAll, dbDelete, dbGet, dbPut } from './db'
-import { useStore } from './store'
+import { useStore, type Mode } from './store'
 import { rebase, type Step } from './timeline'
 
 const SAVE_DELAY = 500
 
 /** ids known to be in the database, so an untouched blank panel isn't saved as clutter */
 const stored = new Set<string>()
-const worthSaving = (p: Project) => stored.has(p.id) || p.lines.length > 0 || !!p.traces?.length
+const worthSaving = (p: Project) => stored.has(p.id) || p.lines.length > 0 || !!p.traces?.length || !!p.shape?.object || touched(p)
+/** anything done to the open project (a new size, a shape, a name) counts, even with no lines yet */
+const touched = (p: Project) => {
+  const s = useStore.getState()
+  return s.project.id === p.id && (s.steps.length > 0 || !!s.pendingBase)
+}
 
 export async function listProjects(): Promise<Project[]> {
   const raw = await dbAll<unknown>('projects')
@@ -35,6 +40,7 @@ export async function saveProject(p: Project) {
 export async function deleteProject(id: string) {
   await dbDelete('projects', id)
   await dbDelete('meta', timelineKey(id))
+  await dbDelete('meta', cutKey(id))
   stored.delete(id)
 }
 
@@ -62,12 +68,45 @@ export async function loadTimeline() {
     const cursor = Math.max(0, Math.min(steps.length, Math.round(Number(t.cursor) || 0)))
     const at = cursor ? steps[cursor - 1].after : start
     // a project changed elsewhere (an import over it, an older version) no longer matches its timeline
-    if (JSON.stringify(at.lines) !== JSON.stringify(project.lines) || JSON.stringify(at.assignments) !== JSON.stringify(project.assignments)) return
-    if (useStore.getState().project.id === project.id) useStore.setState({ start, steps, cursor, project })
+    // (read the same way as the project, so only real differences count)
+    const was = readProject(at)
+    if (JSON.stringify(was.lines) !== JSON.stringify(project.lines) || JSON.stringify(was.assignments) !== JSON.stringify(project.assignments)) return
+    if (useStore.getState().project.id === project.id) useStore.setState({ start, steps, cursor, project: withObject(project, was) })
   } catch {
     /* an unreadable timeline is simply not restored */
   }
 }
+
+/** Switch to another saved project: save this one, load that one with its timeline, and go to its first step. */
+export async function openProject(p: Project) {
+  await flush()
+  await showProject(p)
+}
+
+/** Load a project without saving the one that's open (it was just deleted, say). */
+export async function showProject(p: Project) {
+  const { loadProject, set } = useStore.getState()
+  loadProject(p)
+  await loadTimeline()
+  set({ mode: p.shape?.object ? 'model' : 'draw', ...fresh(p) })
+}
+
+/** How a project starts out. Symmetry belongs to the design it was set for, so it starts off (on matching faces, for a 3D object). */
+const fresh = (p: Project) => ({ tool: p.lines.length ? ('select' as const) : ('line' as const), symmetry: { ...useStore.getState().symmetry, mode: p.shape?.object ? ('faces' as const) : ('off' as const) } })
+
+/** Earlier versions dropped a modelled 3D shape when a project was opened again. If its timeline still has the shape for the same net, put it back. */
+export function withObject(p: Project, was: Project): Project {
+  if (p.shape?.kind !== 'custom' || p.shape.object || !was.shape?.object) return p
+  if (JSON.stringify(p.shape.path) !== JSON.stringify(was.shape.path)) return p
+  return { ...p, shape: was.shape }
+}
+
+// ---- when a project's glass was cut, so the same cut isn't recorded twice by mistake
+
+export type CutNote = { at: number; sheets: number }
+const cutKey = (id: string) => `cut:${id}`
+export const loadCut = (id: string) => dbGet<CutNote>('meta', cutKey(id)).catch(() => undefined)
+export const saveCut = (id: string, note: CutNote | null) => (note ? dbPut('meta', cutKey(id), note) : dbDelete('meta', cutKey(id))).catch(() => undefined)
 
 export async function saveLibrary(lib: GlassSheet[]) {
   await dbPut('library', 'all', lib)
@@ -112,6 +151,8 @@ export async function initPersistence() {
     if (project) {
       loadProject(project)
       await loadTimeline()
+      // a reload comes back to the step you were on
+      set({ mode: lastMode(project), ...fresh(project) })
     } else {
       loadProject(newProject())
       // the very first visit offers the samples; after that you go straight to work
@@ -146,17 +187,40 @@ export async function initPersistence() {
     }
   }
   useStore.subscribe((s, prev) => {
+    if (s.mode !== prev.mode || s.project.id !== prev.project.id) {
+      try {
+        sessionStorage.setItem(MODE_KEY, `${s.project.id}|${s.mode}`)
+      } catch {
+        /* not remembered */
+      }
+    }
     if (s.project === prev.project && s.library === prev.library) return
     if (s.saveState !== 'saving') useStore.setState({ saveState: 'saving' })
     if (timer) clearTimeout(timer)
     timer = setTimeout(run, SAVE_DELAY)
   })
-  window.addEventListener('beforeunload', () => {
+  // leaving the page, or switching away from it on a phone, saves at once
+  const now = () => {
     if (timer) {
       clearTimeout(timer)
       void run()
     }
-  })
+  }
+  window.addEventListener('beforeunload', now)
+  window.addEventListener('pagehide', now)
+  document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && now())
+}
+
+const MODE_KEY = 'gs-mode'
+function lastMode(p: Project): Mode {
+  const is3d = !!p.shape?.object
+  try {
+    const [id, mode] = (sessionStorage.getItem(MODE_KEY) ?? '').split('|')
+    if (id === p.id && ['draw', 'glass', 'check', 'seams', 'layout', 'print', ...(is3d ? ['model'] : [])].includes(mode)) return mode as Mode
+  } catch {
+    /* not remembered */
+  }
+  return is3d ? 'model' : 'draw'
 }
 
 /** Has the start screen been shown before? (Asking marks it as shown.) */

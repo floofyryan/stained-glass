@@ -1,11 +1,15 @@
 /** Parse a length in inches. Accepts "1.25", "3/16", "1 1/2", "1-1/2", with optional `in` or `"`. */
 export function parseInches(input: string): number | null {
-  let s = input.trim().toLowerCase().replace(/(inches|inch|in|")$/, '').trim()
-  if (!s) return null
+  let s = input.trim().toLowerCase().replace(/(inches|inch|in|["”″])$/, '').trim()
+  // the sign is for the whole length: -1 1/2 is minus one and a half
+  const sign = /^[-−]/.test(s) ? -1 : 1
+  s = s.replace(/^[-−]\s*/, '')
+  if (!s || /^[-−+]/.test(s)) return null
   s = s.replace(/(\d)-(\d+\/)/, '$1 $2')
   const parts = s.split(/\s+/)
   let total = 0
   for (const part of parts) {
+    if (/[-−+]/.test(part)) return null
     let v: number
     if (part.includes('/')) {
       const [n, d] = part.split('/')
@@ -19,8 +23,8 @@ export function parseInches(input: string): number | null {
     }
     total += v
   }
-  if (parts.length > 2) return null
-  return total
+  if (parts.length > 2 || (parts.length === 2 && !parts[1].includes('/'))) return null
+  return total === 0 ? 0 : sign * total
 }
 
 function gcd(a: number, b: number): number {

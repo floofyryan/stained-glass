@@ -6,7 +6,8 @@ import type { LeadLine } from '../model/types'
 import { fmtIn } from '../model/units'
 import { usePieces } from '../store/analysis'
 import { newLineId, useStore } from '../store/store'
-import { InchInput } from './InchInput'
+import { InchInput, justCorrected } from './InchInput'
+import { NumInput } from './NumInput'
 import { clipLinesToPanel, refitLines, type BorderDesign, type ShapeKind, type SymmetryMode } from '../geometry/shapes'
 import { copyFaceDesign, matchingFaceMaps, OBJECT_LABELS, repeatCopies } from '../geometry/object3d'
 import { ObjectDialog } from './ObjectDialog'
@@ -41,19 +42,17 @@ export function DrawPanel() {
   const symmetry = useStore((s) => s.symmetry)
 
   const resize = (w: number, h: number, scaleLines: boolean) => {
+    if (!scaleLines) {
+      const from = panelOf(project.width, project.height, project.shape)
+      const to = panelOf(w, h, project.shape)
+      // lines that reached the old edge reach the new one; anything past it is cut off
+      const lines = refitLines(project.lines, from, to, newLineId)
+      const cut = (w < project.width - 1e-9 || h < project.height - 1e-9) && JSON.stringify(lines) !== JSON.stringify(project.lines)
+      update((p) => ({ ...p, width: w, height: h, lines, assignments: p.assignments.filter((a) => insidePanel(to, a.seed)) }), { label: `Size ${fmtIn(w)} × ${fmtIn(h)}`, kind: 'settings' })
+      if (cut) window.dispatchEvent(new CustomEvent('gs-toast', { detail: 'Lines past the new edge were cut off. Undo brings them back, or use “Scale design” to resize it all.' }))
+      return
+    }
     update((p) => {
-      if (!scaleLines) {
-        const from = panelOf(p.width, p.height, p.shape)
-        const to = panelOf(w, h, p.shape)
-        if (from.rect && to.rect) return { ...p, width: w, height: h }
-        return {
-          ...p,
-          width: w,
-          height: h,
-          lines: refitLines(p.lines, from, to, newLineId),
-          assignments: p.assignments.filter((a) => insidePanel(to, a.seed)),
-        }
-      }
       const sx = w / p.width
       const sy = h / p.height
       const f = <T extends { x: number; y: number } | undefined>(q: T): T => (q ? ({ x: q.x * sx, y: q.y * sy } as T) : q)
@@ -67,7 +66,7 @@ export function DrawPanel() {
               object: {
                 ...p.shape.object,
                 faces: p.shape.object.faces.map((fc) => ({ ...fc, net: fc.net.map((q) => f(q)), xyz: fc.xyz.map((q) => q.map((c) => c * sx) as typeof q) })),
-                params: { ...p.shape.object.params, ...(p.shape.object.params.footprint ? { footprint: p.shape.object.params.footprint.map((q) => ({ x: q.x * sx, y: q.y * sx })) } : {}), ...(p.shape.object.params.tiers ? { tiers: p.shape.object.params.tiers.map((t) => ({ ...t, height: t.height * sx })) } : {}), width: p.shape.object.params.width * sx, depth: p.shape.object.params.depth * sx, height: p.shape.object.params.height * sx, topWidth: p.shape.object.params.topWidth * sx, roofHeight: p.shape.object.params.roofHeight * sx },
+                params: { ...p.shape.object.params, ...(p.shape.object.params.footprint ? { footprint: p.shape.object.params.footprint.map((q) => ({ x: q.x * sx, y: q.y * sx })) } : {}), ...(p.shape.object.params.tiers ? { tiers: p.shape.object.params.tiers.map((t) => ({ ...t, height: t.height * sx })) } : {}), ...(p.shape.object.params.mesh ? { mesh: { ...p.shape.object.params.mesh, verts: p.shape.object.params.mesh.verts.map((v) => v.map((c) => c * sx) as typeof v) } } : {}), ...(p.shape.object.params.modifiers ? { modifiers: p.shape.object.params.modifiers.map((m) => (m.kind === 'linear' ? { ...m, gap: m.gap * sx } : m)) } : {}), width: p.shape.object.params.width * sx, depth: p.shape.object.params.depth * sx, height: p.shape.object.params.height * sx, topWidth: p.shape.object.params.topWidth * sx, roofHeight: p.shape.object.params.roofHeight * sx },
               },
             }
           : {}),
@@ -87,8 +86,9 @@ export function DrawPanel() {
           c2: f(l.c2),
         })),
         assignments: p.assignments.map((a) => ({ ...a, seed: f(a.seed) })),
+        ...(p.traces ? { traces: p.traces.map((t) => ({ ...t, x: t.x * sx, y: t.y * sy, width: t.width * sx })) } : {}),
       }
-    })
+    }, { label: 'Scaled the design', kind: 'settings' })
   }
 
   const sel = project.lines.filter((l) => selection.includes(l.id))
@@ -174,7 +174,7 @@ export function DrawPanel() {
           </>
         )}
         <div className="row small">
-          {project.shape?.kind !== 'custom' && <button onClick={() => resize(project.height, project.width, false)}>Swap</button>}
+          {project.shape?.kind !== 'custom' && <button onClick={() => resize(project.height, project.width, false)} title="Turn a tall panel into a wide one, or back">Swap width and height</button>}
           <button title="Scale the drawing to a new size" onClick={() => setScaleTo(scaleTo === null ? project.width : null)}>
             Scale design…
           </button>
@@ -190,6 +190,7 @@ export function DrawPanel() {
               <button
                 className="primary"
                 onClick={() => {
+                  if (justCorrected()) return
                   resize(scaleTo, (project.height * scaleTo) / project.width, true)
                   setScaleTo(null)
                 }}
@@ -269,17 +270,7 @@ function ShapeOptions() {
       {(shape.kind === 'polygon' || shape.kind === 'star') && (
         <div className="row">
           <label>{shape.kind === 'star' ? 'Points' : 'Sides'}</label>
-          <input
-            type="number"
-            min={3}
-            max={24}
-            value={shape.sides}
-            onChange={(e) =>
-              setShape({
-                sides: Math.max(3, Math.min(24, Math.round(+e.target.value) || 3)),
-              })
-            }
-          />
+          <NumInput value={shape.sides} min={3} max={24} whole onChange={(sides) => setShape({ sides })} />
         </div>
       )}
       {shape.kind === 'star' && (
@@ -309,10 +300,10 @@ function SymmetrySection() {
   const setSym = (patch: Partial<typeof symmetry>) => set({ symmetry: { ...symmetry, ...patch } })
   const modes = is3d ? [...SYM_MODES, { id: 'faces' as const, label: 'Faces', title: 'Repeat on every matching face of the 3D object' }] : SYM_MODES
   return (
-    <Section id="symmetry" title="Symmetry" openWhen={fresh} badge={symmetry.mode !== 'off' ? <span className="fold-badge">On</span> : null}>
+    <Section id="symmetry" title="Symmetry" openWhen={fresh || !['off', 'faces'].includes(symmetry.mode)} badge={symmetry.mode !== 'off' ? <span className="fold-badge">On</span> : null}>
       <div className="seg">
         {modes.map((m) => (
-          <button key={m.id} className={symmetry.mode === m.id ? 'active' : ''} title={m.title} onClick={() => setSym({ mode: m.id })}>
+          <button key={m.id} className={symmetry.mode === m.id ? 'active' : ''} title={m.title} aria-label={m.title} aria-pressed={symmetry.mode === m.id} onClick={() => setSym({ mode: m.id })}>
             {m.label}
           </button>
         ))}
@@ -321,17 +312,7 @@ function SymmetrySection() {
         <>
           <div className="row">
             <label>Copies</label>
-            <input
-              type="number"
-              min={2}
-              max={36}
-              value={symmetry.count}
-              onChange={(e) =>
-                setSym({
-                  count: Math.max(2, Math.min(36, Math.round(+e.target.value) || 2)),
-                })
-              }
-            />
+            <NumInput value={symmetry.count} min={2} max={36} whole onChange={(count) => setSym({ count })} />
           </div>
           <label className="check">
             <input type="checkbox" checked={symmetry.mirror} onChange={(e) => setSym({ mirror: e.target.checked })} /> Mirror each copy (kaleidoscope)
@@ -343,7 +324,7 @@ function SymmetrySection() {
           ? 'Turn on to repeat every line you draw around the centre of the panel.'
           : symmetry.mode === 'faces'
             ? 'Every new line is repeated on each face the same shape as the one you draw on, in the same place. Fixes are repeated the same way.'
-            : 'Every new line, curve and shape is repeated around the panel centre. Copies stop at the panel edge and lines drawn to the edge reach it in every copy.'}
+            : `${modes.find((m) => m.id === symmetry.mode)?.title}: every new line, curve and shape is copied to match.`}
       </p>
     </Section>
   )
@@ -501,7 +482,7 @@ function BorderSection() {
       {curved && (
         <div className="row">
           <label title="How many pieces the curved part of the border is cut into">Pieces on curves</label>
-          <input type="number" min={1} max={64} placeholder="auto" value={pieces ?? ''} onChange={(e) => setPieces(e.target.value ? Math.max(1, Math.round(+e.target.value)) : null)} />
+          <input type="number" min={1} max={64} placeholder="auto" value={pieces ?? ''} onChange={(e) => setPieces(e.target.value ? Math.max(1, Math.min(64, Math.round(+e.target.value))) : null)} />
         </div>
       )}
       {shapeKind === 'rect' && (
@@ -608,18 +589,7 @@ function PanelShapePicker() {
       {shape.kind === 'polygon' && (
         <div className="row">
           <label>Sides</label>
-          <input
-            type="number"
-            min={3}
-            max={16}
-            value={prm.sides}
-            onChange={(e) =>
-              setShape({
-                ...shape,
-                sides: Math.max(3, Math.min(16, Math.round(+e.target.value) || 3)),
-              })
-            }
-          />
+          <NumInput value={prm.sides} min={3} max={16} whole onChange={(sides) => setShape({ ...shape, sides })} />
         </div>
       )}
       {shape.kind === 'oval' && Math.abs(W - H) > 1e-6 && (
@@ -725,7 +695,7 @@ function ObjectSection() {
   return (
     <>
       <p className="object-summary">
-        <b>{OBJECT_LABELS[pr.kind]}</b> · {object.faces.length} faces{pr.kind !== 'box' ? ` · ${pr.sides} sides` : ''}
+        <b>{OBJECT_LABELS[pr.kind]}</b> · {object.faces.length} faces{pr.kind !== 'box' && pr.kind !== 'mesh' ? ` · ${pr.sides} sides` : ''}
       </p>
       <div className="row">
         <label>Copy design of</label>

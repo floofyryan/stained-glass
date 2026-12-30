@@ -89,7 +89,7 @@ export const OPERATORS: Operator[] = [
     },
   },
   { id: 'triangulate', label: 'Split into triangles', key: 'Ctrl T', group: 'Faces', edit: true, hint: 'Triangles are always flat', run: () => runOp('Triangulate', (m, s) => triangulateFaces(m, s.faces)) },
-  { id: 'dissolve-faces', label: 'Join faces', group: 'Faces', edit: true, hint: 'Make neighbouring selected faces one face', run: () => runOp('Join faces', (m, s) => dissolveFaces(m, s.faces)) },
+  { id: 'dissolve-faces', label: 'Join faces', group: 'Faces', edit: true, hint: 'Make neighbouring selected faces one face', run: () => (md().sel.faces.length < 2 ? toast('Select two or more faces next to each other to join them.') : void runOp('Join faces', (m, s) => dissolveFaces(m, s.faces))) },
   { id: 'duplicate', label: 'Duplicate', key: 'Shift D', group: 'Faces', edit: true, run: () => runOp('Duplicate', (m, s) => {
     const r = duplicateFaces(m, s.faces)
     return { ...r, mesh: moveVerts(r.mesh, r.sel.verts, (p) => vadd(p, [1, 0, 0])) }

@@ -4,7 +4,7 @@
  * whole glass library. Imports are checked and filled in with defaults.
  */
 import { defaultChecks, defaultLayout, defaultSeams, uid } from './defaults'
-import { GLASS_TYPES, type GlassSheet, type LeadLine, type Object3D, type ObjectFace, type ObjectKind, type ObjectParams, type PanelShape, type PathSeg, type V3, type PieceAssignment, type Project, type Pt, type TraceImage } from './types'
+import { GLASS_TYPES, type GlassSheet, type LeadLine, type Mesh, type MeshFace, type Modifier, type Object3D, type ObjectFace, type ObjectKind, type ObjectParams, type PanelShape, type PathSeg, type V3, type PieceAssignment, type Project, type Pt, type TraceImage } from './types'
 
 export const FILE_APP = 'glass-studio'
 export const FILE_VERSION = 1
@@ -132,18 +132,52 @@ function readShape(v: unknown, width: number, height: number): PanelShape | unde
   return s
 }
 
-const OBJECT_KINDS: ObjectKind[] = ['box', 'lantern', 'lampshade', 'pyramid', 'terrarium', 'custom']
+const OBJECT_KINDS: ObjectKind[] = ['box', 'lantern', 'lampshade', 'pyramid', 'terrarium', 'custom', 'mesh']
+
+const v3 = (a: unknown): V3 | null => (Array.isArray(a) && a.length === 3 && a.every((x) => typeof x === 'number' && Number.isFinite(x)) ? [a[0], a[1], a[2]] : null)
+
+/** The modelled shape of a Model-step object. Undefined if any corner or face in it is broken. */
+function readMesh(v: unknown): Mesh | undefined {
+  if (!isObj(v) || !Array.isArray(v.verts) || !Array.isArray(v.faces)) return undefined
+  const verts = v.verts.map(v3)
+  if (verts.some((x) => !x)) return undefined
+  const faces: MeshFace[] = []
+  const ids = new Set<string>()
+  for (const f of v.faces) {
+    if (!isObj(f) || typeof f.id !== 'string' || ids.has(f.id) || !Array.isArray(f.loop) || f.loop.length < 3) return undefined
+    if (!f.loop.every((i) => Number.isInteger(i) && i >= 0 && i < verts.length)) return undefined
+    ids.add(f.id)
+    const face: MeshFace = { id: f.id, loop: [...f.loop] as number[] }
+    if (typeof f.name === 'string') face.name = f.name.slice(0, 60)
+    faces.push(face)
+  }
+  if (!faces.length) return undefined
+  const m: Mesh = { verts: verts as V3[], faces }
+  if (Array.isArray(v.seams)) m.seams = v.seams.filter((s): s is string => typeof s === 'string' && /^\d+-\d+$/.test(s))
+  return m
+}
+
+function readModifier(v: unknown): Modifier | null {
+  if (!isObj(v) || typeof v.id !== 'string') return null
+  const base = { id: v.id, on: v.on !== false }
+  if (v.kind === 'mirror') return { ...base, kind: 'mirror', axis: v.axis === 2 ? 2 : 0, clip: v.clip !== false }
+  if (v.kind === 'radial') return { ...base, kind: 'radial', count: Math.round(num(v.count, 6, 2, 64)) }
+  if (v.kind === 'linear') return { ...base, kind: 'linear', count: Math.round(num(v.count, 3, 2, 40)), gap: num(v.gap, 0, -240, 240) }
+  return null
+}
 
 function readObject(v: unknown): Object3D | undefined {
   if (!isObj(v) || !isObj(v.params) || !Array.isArray(v.faces)) return undefined
   const q = v.params
   if (!OBJECT_KINDS.includes(q.kind as ObjectKind)) return undefined
+  // custom shapes and models keep their sizes in the footprint or the mesh, so these can be 0
+  const least = q.kind === 'custom' || q.kind === 'mesh' ? 0 : 0.1
   const params: ObjectParams = {
     kind: q.kind as ObjectKind,
-    width: num(q.width, 4, 0.1, 240),
+    width: num(q.width, 4, least, 240),
     depth: num(q.depth, 0, 0, 240),
-    height: num(q.height, 4, 0.1, 240),
-    sides: Math.round(num(q.sides, 4, 3, 12)),
+    height: num(q.height, 4, least, 240),
+    sides: Math.round(num(q.sides, 4, 3, 64)),
     topWidth: num(q.topWidth, 0, 0, 240),
     roofHeight: num(q.roofHeight, 0, 0, 240),
     top: q.top === true,
@@ -155,11 +189,18 @@ function readObject(v: unknown): Object3D | undefined {
   }
   if (Array.isArray(q.tiers))
     params.tiers = q.tiers
-      .slice(0, 32)
+      .slice(0, 64)
       .filter(isObj)
-      .map((t) => ({ height: num(t.height, 1, 0, 240), scale: num(t.scale, 1, 0.05, 20) }))
+      .map((t) => ({ height: num(t.height, 1, 0, 240), scale: num(t.scale, 1, 0.05, 20), ...(typeof t.twist === 'number' && Number.isFinite(t.twist) ? { twist: t.twist } : {}) }))
   if (params.kind === 'custom' && !params.footprint) return undefined
-  const v3 = (a: unknown): V3 | null => (Array.isArray(a) && a.length === 3 && a.every((x) => typeof x === 'number' && Number.isFinite(x)) ? [a[0], a[1], a[2]] : null)
+  if (params.kind === 'mesh') {
+    params.mesh = readMesh(q.mesh)
+    if (!params.mesh) return undefined
+    if (Array.isArray(q.modifiers)) {
+      const mods = q.modifiers.map(readModifier).filter((m): m is Modifier => !!m)
+      if (mods.length) params.modifiers = mods
+    }
+  }
   const faces: ObjectFace[] = []
   for (const f of v.faces) {
     if (!isObj(f) || !Array.isArray(f.net) || !Array.isArray(f.xyz) || f.net.length !== f.xyz.length || f.net.length < 3) return undefined

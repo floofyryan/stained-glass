@@ -1272,7 +1272,7 @@ export function altClick(p: PointerInfo, ctx: ViewCtx): boolean {
   // nearest edge
   let best: EdgeKey | null = null
   let bd = 12
-  const vis = ctx.faces.map((f) => f.facing || md().xray)
+  const vis = visibleFaces(ctx)
   for (const [k, e] of edges(m)) {
     if (!e.faces.some((fi) => vis[fi])) continue
     const a = ctx.toScreen(m.verts[e.a]), b = ctx.toScreen(m.verts[e.b])

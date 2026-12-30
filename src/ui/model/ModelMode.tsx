@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { edgeEnds, edges, faceAsObjectFace } from '../../mesh/mesh'
 import { noSel, selFrom } from '../../mesh/ops'
 import { usePieces } from '../../store/analysis'
-import { currentMesh, useModel, type Pivot, type SelectMode, type SnapMode } from '../../store/model'
+import { currentMesh, useModel, type SelectMode } from '../../store/model'
 import { useStore } from '../../store/store'
 import { Viewer3D, viewPieces, type ViewJump, type ViewName } from '../Viewer3D'
 import { DesignToolbar, designKey, useDesignTool, type DesignMode } from '../viewport/useDesignTool'
@@ -11,6 +11,7 @@ import { AdjustLast, ModelPanel } from './ModelPanel'
 import { MenuBar, QuickStart, ToolShelf, ViewPopup, toolName } from './Menus'
 import { opById } from './operators'
 import { fmtIn } from '../../model/units'
+import { takesLetters } from '../keys'
 import { HelpOverlay, OpSearch } from './ModelHelp'
 
 const VIEW_BUTTONS: { name: ViewName; label: string; key: string }[] = [
@@ -65,7 +66,7 @@ export function ModelMode() {
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement
-      if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement) return
+      if (takesLetters(t)) return
       if (t.closest?.('.viewer3d-canvas, [role="dialog"], [role="menu"], .modal') || document.querySelector('.modal-backdrop')) return
       if ((e.ctrlKey || e.metaKey) && /^[zy]$/i.test(e.key)) return
       if (['Tab', 'Enter', ' ', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) return
@@ -149,10 +150,10 @@ export function ModelMode() {
   }
   const toolHints: [string, string][] = !md.edit
     ? design !== 'orbit'
-      ? [['Q', 'back to orbiting']]
+      ? [['Q', 'back to turning the view']]
       : md.tool === 'cursor'
-        ? [['Click', 'place the 3D cursor'], ['Middle drag', 'orbit'], ['Right-click', 'menu']]
-        : [['Middle drag / Alt drag', 'orbit'], ['Shift drag', 'pan'], ['Wheel', 'zoom'], ['Tab', 'edit the shape'], ['Right-click', 'menu'], ['Shift A', 'add a shape'], ['G R S', 'move, turn, scale']]
+        ? [['Click', 'place the 3D cursor'], ['Right-click', 'menu']]
+        : [['Drag', 'turn the view'], ['Shift drag', 'slide it'], ['Wheel', 'zoom'], ['Double-click a face', 'edit the shape'], ['Right-click', 'menu']]
     : md.tool === 'loopcut'
       ? [['Point at an edge', 'preview'], ['Click', 'cut'], ['Esc', 'stop']]
       : md.tool === 'knife'
@@ -160,7 +161,7 @@ export function ModelMode() {
         : md.tool === 'cursor'
           ? [['Click', 'place the 3D cursor'], ['Right-click', 'menu']]
           : md.tool === 'select'
-            ? [['Click', 'select'], ['Shift click', 'add'], ['Drag', 'box select'], ['Alt click', 'loop'], ['Middle drag', 'orbit'], ['Right-click', 'menu'], ['Tab', 'object mode']]
+            ? [['Click', 'select'], ['Shift click', 'add'], ['Drag', 'box select'], ['Alt drag', 'turn the view'], ['Right-click', 'menu'], ['Tab', 'object mode']]
             : [['Drag', `${toolName(md.tool).toLowerCase()} what you press on`], ['Click', 'select'], ['Shift click', 'add'], ['Right-click', 'menu'], ['Tab', 'object mode']]
   const hints = md.hints.length ? md.hints : toolHints
   const stats = (() => {
@@ -192,7 +193,7 @@ export function ModelMode() {
               Object
             </button>
             <button role="radio" aria-checked={md.edit} className={md.edit ? 'active' : ''} onClick={() => switchMode(true)} title="Edit mode: change the shape corner by corner (Tab)">
-              Edit
+              Edit shape
             </button>
           </div>
           {md.edit ? (
@@ -215,16 +216,6 @@ export function ModelMode() {
           ) : (
             <DesignToolbar mode={design} setMode={setDesign} />
           )}
-          <select className="compact" value={md.snap} aria-label="Snapping" title="Snapping while moving (hold Ctrl to snap to 1/16&quot; steps any time)" onChange={(e) => md.set({ snap: e.target.value as SnapMode })}>
-            <option value="off">Snap: off</option>
-            <option value="increment">Snap: 1/16"</option>
-            <option value="vertex">Snap: corners</option>
-          </select>
-          <select className="compact" value={md.pivot} aria-label="Pivot" title="The point things turn and scale about" onChange={(e) => md.set({ pivot: e.target.value as Pivot })}>
-            <option value="median">Pivot: middle</option>
-            <option value="active">Pivot: last picked</option>
-            <option value="cursor">Pivot: 3D cursor</option>
-          </select>
           <span className="spacer" />
           <button title="All keys (?) · search commands with F3" aria-label="All keys" onClick={() => md.set({ helpOpen: true })}>
             ?
@@ -272,7 +263,7 @@ export function ModelMode() {
             tool={tool}
             digitViews={!md.edit}
             spin={false}
-            label="Model view. Middle-drag or drag the axis ball to orbit, Shift-drag to pan, scroll to zoom. Tab switches object and edit mode. Right-click for a menu. Press ? for every key."
+            label="Model view. Drag to turn it (Alt-drag or middle-drag while editing), Shift-drag to slide it, scroll to zoom. Tab switches object and edit mode. Right-click for a menu. Press ? for every key."
           />
           {md.lastOp && lastStepId === md.lastOp.stepId && opFresh && (
             <div className={`redo-panel ${md.redoOpen ? 'open' : ''}`}>

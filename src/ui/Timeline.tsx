@@ -7,6 +7,7 @@ import { fmtIn } from '../model/units'
 import { useStore } from '../store/store'
 import type { Step, StepEdit, StepKind } from '../store/timeline'
 import { InchInput } from './InchInput'
+import { NumInput } from './NumInput'
 import { ObjectDialog } from './ObjectDialog'
 
 /** Small icons per kind of step. */
@@ -46,7 +47,8 @@ export function Timeline() {
   const start = useStore((s) => s.start)
   const pending = useStore((s) => !!s.pendingBase)
   const [open, setOpen] = useState<string | null>(null)
-  const [collapsed, setCollapsed] = useState(false)
+  // on a phone the room is needed for the drawing
+  const [collapsed, setCollapsed] = useState(() => window.matchMedia?.('(max-width: 760px), (max-height: 520px)').matches ?? false)
   const strip = useRef<HTMLDivElement>(null)
   const { rollTo } = useStore.getState()
 
@@ -56,8 +58,18 @@ export function Timeline() {
     el?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
   }, [cursor, steps.length])
 
+  // Esc closes the open step's settings
+  useEffect(() => {
+    if (!open || open === '__start') return
+    const on = (e: KeyboardEvent) => e.key === 'Escape' && !document.querySelector('.modal-backdrop') && setOpen(null)
+    window.addEventListener('keydown', on)
+    return () => window.removeEventListener('keydown', on)
+  }, [open])
+
   const later = steps.length - cursor
   const startObj = start.shape?.object
+  // a modelled shape has no sizes to change, so its first step works like any other start
+  const startSizes = !!startObj && startObj.params.kind !== 'mesh'
   const startLabel = startObj ? `${OBJECT_LABELS[startObj.params.kind]}` : 'Start'
   const openStep = open === '__start' ? null : steps.find((s) => s.id === open)
 
@@ -83,7 +95,7 @@ export function Timeline() {
             </button>
           </div>
           <div className="tl-strip" ref={strip}>
-            <button className={`tl-step start ${open === '__start' ? 'open' : ''}`} title={startObj ? 'The object as first made. Click to change its sizes.' : 'The design before any step'} onClick={() => (startObj ? setOpen(open === '__start' ? null : '__start') : rollTo(0))}>
+            <button className={`tl-step start ${open === '__start' ? 'open' : ''}`} title={startSizes ? 'The object as first made. Click to change its sizes.' : 'The design before any step. Click to go back to it.'} onClick={() => (startSizes ? setOpen(open === '__start' ? null : '__start') : (setOpen(null), rollTo(0)))}>
               <StepIcon kind={startObj ? 'object' : 'start'} />
               <span>{startLabel}</span>
             </button>
@@ -109,7 +121,7 @@ export function Timeline() {
           )}
         </>
       )}
-      {open === '__start' && startObj && <StartEditor onClose={() => setOpen(null)} />}
+      {open === '__start' && startSizes && <StartEditor onClose={() => setOpen(null)} />}
       {openStep && !collapsed && <StepPopover step={openStep} onClose={() => setOpen(null)} />}
     </div>
   )
@@ -223,7 +235,7 @@ function ShapeEdit({ value, onApply }: { value: PanelShape; onApply: (s: PanelSh
       {v.kind === 'polygon' && (
         <div className="row">
           <label>Sides</label>
-          <input type="number" min={3} max={16} value={prm.sides} onChange={(e) => setV({ ...v, sides: Math.max(3, Math.min(16, Math.round(+e.target.value) || 3)) })} />
+          <NumInput value={prm.sides} min={3} max={16} whole onChange={(sides) => setV({ ...v, sides })} />
         </div>
       )}
       <button className="primary" onClick={() => onApply(v)}>

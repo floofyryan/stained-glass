@@ -3,11 +3,11 @@ import { useStore, type Mode } from '../store/store'
 import { STEP_LABELS, stepsFor, useCheckSummary, useQuickStatus } from './workflow'
 
 const NEXT_TEXT: Record<Mode, string> = {
-  model: 'Design the glass',
+  model: 'Draw the lead',
   draw: 'Choose glass',
-  glass: 'Check cuttability',
-  check: 'Set seams',
-  seams: 'Lay out on your sheets',
+  glass: 'Check it can be cut',
+  check: 'Set the seams',
+  seams: 'Fit on your sheets',
   layout: 'Print the pattern',
   print: '',
 }
@@ -23,26 +23,16 @@ export function NextStep({ mode }: { mode: Mode }) {
   let tone: 'ok' | 'todo' = 'ok'
   if (mode === 'draw') {
     if (!q.pieces || q.pieces <= 1) [note, tone] = ['Draw lead lines to divide the panel into pieces.', 'todo']
-    else if (q.open) [note, tone] = [`${q.open} open lead ${q.open === 1 ? 'spot' : 'spots'} to fix (see Pieces above).`, 'todo']
+    else if (q.open) [note, tone] = [`${q.open} open ${q.open === 1 ? 'spot' : 'spots'} in the lead to fix (see Pieces above).`, 'todo']
     else note = `${q.pieces} pieces, all closed.`
   } else if (mode === 'glass') {
-    if (q.unassigned) [note, tone] = [`${q.unassigned} of ${q.pieces} pieces still need glass.`, 'todo']
+    if (!q.pieces || q.pieces <= 1) [note, tone] = ['Draw some lead lines first, so there are pieces to fill.', 'todo']
+    else if (q.unassigned) [note, tone] = [`${q.unassigned} of ${q.pieces} pieces still need glass.`, 'todo']
     else note = 'Every piece has glass.'
   } else if (mode === 'check') {
     return <CheckNext next={next} />
   }
-  if (mode === 'print')
-    return (
-      <div className="next-step ok">
-        <p>That’s the whole pattern. Print it at 100%, check the 1 in square, and happy cutting.</p>
-        <div className="next-step-row">
-          <button className="link" onClick={() => set({ mode: STEP_ORDER[i - 1], selectedPiece: null })}>
-            ← {STEP_LABELS[STEP_ORDER[i - 1]]}
-          </button>
-          <button onClick={() => set({ projectsOpen: true })}>Start another project</button>
-        </div>
-      </div>
-    )
+  if (mode === 'print') return <PrintNext prev={STEP_ORDER[i - 1]} />
   return (
     <div className={`next-step ${tone}`}>
       {note && <p>{note}</p>}
@@ -76,6 +66,45 @@ function CheckNext({ next }: { next: Mode }) {
         <button className={tone === 'ok' ? 'primary' : ''} onClick={() => set({ mode: next, selectedPiece: null })}>
           Next: {NEXT_TEXT.check} →
         </button>
+      </div>
+    </div>
+  )
+}
+
+/** The last step: ready to cut, or what's still unfinished and where to fix it. */
+function PrintNext({ prev }: { prev: Mode }) {
+  const q = useQuickStatus()
+  const c = useCheckSummary()
+  const { set } = useStore.getState()
+  const n = (k: number, one: string, many: string) => `${k} ${k === 1 ? one : many}`
+  const todo: [Mode, string][] = []
+  if (q.pieces <= 1) todo.push(['draw', 'no lead lines yet'])
+  if (q.open) todo.push(['draw', n(q.open, 'open spot in the lead', 'open spots in the lead')])
+  if (q.unassigned && q.pieces > 1) todo.push(['glass', n(q.unassigned, 'piece without glass', 'pieces without glass')])
+  if (c.errors) todo.push(['check', n(c.errors, 'problem to fix', 'problems to fix')])
+  return (
+    <div className={`next-step ${todo.length ? 'todo' : 'ok'}`}>
+      {todo.length ? (
+        <p>
+          Before you cut:{' '}
+          {todo.map(([m, text], i) => (
+            <span key={text}>
+              {i > 0 && ', '}
+              <button className="link" onClick={() => set({ mode: m, selectedPiece: null })}>
+                {text}
+              </button>
+            </span>
+          ))}
+          .
+        </p>
+      ) : (
+        <p>All ready. Print at 100%, check the 1 in square, and happy cutting.</p>
+      )}
+      <div className="next-step-row">
+        <button className="link" onClick={() => set({ mode: prev, selectedPiece: null })}>
+          ← {STEP_LABELS[prev]}
+        </button>
+        <button onClick={() => set({ projectsOpen: true })}>Start another project</button>
       </div>
     </div>
   )

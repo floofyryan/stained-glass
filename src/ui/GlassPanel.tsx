@@ -38,6 +38,13 @@ export function GlassPanel() {
   const pieceAssign = piece ? assigned.get(piece.id) : undefined
   const pieceGlass = pieceAssign?.glassId ? lib.get(pieceAssign.glassId) : undefined
   const angle = grainAngleOf(pieceAssign, pieceGlass)
+  /** Pick a glass to paint with; with a piece picked first, it goes on that piece too. */
+  const pick = (id: string) => {
+    if (active === id) return set({ activeGlass: null })
+    if (active === null && piece) assignPiece(piece, { glassId: id || undefined })
+    set({ activeGlass: id })
+  }
+  const activeName = active ? lib.get(active)?.name : undefined
 
   // kinds of glass you don't have enough of
   const short = [...usage.entries()].filter(([id, u]) => {
@@ -52,7 +59,6 @@ export function GlassPanel() {
           <span className="track" />
           Lit from behind
         </label>
-        {!lit && quick.unassigned === 0 && <p className="hint">Preview the panel with light shining through it.</p>}
       </section>
 
       <section>
@@ -62,16 +68,30 @@ export function GlassPanel() {
             Manage my glass…
           </button>
         </h3>
-        {quick.unassigned > 0 && <p className="hint">Pick a glass, then click pieces to fill them. Shift-click a piece to pick up its glass.</p>}
+        <p className="hint" role="status">
+          {activeName ? (
+            <>
+              Click pieces to fill them with <b>{activeName}</b>.
+            </>
+          ) : active === '' ? (
+            <>Click pieces to take their glass off.</>
+          ) : piece ? (
+            <>
+              Pick a glass for <b>piece {piece.number}</b>, or to fill more pieces.
+            </>
+          ) : (
+            <>Pick a glass, then click the pieces to fill.</>
+          )}
+        </p>
         <div className="palette">
-          <button className={`pal-item ${active === '' ? 'active' : ''}`} onClick={() => set({ activeGlass: active === '' ? null : '' })} title="Clear glass from pieces">
+          <button className={`pal-item ${active === '' ? 'active' : ''}`} onClick={() => pick('')} aria-pressed={active === ''} title="Take the glass off pieces">
             <span className="swatch eraser" style={{ width: 30, height: 30 }} />
-            <span className="pal-name">Clear</span>
+            <span className="pal-name">Remove glass</span>
           </button>
           {library.map((g) => {
             const u = usage.get(g.id)
             return (
-              <button key={g.id} className={`pal-item ${active === g.id ? 'active' : ''}`} onClick={() => set({ activeGlass: active === g.id ? null : g.id })} title={`${g.name} — ${TYPE_LABEL[g.type]}, ${sizeLabel(g)} × ${g.quantity}`}>
+              <button key={g.id} className={`pal-item ${active === g.id ? 'active' : ''}`} onClick={() => pick(g.id)} aria-pressed={active === g.id} title={`${g.name} — ${TYPE_LABEL[g.type]}, ${sizeLabel(g)} × ${g.quantity}`}>
                 <Swatch glass={g} size={30} />
                 <span className="pal-name">{g.name}</span>
                 <span className="pal-qty">{u ? `${u.count} pc` : ''}</span>
@@ -79,12 +99,13 @@ export function GlassPanel() {
             )
           })}
         </div>
-        {active && unassigned > 0 && (
+        {quick.unassigned > 0 && <p className="hint">Shift-click a piece to pick up the glass it has.</p>}
+        {active && activeName && unassigned > 0 && (
           <button
             className="small-btn"
             onClick={() => assignMany(pieces.filter((p) => !assigned.get(p.id)?.glassId || !lib.has(assigned.get(p.id)!.glassId!)), active)}
           >
-            Fill all {unassigned} empty pieces with {lib.get(active)?.name}
+            {unassigned === 1 ? 'Fill the last empty piece' : `Fill all ${unassigned} empty pieces`} with {activeName}
           </button>
         )}
       </section>

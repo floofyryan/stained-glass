@@ -5,7 +5,8 @@ import { newProject } from '../model/defaults'
 import type { ObjectKind, ObjectParams, Project } from '../model/types'
 import { fmtIn } from '../model/units'
 import { CustomObjectEditor } from './CustomObjectEditor'
-import { InchInput } from './InchInput'
+import { InchInput, justCorrected } from './InchInput'
+import { NumInput } from './NumInput'
 import { Modal } from './Modal'
 import { Viewer3D } from './Viewer3D'
 
@@ -27,7 +28,7 @@ export function ObjectDialog({ onCreate, onClose, initial }: { onCreate: (p: Pro
   const faces = b?.shape.object?.faces ?? []
   const s = b ? 260 / Math.max(b.width, b.height) : 1
   const create = () => {
-    if (!b) return
+    if (!b || justCorrected()) return
     const proj = newProject(name.trim() || OBJECT_LABELS[p.kind], b.width, b.height)
     onCreate({ ...proj, shape: b.shape })
   }
@@ -93,7 +94,7 @@ function TemplateFields({ p, set, onCustomise }: { p: ObjectParams; set: (patch:
       {p.kind !== 'box' && (
         <label className="row">
           <span>Sides</span>
-          <input type="number" min={3} max={12} value={p.sides} onChange={(e) => set({ sides: Math.max(3, Math.min(12, Math.round(+e.target.value) || 3)) })} />
+          <NumInput value={p.sides} min={3} max={12} whole onChange={(sides) => set({ sides })} />
         </label>
       )}
       <div className="row">

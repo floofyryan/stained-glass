@@ -22,6 +22,9 @@ import { useState } from 'react'
 import { CheckMode } from './ui/CheckMode'
 import { SeamsMode } from './ui/SeamsMode'
 import { CommandPalette } from './ui/CommandPalette'
+import { isTextBox, takesLetters } from './ui/keys'
+import { takeFiles } from './ui/dropIn'
+import { isProjectFile } from './ui/openFile'
 
 const MODES: { id: Mode; label: string }[] = [
   { id: 'model', label: 'Model' },
@@ -33,13 +36,14 @@ const MODES: { id: Mode; label: string }[] = [
   { id: 'print', label: 'Print' },
 ]
 
-const TOOLS: { id: Tool; label: string; key: string; icon: ReactNode }[] = [
-  { id: 'select', label: 'Select & edit', key: 'V', icon: <path d="M5 3l14 8-6 1.5L9.5 19z" /> },
-  { id: 'line', label: 'Straight line', key: 'L', icon: <path d="M4 20L20 4" /> },
-  { id: 'curve', label: 'Quick curve: start, end, bend', key: 'C', icon: <path d="M4 20C6 8 18 16 20 4" /> },
+const TOOLS: { id: Tool; label: string; short: string; key: string; icon: ReactNode }[] = [
+  { id: 'select', label: 'Select & edit', short: 'Select', key: 'V', icon: <path d="M5 3l14 8-6 1.5L9.5 19z" /> },
+  { id: 'line', label: 'Straight line', short: 'Line', key: 'L', icon: <path d="M4 20L20 4" /> },
+  { id: 'curve', label: 'Quick curve: start, end, bend', short: 'Curve', key: 'C', icon: <path d="M4 20C6 8 18 16 20 4" /> },
   {
     id: 'pen',
     label: 'Pen: Bézier path, drag to pull handles',
+    short: 'Pen',
     key: 'P',
     icon: (
       <>
@@ -53,6 +57,7 @@ const TOOLS: { id: Tool; label: string; key: string; icon: ReactNode }[] = [
   {
     id: 'shape',
     label: 'Shapes: rectangle, ellipse, polygon, star',
+    short: 'Shapes',
     key: 'S',
     icon: (
       <>
@@ -64,6 +69,7 @@ const TOOLS: { id: Tool; label: string; key: string; icon: ReactNode }[] = [
   {
     id: 'image',
     label: 'Pictures: move and resize what you trace over',
+    short: 'Picture',
     key: 'I',
     icon: (
       <>
@@ -73,7 +79,7 @@ const TOOLS: { id: Tool; label: string; key: string; icon: ReactNode }[] = [
       </>
     ),
   },
-  { id: 'pan', label: 'Pan (or hold Space)', key: 'H', icon: <path d="M12 3v18M3 12h18M12 3l-3 3m3-3l3 3M12 21l-3-3m3 3l3-3M3 12l3-3m-3 3l3 3M21 12l-3-3m3 3l-3 3" /> },
+  { id: 'pan', label: 'Move the view (or hold Space)', short: 'Pan', key: 'H', icon: <path d="M12 3v18M3 12h18M12 3l-3 3m3-3l3 3M12 21l-3-3m3 3l3-3M3 12l3-3m-3 3l3 3M21 12l-3-3m3 3l-3 3" /> },
 ]
 
 function Icon({ children }: { children: ReactNode }) {
@@ -88,7 +94,7 @@ function useShortcuts() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement
-      if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement) return
+      if (isTextBox(t)) return
       // keys pressed inside a dialog (the footprint editor, say) are the dialog's own
       if (t.closest?.('[role="dialog"], .modal') || document.querySelector('.modal-backdrop')) return
       const st = useStore.getState()
@@ -104,9 +110,14 @@ function useShortcuts() {
         st.redo()
         return
       }
-      if (mod) return
+      if (mod || e.altKey || takesLetters(t)) return
       if ((e.key === 'Delete' || e.key === 'Backspace') && st.mode === 'draw') {
-        st.deleteLines(st.selection)
+        const pic = st.tool === 'image' ? (st.project.traces ?? []).find((x) => x.id === st.selectedTrace && !x.locked) : undefined
+        if (st.selection.length) st.deleteLines(st.selection)
+        else if (pic) {
+          st.update((p) => ({ ...p, traces: (p.traces ?? []).filter((x) => x.id !== pic.id) }), { label: 'Removed picture', kind: 'picture' })
+          st.set({ selectedTrace: null })
+        }
         return
       }
       const k = e.key.toLowerCase()
@@ -127,6 +138,31 @@ function useShortcuts() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
+  }, [])
+}
+
+/** Files dropped away from the canvas: opened too, instead of the browser leaving the app to show them. */
+function useDropAnywhere() {
+  useEffect(() => {
+    const files = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files')
+    const over = (e: DragEvent) => files(e) && e.preventDefault()
+    const drop = (e: DragEvent) => {
+      // the canvas (while drawing) and dialogs take their own
+      if (!files(e) || e.defaultPrevented) return
+      e.preventDefault()
+      const list = Array.from(e.dataTransfer?.files ?? [])
+      if (!list.length) return
+      const { set } = useStore.getState()
+      if (list.some((f) => !isProjectFile(f))) set({ mode: 'draw', tool: 'image' })
+      set({ projectsOpen: false })
+      void takeFiles(list).then((msg) => msg && window.dispatchEvent(new CustomEvent('gs-toast', { detail: msg })))
+    }
+    window.addEventListener('dragover', over)
+    window.addEventListener('drop', drop)
+    return () => {
+      window.removeEventListener('dragover', over)
+      window.removeEventListener('drop', drop)
+    }
   }, [])
 }
 
@@ -202,6 +238,7 @@ export default function App() {
   const saveState = useStore((s) => s.saveState)
   const pendingSvg = useStore((s) => s.pendingSvg)
   useShortcuts()
+  useDropAnywhere()
   // the Model step is only there for 3D objects
   useEffect(() => {
     if (mode === 'model' && !has3d) set({ mode: 'draw' })
@@ -217,29 +254,40 @@ export default function App() {
             <path d="M2 13h9v9H2z" fill="#e0a526" />
             <path d="M13 13l9 4v5h-9z" fill="#3f8f3a" />
           </svg>
-          Glass Studio
+          <span>Glass Studio</span>
         </div>
         <button className="projects-btn" onClick={() => set({ projectsOpen: true })} title="Open, create, import or back up projects">
           Projects
         </button>
-        <input className="project-name" value={name} onChange={(e) => update((p) => ({ ...p, name: e.target.value }), false)} />
+        <input
+          className="project-name"
+          value={name}
+          aria-label="Project name"
+          title="Project name (click to rename)"
+          onChange={(e) => update((p) => ({ ...p, name: e.target.value }), false)}
+          onKeyDown={(e) => (e.key === 'Enter' || e.key === 'Escape') && e.currentTarget.blur()}
+          onBlur={() => {
+            if (!name.trim()) update((p) => ({ ...p, name: 'Untitled' }), false)
+            useStore.getState().commitPending()
+          }}
+        />
         <span className={`save-state ${saveState}`} title={saveState === 'error' ? 'Saving to this browser failed. Export a backup from Projects.' : 'Saved in this browser'}>
           {saveState === 'saving' ? 'Saving…' : saveState === 'saved' ? 'Saved' : saveState === 'error' ? 'Not saved' : ''}
         </span>
         <nav className="modes">
           {(has3d ? MODES : MODES.slice(1)).map((m, i) => (
-            <button key={m.id} className={mode === m.id ? 'active' : ''} onClick={() => set({ mode: m.id, selectedPiece: null })} title={`Step ${i + 1}: ${m.label} (key ${i + 1})`} aria-label={m.label} aria-description={m.id === 'draw' && quick.open ? `${quick.open} open lead spots` : m.id === 'glass' && quick.unassigned && quick.pieces > 1 ? `${quick.unassigned} pieces without glass` : undefined} aria-current={mode === m.id ? 'step' : undefined}>
+            <button key={m.id} className={mode === m.id ? 'active' : ''} onClick={() => set({ mode: m.id, selectedPiece: null })} title={`Step ${i + 1}: ${m.label} (key ${i + 1})`} aria-label={m.label} aria-description={m.id === 'draw' && quick.open ? `${quick.open} open ${quick.open === 1 ? 'spot' : 'spots'} in the lead` : m.id === 'glass' && quick.unassigned && quick.pieces > 1 ? `${quick.unassigned} ${quick.unassigned === 1 ? 'piece' : 'pieces'} without glass` : undefined} aria-current={mode === m.id ? 'step' : undefined}>
               <span className="step-num" aria-hidden>
                 {i + 1}
               </span>
-              {m.label}
+              <span className="step-label">{m.label}</span>
               {m.id === 'draw' && quick.open > 0 && (
-                <span className="tab-badge todo" aria-label={`${quick.open} open lead spots`}>
+                <span className="tab-badge todo" aria-label={`${quick.open} open ${quick.open === 1 ? 'spot' : 'spots'} in the lead`}>
                   {quick.open}
                 </span>
               )}
               {m.id === 'glass' && quick.pieces > 1 && quick.unassigned > 0 && (
-                <span className="tab-badge todo" aria-label={`${quick.unassigned} pieces without glass`}>
+                <span className="tab-badge todo" aria-label={`${quick.unassigned} ${quick.unassigned === 1 ? 'piece' : 'pieces'} without glass`}>
                   {quick.unassigned}
                 </span>
               )}
@@ -267,11 +315,17 @@ export default function App() {
             </button>
           )}
           <button onClick={() => setLibOpen(true)}>My glass</button>
-          <button onClick={undo} disabled={!canUndo} title="Undo (Ctrl+Z)">
-            Undo
+          <button className="icon-text" onClick={undo} disabled={!canUndo} title="Undo (Ctrl+Z)" aria-label="Undo">
+            <Icon>
+              <path d="M8 5L4 9l4 4M4 9h10a6 6 0 010 12h-3" />
+            </Icon>
+            <span>Undo</span>
           </button>
-          <button onClick={redo} disabled={!canRedo} title="Redo (Ctrl+Shift+Z)">
-            Redo
+          <button className="icon-text" onClick={redo} disabled={!canRedo} title="Redo (Ctrl+Shift+Z)" aria-label="Redo">
+            <Icon>
+              <path d="M16 5l4 4-4 4M20 9H10a6 6 0 000 12h3" />
+            </Icon>
+            <span>Redo</span>
           </button>
         </div>
       </header>
@@ -281,8 +335,9 @@ export default function App() {
           <aside className="toolbar">
             {mode === 'draw' &&
               TOOLS.map((t) => (
-                <button key={t.id} className={tool === t.id ? 'active' : ''} title={`${t.label} (${t.key})`} onClick={() => set({ tool: t.id })}>
+                <button key={t.id} className={tool === t.id ? 'active' : ''} title={`${t.label} (${t.key})`} aria-pressed={tool === t.id} onClick={() => set({ tool: t.id })}>
                   <Icon>{t.icon}</Icon>
+                  <span>{t.short}</span>
                 </button>
               ))}
             <div className="spacer" />
@@ -290,25 +345,27 @@ export default function App() {
               <Icon>
                 <path d="M11 4a7 7 0 100 14 7 7 0 000-14zM21 21l-5-5M8 11h6M11 8v6" />
               </Icon>
+              <span>In</span>
             </button>
             <button title="Zoom out (-)" onClick={() => window.dispatchEvent(new CustomEvent('gs-zoom', { detail: 0.8 }))}>
               <Icon>
                 <path d="M11 4a7 7 0 100 14 7 7 0 000-14zM21 21l-5-5M8 11h6" />
               </Icon>
+              <span>Out</span>
             </button>
             <button title="Fit to screen (F)" onClick={() => window.dispatchEvent(new Event('gs-fit'))}>
               <Icon>
                 <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
               </Icon>
+              <span>Fit</span>
             </button>
           </aside>
         )}
         {mode === 'draw' && (
           <>
-            <Canvas>
+            <Canvas overlay={<EmptyGuide />}>
               <DrawOverlay />
             </Canvas>
-            <EmptyGuide />
             <DrawPanel />
           </>
         )}
