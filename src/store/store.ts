@@ -1,9 +1,10 @@
 import { panelOf } from '../geometry/outline'
 import { create } from 'zustand'
 import { newProject, starterLibrary, uid } from '../model/defaults'
-import type { GlassSheet, LeadLine, Project } from '../model/types'
+import type { CopperKind, CopperLine, GlassSheet, LeadLine, Project } from '../model/types'
 import type { LayoutPlan } from './analysis'
 import { dedupeLines, type ShapeKind, type Symmetry } from '../geometry/shapes'
+import { eachCopper, onGlass } from '../geometry/copper'
 import { repeatCopies } from '../geometry/object3d'
 import { describe, diffProjects, isEmpty, mapDiff, rebase, type Step, type StepEdit, type StepMeta } from './timeline'
 import { runEdit } from './features'
@@ -32,8 +33,10 @@ function editLabel(e: StepEdit, old: string): string {
   return old
 }
 
-export type Mode = 'model' | 'draw' | 'glass' | 'check' | 'seams' | 'layout' | 'print'
-export type Tool = 'select' | 'line' | 'curve' | 'pen' | 'shape' | 'pan' | 'image'
+export type Mode = 'model' | 'draw' | 'glass' | 'copper' | 'check' | 'seams' | 'layout' | 'print'
+/** Draw's tools. The pen belongs to the Copper step. */
+export type Tool = 'select' | 'line' | 'curve' | 'shape' | 'pan' | 'image'
+export type CopperTool = 'select' | 'pen' | 'line' | 'curve' | 'shape' | 'pan'
 
 /** An SVG waiting in the import dialog. */
 export type PendingSvg = { name: string; text: string }
@@ -52,6 +55,10 @@ type State = {
   editingStep: string | null
   mode: Mode
   tool: Tool
+  copperTool: CopperTool
+  /** what the next copper is drawn with; each material remembers its own size */
+  copperPen: { kind: CopperKind; wire: number; tape: number }
+  /** ids of the picked lines: lead, or copper in the Copper step */
   selection: string[]
   /** id of the piece selected in glass/check modes */
   selectedPiece: string | null
@@ -110,6 +117,11 @@ type Actions = {
   set: (partial: Partial<State>) => void
   addLines: (lines: LeadLine[]) => void
   deleteLines: (ids: string[]) => void
+  /** Lay copper along these lines with the current material, repeated by symmetry and kept on the glass. */
+  addCopper: (lines: LeadLine[]) => void
+  deleteCopper: (ids: string[]) => void
+  /** Add the symmetric copies of some copper lines; returns the new ids. */
+  repeatCopper: (ids: string[]) => string[]
   focusOn: (x: number, y: number) => void
 }
 
@@ -152,6 +164,8 @@ export const useStore = create<State & Actions>((set, get) => ({
   editingStep: null,
   mode: 'draw',
   tool: 'line',
+  copperTool: 'pen',
+  copperPen: { kind: 'wire', wire: 0.04, tape: 3 / 16 },
   selection: [],
   selectedPiece: null,
   activeGlass: null,
@@ -249,7 +263,11 @@ export const useStore = create<State & Actions>((set, get) => ({
   },
   loadProject: (p) => set({ project: p, start: p, steps: [], cursor: 0, pendingBase: null, pendingMeta: null, editingStep: null, selection: [], selectedPiece: null, activeGlass: null, selectedTrace: null, cut: null }),
   setLibrary: (fn) => set({ library: fn(get().library) }),
-  set: (partial) => set(partial),
+  set: (partial) => {
+    // picked lead means nothing among the copper, and the other way round
+    const crossing = partial.mode && (partial.mode === 'copper') !== (get().mode === 'copper')
+    set(crossing ? { selection: [], ...partial } : partial)
+  },
   addLines: (lines) => {
     const { symmetry } = get()
     get().update((p) => {
@@ -265,7 +283,43 @@ export const useStore = create<State & Actions>((set, get) => ({
     get().update((p) => ({ ...p, lines: p.lines.filter((l) => !s.has(l.id)) }))
     set({ selection: [] })
   },
+  addCopper: (drawn) => {
+    const { symmetry, copperPen } = get()
+    const { kind } = copperPen
+    const width = copperPen[kind]
+    get().update((p) => {
+      const panel = panelOf(p.width, p.height, p.shape)
+      const all = p.copper ?? []
+      // going back over the same copper adds nothing; wire over tape does
+      const same = all.filter((c) => c.kind === kind && c.width === width)
+      const lines = onGlass(drawn, panel, newCopperId)
+      const added = [...dedupeLines(lines, same), ...repeatCopies(lines, symmetry, panel, same, newCopperId)]
+      return added.length ? { ...p, copper: [...all, ...added.map((l): CopperLine => ({ ...l, kind, width }))] } : p
+    })
+  },
+  deleteCopper: (ids) => {
+    if (!ids.length) return
+    const s = new Set(ids)
+    get().update((p) => ({ ...p, copper: (p.copper ?? []).filter((c) => !s.has(c.id)) }))
+    set({ selection: [] })
+  },
+  repeatCopper: (ids) => {
+    const { symmetry } = get()
+    let added: CopperLine[] = []
+    get().update((p) => {
+      const all = p.copper ?? []
+      const panel = panelOf(p.width, p.height, p.shape)
+      added = []
+      for (const c of all.filter((x) => ids.includes(x.id))) {
+        const same = [...all, ...added].filter((x) => x.kind === c.kind && x.width === c.width)
+        added.push(...eachCopper([c], (ls) => repeatCopies(ls, symmetry, panel, same, newCopperId)))
+      }
+      return added.length ? { ...p, copper: [...all, ...added] } : p
+    })
+    return added.map((c) => c.id)
+  },
   focusOn: (x, y) => set({ focus: { x, y, nonce: Math.random() } }),
 }))
 
 export const newLineId = () => uid('ln_')
+export const newCopperId = () => uid('cu_')

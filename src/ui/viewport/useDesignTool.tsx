@@ -16,18 +16,19 @@ export function useDesignTool(mode: DesignMode, onExit: () => void): ViewTool | 
   return useMemo(() => {
     if (mode === 'orbit') return null
     const st = () => useStore.getState()
+    const copper = () => st().mode === 'copper'
     return makeDesignTool(mode, {
       object: () => st().project.shape?.object ?? null,
-      lines: () => st().project.lines,
+      lines: () => (copper() ? (st().project.copper ?? []) : st().project.lines),
       guides: () => {
         const p = st().project
         const panel = panelOf(p.width, p.height, p.shape)
-        return { border: panel.lines, folds: panel.folds }
+        return { border: panel.lines, folds: copper() ? [...panel.folds, ...p.lines] : panel.folds }
       },
       pieces: () => live.current.pieces.map((p) => ({ id: p.id, outer: p.outer, color: null })),
       paintColor: () => st().library.find((g) => g.id === st().activeGlass)?.color ?? null,
-      onLine: (p0, p1) => st().addLines([{ id: newLineId(), p0, p1 }]),
-      onErase: (id) => st().deleteLines([id]),
+      onLine: (p0, p1) => (copper() ? st().addCopper : st().addLines)([{ id: newLineId(), p0, p1 }]),
+      onErase: (id) => (copper() ? st().deleteCopper : st().deleteLines)([id]),
       onPaint: (id) => {
         const piece = live.current.pieces.find((p) => p.id === id)
         const g = st().activeGlass
@@ -55,13 +56,15 @@ export function DesignToolbar({ mode, setMode }: { mode: DesignMode; setMode: (m
   const library = useStore((s) => s.library)
   const active = useStore((s) => s.activeGlass)
   const set = useStore((s) => s.set)
+  const copper = useStore((s) => s.mode === 'copper')
+  const say = (t: string) => (copper ? t.replace('Draw lead lines', 'Lay copper').replace('lead', 'copper') : t)
   const sheets = library.filter((g) => !g.isScrap)
   return (
     <>
       <div className="view-bar design-tools" role="toolbar" aria-label="Design on the object">
         {TOOLS.map((t) => (
-          <button key={t.id} className={mode === t.id ? 'active' : ''} aria-pressed={mode === t.id} title={`${t.title} (${t.key} with the view focused)`} onClick={() => setMode(t.id)}>
-            {t.label}
+          <button key={t.id} className={mode === t.id ? 'active' : ''} aria-pressed={mode === t.id} title={`${say(t.title)} (${t.key} with the view focused)`} onClick={() => setMode(t.id)}>
+            {say(t.label)}
           </button>
         ))}
       </div>

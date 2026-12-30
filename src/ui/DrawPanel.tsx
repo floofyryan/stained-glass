@@ -1,7 +1,7 @@
 import { insidePanel, loopFromLines, outlineLines, outlinePath, panelOf, shapeParams, SHAPE_LABELS } from '../geometry/outline'
 import type { PanelShape } from '../model/types'
-import { flattenLine, isCurve, quadToCubic, splitLine } from '../geometry/bezier'
-import { dist, lerp, perp, sub, norm, add, scale } from '../geometry/vec'
+import { flattenLine, isCurve, lineLength, splitLine, toggleCurve } from '../geometry/bezier'
+import { eachCopper, mapCopper, onGlass } from '../geometry/copper'
 import type { LeadLine } from '../model/types'
 import { fmtIn } from '../model/units'
 import { usePieces } from '../store/analysis'
@@ -13,17 +13,10 @@ import { copyFaceDesign, matchingFaceMaps, OBJECT_LABELS, repeatCopies } from '.
 import { ObjectDialog } from './ObjectDialog'
 import { Section } from './Section'
 import { NextStep } from './NextStep'
-import { applyBorder, applyObject, applyShape } from '../store/features'
+import { applyBorder, applyObject, applyShape, copperPatch } from '../store/features'
 import { useMemo, useState } from 'react'
 import { takeFiles } from './dropIn'
 import { OpenLead } from './OpenLead'
-
-const lineLength = (l: LeadLine) => {
-  const pts = flattenLine(l)
-  let s = 0
-  for (let i = 1; i < pts.length; i++) s += dist(pts[i - 1], pts[i])
-  return s
-}
 
 /** Nothing drawn yet: the panel's size, symmetry and pictures are what you want first. */
 const useFresh = () => useStore((s) => s.project.lines.length === 0 && !(s.project.traces ?? []).length)
@@ -32,9 +25,6 @@ export function DrawPanel() {
   const fresh = useFresh()
   const project = useStore((s) => s.project)
   const selection = useStore((s) => s.selection)
-  const snapGrid = useStore((s) => s.snapGrid)
-  const gridSize = useStore((s) => s.gridSize)
-  const showNumbers = useStore((s) => s.showNumbers)
   const { update, set, deleteLines } = useStore.getState()
   const [scaleTo, setScaleTo] = useState<number | null>(null)
   const { pieces } = usePieces()
@@ -48,7 +38,7 @@ export function DrawPanel() {
       // lines that reached the old edge reach the new one; anything past it is cut off
       const lines = refitLines(project.lines, from, to, newLineId)
       const cut = (w < project.width - 1e-9 || h < project.height - 1e-9) && JSON.stringify(lines) !== JSON.stringify(project.lines)
-      update((p) => ({ ...p, width: w, height: h, lines, assignments: p.assignments.filter((a) => insidePanel(to, a.seed)) }), { label: `Size ${fmtIn(w)} × ${fmtIn(h)}`, kind: 'settings' })
+      update((p) => ({ ...p, ...copperPatch(p, (cu) => eachCopper(cu, (ls) => refitLines(ls, from, to, newLineId))), width: w, height: h, lines, assignments: p.assignments.filter((a) => insidePanel(to, a.seed)) }), { label: `Size ${fmtIn(w)} × ${fmtIn(h)}`, kind: 'settings' })
       if (cut) window.dispatchEvent(new CustomEvent('gs-toast', { detail: 'Lines past the new edge were cut off. Undo brings them back, or use “Scale design” to resize it all.' }))
       return
     }
@@ -86,6 +76,7 @@ export function DrawPanel() {
           c2: f(l.c2),
         })),
         assignments: p.assignments.map((a) => ({ ...a, seed: f(a.seed) })),
+        ...copperPatch(p, (cu) => mapCopper(cu, f)),
         ...(p.traces ? { traces: p.traces.map((t) => ({ ...t, x: t.x * sx, y: t.y * sy, width: t.width * sx })) } : {}),
       }
     }, { label: 'Scaled the design', kind: 'settings' })
@@ -94,16 +85,10 @@ export function DrawPanel() {
   const sel = project.lines.filter((l) => selection.includes(l.id))
   const one = sel.length === 1 ? sel[0] : null
 
-  const toggleCurve = (l: LeadLine) => {
+  const bend = (l: LeadLine) => {
     update((p) => ({
       ...p,
-      lines: p.lines.map((x) => {
-        if (x.id !== l.id) return x
-        if (isCurve(x)) return { id: x.id, p0: x.p0, p1: x.p1 }
-        const m = lerp(x.p0, x.p1, 0.5)
-        const off = scale(perp(norm(sub(x.p1, x.p0))), dist(x.p0, x.p1) * 0.2)
-        return { ...x, ...quadToCubic(x.p0, add(m, scale(off, 2)), x.p1) }
-      }),
+      lines: p.lines.map((x) => (x.id === l.id ? toggleCurve(x) : x)),
     }))
   }
 
@@ -123,7 +108,7 @@ export function DrawPanel() {
           <h3>Selected {isCurve(one) ? 'curve' : 'line'}</h3>
           <p className="stat">Length {fmtIn(lineLength(one))}</p>
           <div className="row small">
-            <button onClick={() => toggleCurve(one)}>{isCurve(one) ? 'Make straight' : 'Make curve'}</button>
+            <button onClick={() => bend(one)}>{isCurve(one) ? 'Make straight' : 'Make curve'}</button>
             <button onClick={() => split(one)}>Split</button>
             <button className="danger" onClick={() => deleteLines([one.id])}>
               Delete
@@ -205,23 +190,33 @@ export function DrawPanel() {
       <SymmetrySection />
       <PicturesSection />
       <BorderSection />
-      <Section id="snap" title="Snapping & view" defaultOpen={false}>
-        <label className="check">
-          <input type="checkbox" checked={snapGrid} onChange={(e) => set({ snapGrid: e.target.checked })} /> Snap to grid
-        </label>
-        {snapGrid && (
-          <div className="row">
-            <label>Grid</label>
-            <InchInput value={gridSize} min={1 / 32} max={4} onChange={(v) => set({ gridSize: v })} />
-          </div>
-        )}
-        <label className="check">
-          <input type="checkbox" checked={showNumbers} onChange={(e) => set({ showNumbers: e.target.checked })} /> Show piece numbers
-        </label>
-        <p className="hint">Line ends always snap to other ends, to lines and to the panel edge.</p>
-      </Section>
+      <SnapSection />
       <NextStep mode="draw" />
     </div>
+  )
+}
+
+export function SnapSection() {
+  const snapGrid = useStore((s) => s.snapGrid)
+  const gridSize = useStore((s) => s.gridSize)
+  const showNumbers = useStore((s) => s.showNumbers)
+  const { set } = useStore.getState()
+  return (
+    <Section id="snap" title="Snapping & view" defaultOpen={false}>
+      <label className="check">
+        <input type="checkbox" checked={snapGrid} onChange={(e) => set({ snapGrid: e.target.checked })} /> Snap to grid
+      </label>
+      {snapGrid && (
+        <div className="row">
+          <label>Grid</label>
+          <InchInput value={gridSize} min={1 / 32} max={4} onChange={(v) => set({ gridSize: v })} />
+        </div>
+      )}
+      <label className="check">
+        <input type="checkbox" checked={showNumbers} onChange={(e) => set({ showNumbers: e.target.checked })} /> Show piece numbers
+      </label>
+      <p className="hint">Line ends always snap to other ends, to lines and to the panel edge.</p>
+    </Section>
   )
 }
 
@@ -251,7 +246,8 @@ const SHAPES: { id: ShapeKind; label: string; icon: string }[] = [
   },
 ]
 
-function ShapeOptions() {
+export function ShapeOptions() {
+  const copper = useStore((s) => s.mode === 'copper')
   const shape = useStore((s) => s.shape)
   const { set } = useStore.getState()
   const setShape = (patch: Partial<typeof shape>) => set({ shape: { ...shape, ...patch } })
@@ -279,7 +275,7 @@ function ShapeOptions() {
           <input type="range" min={0.2} max={0.85} step={0.05} value={1.05 - shape.innerRatio} onChange={(e) => setShape({ innerRatio: 1.05 - +e.target.value })} />
         </div>
       )}
-      <p className="hint">Shapes join up with the lines they cross. Symmetry copies them too.</p>
+      <p className="hint">{copper ? 'Symmetry copies shapes too.' : 'Shapes join up with the lines they cross. Symmetry copies them too.'}</p>
     </section>
   )
 }
@@ -292,7 +288,7 @@ const SYM_MODES: { id: SymmetryMode; label: string; title: string }[] = [
   { id: 'radial', label: '✳', title: 'Rotate around the centre' },
 ]
 
-function SymmetrySection() {
+export function SymmetrySection() {
   const fresh = useFresh()
   const symmetry = useStore((s) => s.symmetry)
   const is3d = useStore((s) => !!s.project.shape?.object)
@@ -641,6 +637,7 @@ function applySelectionAsEdge(): string | null {
     height: H,
     shape,
     lines: clipLinesToPanel(p.lines.filter((l) => !ids.has(l.id)).map(tl), panel, 'inside', newLineId),
+    ...copperPatch(p, (cu) => eachCopper(mapCopper(cu, T), (ls) => onGlass(ls, panel, newLineId))),
     assignments: p.assignments.map((a) => ({ ...a, seed: T(a.seed) })).filter((a) => insidePanel(panel, a.seed)),
     traces: p.traces?.map((t) => ({ ...t, x: t.x - minX, y: t.y - minY })),
   }))
@@ -662,7 +659,7 @@ function CustomEdgeHelp({ selected, onDone }: { selected: number; onDone: () => 
   return (
     <div className="custom-help">
       <p className="hint">
-        Draw the edge you want with any tool (pen, curves, shapes, or an imported drawing), so its lines join into one closed loop. Select all of them, then:
+        Draw the edge you want with any tool (lines, curves, shapes, or an imported drawing), so its lines join into one closed loop. Select all of them, then:
       </p>
       <button
         className="primary"
@@ -690,7 +687,7 @@ function ObjectSection() {
   const copy = () =>
     useStore.getState().update((p) => {
       const r = copyFaceDesign(p.lines, p.assignments, object, from, newLineId)
-      return { ...p, lines: r.lines, assignments: r.assignments }
+      return { ...p, ...copperPatch(p, (cu) => eachCopper(cu, (ls) => copyFaceDesign(ls, [], object, from, newLineId).lines)), lines: r.lines, assignments: r.assignments }
     })
   return (
     <>

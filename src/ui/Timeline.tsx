@@ -24,6 +24,7 @@ const ICONS: Record<StepKind | 'start', string> = {
   import: 'M12 3v12M7 10l5 5 5-5M4 19h16',
   settings: 'M4 7h10M18 7h2M4 17h4M12 17h8M16 5v4M10 15v4',
   picture: 'M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 6',
+  copper: 'M3 16c3-10 6-10 6-4s4 8 6 0 3-6 6-4',
   other: 'M5 12h14',
 }
 

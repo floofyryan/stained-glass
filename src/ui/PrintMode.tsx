@@ -10,7 +10,8 @@ import { InchInput } from './InchInput'
 import { panelOf } from '../geometry/outline'
 import { hosted, saveFileOrWarn } from './save'
 import { angleGroups, jointTotals, objectJoints, seamTags } from '../geometry/assembly'
-import { fmtIn } from '../model/units'
+import { copperSize, copperTotals, eachCopper, onGlass } from '../geometry/copper'
+import { fmtFeet, fmtIn } from '../model/units'
 
 const safeName = (s: string) => s.replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-') || 'glass-pattern'
 
@@ -44,12 +45,18 @@ export function PrintMode() {
   const seamLetters = useStore((s) => s.seamLetters)
   const object = project.shape?.object
   const [withAssembly, setWithAssembly] = useState(true)
+  const [withCopper, setWithCopper] = useState(true)
+  const copper = useMemo(() => {
+    const panel = panelOf(project.width, project.height, project.shape)
+    const cu = project.copper ?? []
+    return { lines: eachCopper(cu, (ls) => onGlass(ls, panel, () => '')), totals: copperTotals(cu, panel) }
+  }, [project.copper, project.width, project.height, project.shape])
 
   const paper = PAPERS.find((p) => p.id === paperId) ?? PAPERS[0]
   const spec = useMemo(() => ({ ...defaultPageSpec(paper), overlap }), [paper, overlap])
   const src: PrintSource = useMemo(
-    () => ({ width: project.width, height: project.height, outline: project.shape && project.shape.kind !== 'rect' ? panelOf(project.width, project.height, project.shape).lines : undefined, lines: [...panelOf(project.width, project.height, project.shape).folds, ...project.lines], pieces, cutting, assigned, library, leadWidth: leadWidth(project.seams.method), seamTags: project.shape?.object && seamLetters ? seamTags(project.shape.object, 0.3) : undefined }),
-    [project.width, project.height, project.shape, project.lines, project.seams.method, pieces, cutting, assigned, library, seamLetters],
+    () => ({ width: project.width, height: project.height, outline: project.shape && project.shape.kind !== 'rect' ? panelOf(project.width, project.height, project.shape).lines : undefined, lines: [...panelOf(project.width, project.height, project.shape).folds, ...project.lines], copper: withCopper ? copper.lines : [], pieces, cutting, assigned, library, leadWidth: leadWidth(project.seams.method), seamTags: project.shape?.object && seamLetters ? seamTags(project.shape.object, 0.3) : undefined }),
+    [project.width, project.height, project.shape, project.lines, copper, withCopper, project.seams.method, pieces, cutting, assigned, library, seamLetters],
   )
   const o = useMemo(() => ({ tint, glassNames, grain }), [tint, glassNames, grain])
   const pattern: Drawing = useMemo(() => patternDrawing(src, o), [src, o])
@@ -179,6 +186,15 @@ export function PrintMode() {
             <span>Full-size pattern</span>
           </label>
           <p className="hint">Numbered layout to build on. Lines are drawn at the finished {project.seams.method === 'foil' ? 'foil' : 'lead'} width.</p>
+          {copper.totals.length > 0 && (
+            <>
+              <label className="row">
+                <input type="checkbox" checked={withCopper} disabled={!withPattern} onChange={(e) => setWithCopper(e.target.checked)} />
+                <span>Copper on the pattern</span>
+              </label>
+              <p className="hint">Drawn in brown at full size, to follow when you lay it on the glass. You need {copper.totals.map((t) => `${fmtFeet(t.length)} of ${copperSize(t.kind, t.width)} ${t.kind}`).join(', ')}.</p>
+            </>
+          )}
           <label className="row">
             <input type="checkbox" checked={withTemplates} onChange={(e) => setWithTemplates(e.target.checked)} />
             <span>Cut-apart templates</span>

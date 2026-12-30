@@ -4,7 +4,7 @@
  * whole glass library. Imports are checked and filled in with defaults.
  */
 import { defaultChecks, defaultLayout, defaultSeams, uid } from './defaults'
-import { GLASS_TYPES, type GlassSheet, type LeadLine, type Mesh, type MeshFace, type Modifier, type Object3D, type ObjectFace, type ObjectKind, type ObjectParams, type PanelShape, type PathSeg, type V3, type PieceAssignment, type Project, type Pt, type TraceImage } from './types'
+import { GLASS_TYPES, type CopperLine, type GlassSheet, type LeadLine, type Mesh, type MeshFace, type Modifier, type Object3D, type ObjectFace, type ObjectKind, type ObjectParams, type PanelShape, type PathSeg, type V3, type PieceAssignment, type Project, type Pt, type TraceImage } from './types'
 
 export const FILE_APP = 'glass-studio'
 export const FILE_VERSION = 1
@@ -47,6 +47,13 @@ function readLine(v: unknown): LeadLine | null {
     out.c2 = c2
   }
   return out
+}
+
+function readCopper(v: unknown): CopperLine | null {
+  const l = readLine(v)
+  if (!l || !isObj(v)) return null
+  const kind = v.kind === 'tape' ? 'tape' : 'wire'
+  return { ...l, kind, width: num(v.width, kind === 'tape' ? 3 / 16 : 0.04, 0.005, 3) }
 }
 
 function readAssignment(v: unknown): PieceAssignment | null {
@@ -107,6 +114,8 @@ export function readProject(v: unknown): Project {
   if (traces.length) p.traces = traces
   const shape = readShape(v.shape, width, height)
   if (shape) p.shape = shape
+  const copper = (Array.isArray(v.copper) ? v.copper : []).map(readCopper).filter((c): c is CopperLine => !!c)
+  if (copper.length) p.copper = copper
   return p
 }
 

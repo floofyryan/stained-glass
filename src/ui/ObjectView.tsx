@@ -44,6 +44,9 @@ export function ObjectView() {
   const [mode, setMode] = useState<DesignMode>('orbit')
   const tool = useDesignTool(mode, () => setMode('orbit'))
   const lines = useStore((s) => s.project.lines)
+  const copper = useStore((s) => s.project.copper)
+  // in the Copper step the drawing tools lay copper instead of lead
+  const what = useStore((s) => (s.mode === 'copper' ? 'copper' : 'lead'))
   const vp = useMemo(() => {
     const lib = new Map(library.map((g) => [g.id, g]))
     return viewPieces(pieces, (id) => lib.get(assigned.get(id)?.glassId ?? '')?.color ?? null)
@@ -110,6 +113,7 @@ export function ObjectView() {
         object={object}
         pieces={vp}
         lines={lines}
+        copper={copper}
         tool={tool}
         spin={mode === 'orbit'}
         size={docked ? paneSize : big ? 440 : 260}
@@ -178,9 +182,9 @@ export function ObjectView() {
       ) : (
         <p className="hint">
           {mode === 'draw'
-            ? 'Drag on a face to draw lead, or click start and end · Shift for 15° · Esc to stop'
+            ? `Drag on a face to draw ${what}, or click start and end · Shift for 15° · Esc to stop`
             : mode === 'erase'
-              ? 'Click a lead line to remove it'
+              ? `Click a ${what} line to remove it`
               : mode === 'paint'
                 ? 'Pick a glass, then click pieces on the object'
                 : 'Drag to turn · scroll to zoom · click a face to find it'}

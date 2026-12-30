@@ -5,7 +5,8 @@ import { openText, STEP_LABELS, stepsFor, useCheckSummary, useQuickStatus } from
 const NEXT_TEXT: Record<Mode, string> = {
   model: 'Draw the lead',
   draw: 'Choose glass',
-  glass: 'Check it can be cut',
+  glass: 'Add copper',
+  copper: 'Check it can be cut',
   check: 'Set the seams',
   seams: 'Fit on your sheets',
   layout: 'Print the pattern',
@@ -15,6 +16,7 @@ const NEXT_TEXT: Record<Mode, string> = {
 /** What's left in this step, and a button on to the next one. Sits at the bottom of each side panel. */
 export function NextStep({ mode }: { mode: Mode }) {
   const q = useQuickStatus()
+  const copper = useStore((s) => s.project.copper?.length ?? 0)
   const { set } = useStore.getState()
   const STEP_ORDER = stepsFor(useStore((s) => !!s.project.shape?.object))
   const i = STEP_ORDER.indexOf(mode)
@@ -29,8 +31,10 @@ export function NextStep({ mode }: { mode: Mode }) {
     if (!q.pieces || q.pieces <= 1) [note, tone] = ['Draw some lead lines first, so there are pieces to fill.', 'todo']
     else if (q.unassigned) [note, tone] = [`${q.unassigned} of ${q.pieces} pieces still need glass.`, 'todo']
     else note = 'Every piece has glass.'
+  } else if (mode === 'copper') {
+    note = copper ? `${copper} copper line${copper === 1 ? '' : 's'} on the glass.` : 'Copper is optional. Skip this step if your design has none.'
   } else if (mode === 'check') {
-    return <CheckNext next={next} />
+    return <CheckNext prev={STEP_ORDER[i - 1]} next={next} />
   }
   if (mode === 'print') return <PrintNext prev={STEP_ORDER[i - 1]} />
   return (
@@ -44,7 +48,7 @@ export function NextStep({ mode }: { mode: Mode }) {
         )}
         {next && (
           <button className={tone === 'ok' ? 'primary' : ''} onClick={() => set({ mode: next, selectedPiece: null })}>
-            Next: {NEXT_TEXT[mode]} →
+            Next: {NEXT_TEXT[mode]}{'\u00a0'}→
           </button>
         )}
       </div>
@@ -52,7 +56,7 @@ export function NextStep({ mode }: { mode: Mode }) {
   )
 }
 
-function CheckNext({ next }: { next: Mode }) {
+function CheckNext({ prev, next }: { prev: Mode; next: Mode }) {
   const c = useCheckSummary()
   const q = useQuickStatus()
   const { set } = useStore.getState()
@@ -62,11 +66,11 @@ function CheckNext({ next }: { next: Mode }) {
     <div className={`next-step ${tone}`}>
       <p>{fix ? `${fix} to fix before cutting${c.warnings ? ` (${c.warnings} more to consider)` : ''}.` : c.warnings ? `Nothing serious; ${c.warnings} thing${c.warnings > 1 ? 's' : ''} to consider.` : 'Every piece can be cut.'}</p>
       <div className="next-step-row">
-        <button className="link" onClick={() => set({ mode: 'glass', selectedPiece: null })}>
-          ← Glass
+        <button className="link" onClick={() => set({ mode: prev, selectedPiece: null })}>
+          ← {STEP_LABELS[prev]}
         </button>
         <button className={tone === 'ok' ? 'primary' : ''} onClick={() => set({ mode: next, selectedPiece: null })}>
-          Next: {NEXT_TEXT.check} →
+          Next: {NEXT_TEXT.check}{'\u00a0'}→
         </button>
       </div>
     </div>

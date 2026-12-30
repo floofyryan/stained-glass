@@ -5,11 +5,12 @@
  * render.ts turns pages into SVG or PDF.
  */
 import { flattenLine } from '../geometry/bezier'
+import { tapeFirst } from '../geometry/copper'
 import { flattenLoops } from '../geometry/loops'
 import { bbox, pointInPolygon, type Poly } from '../geometry/polygon'
 import { labelPoint, type Piece } from '../geometry/regions'
 import type { CuttingPiece } from '../geometry/seams'
-import type { GlassSheet, LeadLine, PieceAssignment } from '../model/types'
+import type { CopperLine, GlassSheet, LeadLine, PieceAssignment } from '../model/types'
 import { grainAngleOf } from '../model/glass'
 import { nest, type NestPiece, type SheetInstance } from '../geometry/nesting'
 import type { Pt } from '../model/types'
@@ -205,6 +206,8 @@ export type PrintSource = {
   /** the panel's outline when it isn't a plain rectangle */
   outline?: LeadLine[]
   lines: LeadLine[]
+  /** wire and tape on top of the glass, drawn at full size */
+  copper?: CopperLine[]
   pieces: Piece[]
   cutting: CuttingPiece[]
   assigned: Map<string, PieceAssignment>
@@ -218,6 +221,8 @@ export type PrintSource = {
 export type DrawOptions = { tint: boolean; glassNames: boolean; grain: boolean }
 
 const INK = '#000000'
+/** Copper: a mid tone, so it reads as something else than lead on a black and white print too. */
+const COPPER = '#c4753f'
 
 function arrow(at: Pt, angleDeg: number, len: number, width: number): Prim[] {
   const a = (angleDeg * Math.PI) / 180
@@ -270,6 +275,7 @@ export function patternDrawing(src: PrintSource, o: DrawOptions): Drawing {
         ],
       ]
   for (const pts of outlines) prims.push({ kind: 'poly', pts, closed: true, stroke: INK, width: w })
+  for (const c of tapeFirst(src.copper ?? [])) prims.push({ kind: 'poly', pts: flattenLine(c, 0.005), closed: false, stroke: COPPER, width: Math.max(0.02, c.width) })
   for (const p of src.pieces) prims.push(...pieceLabels(p.outer, p.holes, p.number, lib.get(src.assigned.get(p.id)?.glassId ?? ''), src.assigned.get(p.id), o, p.label))
   for (const t of src.seamTags ?? []) {
     prims.push({ kind: 'circle', x: t.at.x, y: t.at.y, r: 0.13, stroke: INK, width: 0.012, fill: '#ffffff' })

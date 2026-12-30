@@ -9,7 +9,7 @@ import { EmptyGuide } from './ui/EmptyGuide'
 import { CheckBadge } from './ui/NextStep'
 import { openText, useQuickStatus } from './ui/workflow'
 import { useEffect, type ReactNode } from 'react'
-import { useStore, type Mode, type Tool } from './store/store'
+import { useStore, type CopperTool, type Mode, type Tool } from './store/store'
 import { Canvas } from './ui/Canvas'
 import { DrawPanel } from './ui/DrawPanel'
 import { DrawOverlay } from './ui/layers'
@@ -20,6 +20,7 @@ import { assignPiece } from './store/assign'
 import { LibraryDialog } from './ui/LibraryDialog'
 import { useState } from 'react'
 import { CheckMode } from './ui/CheckMode'
+import { CopperMode } from './ui/CopperMode'
 import { SeamsMode } from './ui/SeamsMode'
 import { CommandPalette } from './ui/CommandPalette'
 import { isTextBox, takesLetters } from './ui/keys'
@@ -30,13 +31,14 @@ const MODES: { id: Mode; label: string }[] = [
   { id: 'model', label: 'Model' },
   { id: 'draw', label: 'Draw' },
   { id: 'glass', label: 'Glass' },
+  { id: 'copper', label: 'Copper' },
   { id: 'check', label: 'Check' },
   { id: 'seams', label: 'Seams' },
   { id: 'layout', label: 'Sheets' },
   { id: 'print', label: 'Print' },
 ]
 
-const TOOLS: { id: Tool; label: string; short: string; key: string; icon: ReactNode }[] = [
+const TOOLS: { id: Tool | CopperTool; label: string; short: string; key: string; icon: ReactNode }[] = [
   { id: 'select', label: 'Select & edit', short: 'Select', key: 'V', icon: <path d="M5 3l14 8-6 1.5L9.5 19z" /> },
   { id: 'line', label: 'Straight line', short: 'Line', key: 'L', icon: <path d="M4 20L20 4" /> },
   { id: 'curve', label: 'Quick curve: start, end, bend', short: 'Curve', key: 'C', icon: <path d="M4 20C6 8 18 16 20 4" /> },
@@ -82,6 +84,17 @@ const TOOLS: { id: Tool; label: string; short: string; key: string; icon: ReactN
   { id: 'pan', label: 'Move the view (or hold Space)', short: 'Pan', key: 'H', icon: <path d="M12 3v18M3 12h18M12 3l-3 3m3-3l3 3M12 21l-3-3m3 3l3-3M3 12l3-3m-3 3l3 3M21 12l-3-3m3 3l-3 3" /> },
 ]
 
+const DRAW_TOOLS: Tool[] = ['select', 'line', 'curve', 'shape', 'image', 'pan']
+const COPPER_TOOLS: CopperTool[] = ['select', 'pen', 'line', 'curve', 'shape', 'pan']
+/** The tools of a step that has any: what they are, and picking one. */
+const toolsOf = (mode: Mode) => {
+  const { set } = useStore.getState()
+  const pick = <T extends Tool | CopperTool>(ids: T[], choose: (id: T) => void) => ids.map((id) => ({ ...TOOLS.find((t) => t.id === id)!, pick: () => choose(id) }))
+  if (mode === 'draw') return pick(DRAW_TOOLS, (tool) => set({ tool }))
+  if (mode === 'copper') return pick(COPPER_TOOLS, (copperTool) => set({ copperTool }))
+  return []
+}
+
 function Icon({ children }: { children: ReactNode }) {
   return (
     <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
@@ -111,6 +124,10 @@ function useShortcuts() {
         return
       }
       if (mod || e.altKey || takesLetters(t)) return
+      if ((e.key === 'Delete' || e.key === 'Backspace') && st.mode === 'copper') {
+        st.deleteCopper(st.selection)
+        return
+      }
       if ((e.key === 'Delete' || e.key === 'Backspace') && st.mode === 'draw') {
         const pic = st.tool === 'image' ? (st.project.traces ?? []).find((x) => x.id === st.selectedTrace && !x.locked) : undefined
         if (st.selection.length) st.deleteLines(st.selection)
@@ -124,14 +141,13 @@ function useShortcuts() {
       // number keys go to the steps (Model is step 1 for 3D objects)
       const modes = st.project.shape?.object ? MODES : MODES.slice(1)
       const step = modes[Number(k) - 1]
-      if (step && /^[1-7]$/.test(k)) {
+      if (step && /^[1-8]$/.test(k)) {
         st.set({ mode: step.id, selectedPiece: null })
         return
       }
-      if (st.mode === 'draw') {
-        const tool = TOOLS.find((x) => x.key.toLowerCase() === k)
-        if (tool) st.set({ tool: tool.id })
-      }
+      toolsOf(st.mode)
+        .find((x) => x.key.toLowerCase() === k)
+        ?.pick()
       if (k === 'f') window.dispatchEvent(new Event('gs-fit'))
       if (k === '=' || k === '+') window.dispatchEvent(new CustomEvent('gs-zoom', { detail: 1.25 }))
       if (k === '-') window.dispatchEvent(new CustomEvent('gs-zoom', { detail: 0.8 }))
@@ -212,7 +228,7 @@ function GlassMode() {
 
 export default function App() {
   const mode = useStore((s) => s.mode)
-  const tool = useStore((s) => s.tool)
+  const tool = useStore((s) => (s.mode === 'copper' ? s.copperTool : s.tool))
   const name = useStore((s) => s.project.name)
   const canUndo = useStore((s) => s.cursor > 0 || !!s.pendingBase)
   const canRedo = useStore((s) => s.cursor < s.steps.length)
@@ -333,9 +349,8 @@ export default function App() {
         {mode === 'model' && <ModelMode />}
         {mode !== 'print' && mode !== 'layout' && mode !== 'model' && (
           <aside className="toolbar">
-            {mode === 'draw' &&
-              TOOLS.map((t) => (
-                <button key={t.id} className={tool === t.id ? 'active' : ''} title={`${t.label} (${t.key})`} aria-pressed={tool === t.id} onClick={() => set({ tool: t.id })}>
+            {toolsOf(mode).map((t) => (
+                <button key={t.id} className={tool === t.id ? 'active' : ''} title={`${t.label} (${t.key})`} aria-pressed={tool === t.id} onClick={t.pick}>
                   <Icon>{t.icon}</Icon>
                   <span>{t.short}</span>
                 </button>
@@ -370,6 +385,7 @@ export default function App() {
           </>
         )}
         {mode === 'glass' && <GlassMode />}
+        {mode === 'copper' && <CopperMode />}
         {mode === 'check' && <CheckMode />}
         {mode === 'seams' && <SeamsMode />}
         {mode === 'layout' && <LayoutMode />}

@@ -4,7 +4,8 @@ import { camera, faceOnView, frameOf, splitByFace, type CamView } from '../geome
 import { faceNormal, faceTo3D } from '../geometry/object3d'
 import { pointInPolygon } from '../geometry/polygon'
 import type { Piece } from '../geometry/regions'
-import type { LeadLine, Object3D, ObjectFace, Pt, V3 } from '../model/types'
+import type { CopperLine, LeadLine, Object3D, ObjectFace, Pt, V3 } from '../model/types'
+import { tapeFirst } from '../geometry/copper'
 import { createGlassScene, type GlassScene, type SceneData, type SceneFace } from './viewport/glassScene'
 import type { PointerInfo, ScreenFace, ViewCtx, ViewTool } from './viewport/types'
 
@@ -46,6 +47,8 @@ type Props = {
   object?: Object3D
   pieces?: ViewPiece[]
   lines?: LeadLine[]
+  /** copper on the glass, in net coordinates */
+  copper?: CopperLine[]
   /** … or faces to show directly (the Model step's edit mode) */
   display?: Display
   /** faces used to place the camera (so editing doesn't move the view) */
@@ -91,17 +94,19 @@ function shortWay(from: number, to: number) {
 }
 
 /** Lead lines and pieces sorted onto the faces they lie on. */
-function sceneFor(faces: ObjectFace[], netFaces: ObjectFace[], pieces: ViewPiece[], lines: LeadLine[], tints?: (string | null)[]): SceneData {
+function sceneFor(faces: ObjectFace[], netFaces: ObjectFace[], pieces: ViewPiece[], lines: LeadLine[], tints?: (string | null)[], copper: CopperLine[] = []): SceneData {
   const o = { params: {} as Object3D['params'], faces: netFaces }
   const perFace: Pt[][][] = faces.map(() => [])
   for (const l of lines) for (const part of splitByFace(o, l)) perFace[part.face]?.push(part.pts)
+  const onFace: { pts: Pt[]; width: number }[][] = faces.map(() => [])
+  for (const c of tapeFirst(copper)) for (const part of splitByFace(o, c)) onFace[part.face]?.push({ pts: part.pts, width: c.width })
   const sf: SceneFace[] = faces.map((f, i) => {
     const net = netFaces[i].net
     const mine = pieces.filter((p) => {
       const q = p.outer.reduce((a, b) => ({ x: a.x + b.x / p.outer.length, y: a.y + b.y / p.outer.length }), { x: 0, y: 0 })
       return pointInPolygon(q, net) || p.outer.every((w) => pointInPolygon(w, net))
     })
-    return { net, xyz: f.xyz, pieces: mine.length ? mine : [{ outer: net, color: null }], lines: perFace[i], tint: tints?.[i] ?? null }
+    return { net, xyz: f.xyz, pieces: mine.length ? mine : [{ outer: net, color: null }], lines: perFace[i], copper: onFace[i], tint: tints?.[i] ?? null }
   })
   let size = 1
   const pts = faces.flatMap((f) => f.xyz)
@@ -140,8 +145,8 @@ export function Viewer3D(props: Props) {
     const posed = foldedFaces(object, fold)
     const faces = object.faces.map((f, i) => ({ ...f, xyz: posed[i] }))
     const tints = object.faces.map((_, i) => (i === picked ? '#e08a14' : null))
-    return { faces, net: object.faces, scene: sceneFor(faces, object.faces, props.pieces ?? [], props.lines ?? [], tints) }
-  }, [props.display, object, fold, props.pieces, props.lines, picked])
+    return { faces, net: object.faces, scene: sceneFor(faces, object.faces, props.pieces ?? [], props.lines ?? [], tints, props.copper) }
+  }, [props.display, object, fold, props.pieces, props.lines, props.copper, picked])
   const frameSrc = props.frameFaces ?? object?.faces ?? shown.faces
   const data = useRef({ shown, frameSrc, seamLabels, highlight, picked, object })
   data.current = { shown, frameSrc, seamLabels, highlight, picked, object }
@@ -611,6 +616,16 @@ function paint2D(g: CanvasRenderingContext2D, cam: ReturnType<typeof camera>, sc
     for (const line of face.lines) {
       g.beginPath()
       line.forEach((q, k) => {
+        const s = cam.proj(to3(q))
+        if (k) g.lineTo(s.x, s.y)
+        else g.moveTo(s.x, s.y)
+      })
+      g.stroke()
+    }
+    g.strokeStyle = sf.facing ? '#b8642f' : 'rgba(184,100,47,0.5)'
+    for (const c of face.copper ?? []) {
+      g.beginPath()
+      c.pts.forEach((q, k) => {
         const s = cam.proj(to3(q))
         if (k) g.lineTo(s.x, s.y)
         else g.moveTo(s.x, s.y)

@@ -34,6 +34,9 @@ function Thumb({ p, size = 96 }: { p: Project; size?: number }) {
       {p.lines.map((l) => (
         <path key={l.id} d={lineToSvgPath(l)} fill="none" stroke="#2c2a28" strokeWidth={1.2 / s} />
       ))}
+      {(p.copper ?? []).map((c) => (
+        <path key={c.id} d={lineToSvgPath(c)} fill="none" stroke="#b8642f" strokeWidth={Math.max(c.width, 1.6 / s)} strokeLinecap="round" />
+      ))}
     </svg>
   )
 }

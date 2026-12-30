@@ -7,12 +7,15 @@
  * timeline. Steps made by a feature with settings (panel shape, border, 3D object)
  * keep those settings so they can be edited later.
  */
-import type { LeadLine, PieceAssignment, Project } from '../model/types'
+import { eachCopper } from '../geometry/copper'
+import type { CopperLine, LeadLine, PieceAssignment, Project } from '../model/types'
 
 type ById<T> = { add: T[]; del: string[]; mod: T[] }
 export type Diff = {
   lines: ById<LeadLine>
   assignments: ById<PieceAssignment>
+  /** absent when the step left the copper alone */
+  copper?: ById<CopperLine>
   /** other top-level fields this step set (absent key = untouched; value undefined = removed) */
   fields: Partial<Record<keyof Project, unknown>>
 }
@@ -23,7 +26,7 @@ export type StepEdit =
   | { kind: 'border'; width: number; corners: 'square' | 'mitre'; design: 'fit' | 'clip' | 'keep'; pieces: number | null }
   | { kind: 'object'; params: NonNullable<NonNullable<Project['shape']>['object']>['params'] }
 
-export type StepKind = 'line' | 'delete' | 'move' | 'glass' | 'shape' | 'border' | 'object' | 'fix' | 'import' | 'settings' | 'picture' | 'other'
+export type StepKind = 'line' | 'delete' | 'move' | 'glass' | 'shape' | 'border' | 'object' | 'fix' | 'import' | 'settings' | 'picture' | 'copper' | 'other'
 
 export type Step = {
   id: string
@@ -38,7 +41,7 @@ export type Step = {
 
 export type StepMeta = { label?: string; kind?: StepKind; edit?: StepEdit }
 
-const SKIP = new Set<keyof Project>(['lines', 'assignments', 'updatedAt', 'id', 'createdAt'])
+const SKIP = new Set<keyof Project>(['lines', 'assignments', 'copper', 'updatedAt', 'id', 'createdAt'])
 
 function diffById<T extends { id: string }>(a: T[], b: T[]): ById<T> {
   if (a === b) return { add: [], del: [], mod: [] }
@@ -63,11 +66,14 @@ export function diffProjects(a: Project, b: Project): Diff {
     if (SKIP.has(k)) continue
     if (a[k] !== b[k] && JSON.stringify(a[k]) !== JSON.stringify(b[k])) fields[k] = b[k]
   }
-  return { lines: diffById(a.lines, b.lines), assignments: diffById(a.assignments, b.assignments), fields }
+  const copper = diffById(a.copper ?? [], b.copper ?? [])
+  return { lines: diffById(a.lines, b.lines), assignments: diffById(a.assignments, b.assignments), ...(changes(copper) ? { copper } : {}), fields }
 }
 
+const changes = (d: ById<unknown>) => d.add.length + d.del.length + d.mod.length > 0
+
 function applyById<T extends { id: string }>(list: T[], d: ById<T>): T[] {
-  if (!d.add.length && !d.del.length && !d.mod.length) return list
+  if (!changes(d)) return list
   const del = new Set(d.del)
   const mod = new Map(d.mod.map((x) => [x.id, x]))
   const out = list.filter((x) => !del.has(x.id)).map((x) => mod.get(x.id) ?? x)
@@ -78,7 +84,7 @@ function applyById<T extends { id: string }>(list: T[], d: ById<T>): T[] {
 
 /** Replay a step's diff on a (possibly different) project. Changes to things that are gone are skipped. */
 export function applyDiff(p: Project, d: Diff): Project {
-  const out: Project = { ...p, lines: applyById(p.lines, d.lines), assignments: applyById(p.assignments, d.assignments) }
+  const out: Project = { ...p, lines: applyById(p.lines, d.lines), assignments: applyById(p.assignments, d.assignments), ...(d.copper ? { copper: applyById(p.copper ?? [], d.copper) } : {}) }
   for (const [k, v] of Object.entries(d.fields)) {
     if (v === undefined) delete (out as Record<string, unknown>)[k]
     else (out as Record<string, unknown>)[k] = v
@@ -87,7 +93,7 @@ export function applyDiff(p: Project, d: Diff): Project {
 }
 
 export const isEmpty = (d: Diff) =>
-  !d.lines.add.length && !d.lines.del.length && !d.lines.mod.length && !d.assignments.add.length && !d.assignments.del.length && !d.assignments.mod.length && !Object.keys(d.fields).length
+  !changes(d.lines) && !changes(d.assignments) && !d.copper && !Object.keys(d.fields).length
 
 /** Re-apply steps on top of a new starting point. */
 export function rebase(steps: Step[], start: Project): Step[] {
@@ -106,8 +112,10 @@ export function mapDiff(d: Diff, line: (l: LeadLine) => LeadLine | null, point: 
     const s = point(a.seed)
     return s ? [{ ...a, seed: s }] : []
   })
+  const copper = (cs: CopperLine[]) => eachCopper(cs, lines)
   return {
     ...d,
+    ...(d.copper ? { copper: { add: copper(d.copper.add), del: d.copper.del, mod: copper(d.copper.mod) } } : {}),
     lines: { add: lines(d.lines.add), del: d.lines.del, mod: lines(d.lines.mod) },
     assignments: { add: seeds(d.assignments.add), del: d.assignments.del, mod: seeds(d.assignments.mod) },
   }
@@ -127,6 +135,11 @@ export function describe(d: Diff): { label: string; kind: StepKind } {
   if (L.del.length && !L.add.length && !L.mod.length) return { label: `Deleted ${n(L.del.length, 'line')}`, kind: 'delete' }
   if (L.mod.length && !L.add.length && !L.del.length) return { label: `Moved ${n(L.mod.length, 'line')}`, kind: 'move' }
   if (L.add.length || L.del.length || L.mod.length) return { label: `Edited ${n(L.add.length + L.del.length + L.mod.length, 'line')}`, kind: 'line' }
+  const C = d.copper
+  if (C) {
+    const verb = !C.del.length && !C.mod.length ? 'Added' : !C.add.length && !C.mod.length ? 'Removed' : 'Changed'
+    return { label: `${verb} ${n(Math.max(C.add.length, C.del.length, C.mod.length), 'copper line')}`, kind: 'copper' }
+  }
   if (A.add.length || A.mod.length || A.del.length) {
     if (A.del.length && !A.add.length && !A.mod.length) return { label: `Cleared glass on ${n(A.del.length, 'piece')}`, kind: 'glass' }
     return { label: `Glass on ${n(A.add.length + A.mod.length, 'piece')}`, kind: 'glass' }

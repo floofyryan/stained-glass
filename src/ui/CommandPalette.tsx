@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Project } from '../model/types'
 import { listProjects, openProject } from '../store/persist'
 import { useModel } from '../store/model'
-import { useStore, type Mode, type Tool } from '../store/store'
+import { useStore, type CopperTool, type Mode, type Tool } from '../store/store'
 import { OPERATORS } from './model/operators'
 import { STEP_LABELS, stepsFor } from './workflow'
 
@@ -16,16 +16,23 @@ const TOOL_NAMES: [Tool, string, string][] = [
   ['select', 'Select & edit', 'V'],
   ['line', 'Straight line', 'L'],
   ['curve', 'Quick curve', 'C'],
-  ['pen', 'Pen (Bézier)', 'P'],
   ['shape', 'Shapes', 'S'],
   ['image', 'Pictures', 'I'],
   ['pan', 'Pan', 'H'],
+]
+
+const COPPER_NAMES: [CopperTool, string, string][] = [
+  ['pen', 'Pen', 'P'],
+  ['line', 'Straight line', 'L'],
+  ['curve', 'Quick curve', 'C'],
+  ['shape', 'Shapes', 'S'],
 ]
 
 const STEP_WORDS: Record<Mode, string> = {
   model: 'shape 3d mesh blender',
   draw: 'lines lead pieces',
   glass: 'colour color fill',
+  copper: 'wire tape foil overlay decoration pen',
   check: 'cuttability problems issues',
   seams: 'foil lead width',
   layout: 'sheets nest cut',
@@ -50,6 +57,7 @@ export function CommandPalette({ onClose, onLibrary }: { onClose: () => void; on
     const out: Cmd[] = []
     stepsFor(is3d).forEach((m, k) => out.push({ id: `step-${m}`, label: `Go to ${STEP_LABELS[m]}`, group: 'Step', key: String(k + 1), words: STEP_WORDS[m], run: () => set({ mode: m, selectedPiece: null }) }))
     for (const [t, name, key] of TOOL_NAMES) out.push({ id: `tool-${t}`, label: `${name} tool`, group: 'Draw', key, run: () => set({ mode: 'draw', tool: t }) })
+    for (const [t, name, key] of COPPER_NAMES) out.push({ id: `copper-${t}`, label: `${name} tool`, group: 'Copper', key, words: 'wire tape bézier bezier', run: () => set({ mode: 'copper', copperTool: t }) })
     out.push(
       { id: 'projects', label: 'Projects…', group: 'App', words: 'new open sample backup import', run: () => set({ projectsOpen: true }) },
       { id: 'library', label: 'My glass…', group: 'App', words: 'library sheets colours', run: onLibrary },

@@ -10,7 +10,7 @@ const SAVE_DELAY = 500
 
 /** ids known to be in the database, so an untouched blank panel isn't saved as clutter */
 const stored = new Set<string>()
-const worthSaving = (p: Project) => stored.has(p.id) || p.lines.length > 0 || !!p.traces?.length || !!p.shape?.object || touched(p)
+const worthSaving = (p: Project) => stored.has(p.id) || p.lines.length > 0 || !!p.copper?.length || !!p.traces?.length || !!p.shape?.object || touched(p)
 /** anything done to the open project (a new size, a shape, a name) counts, even with no lines yet */
 const touched = (p: Project) => {
   const s = useStore.getState()
@@ -70,7 +70,7 @@ export async function loadTimeline() {
     // a project changed elsewhere (an import over it, an older version) no longer matches its timeline
     // (read the same way as the project, so only real differences count)
     const was = readProject(at)
-    if (JSON.stringify(was.lines) !== JSON.stringify(project.lines) || JSON.stringify(was.assignments) !== JSON.stringify(project.assignments)) return
+    if (JSON.stringify(was.lines) !== JSON.stringify(project.lines) || JSON.stringify(was.assignments) !== JSON.stringify(project.assignments) || JSON.stringify(was.copper ?? []) !== JSON.stringify(project.copper ?? [])) return
     if (useStore.getState().project.id === project.id) useStore.setState({ start, steps, cursor, project: withObject(project, was) })
   } catch {
     /* an unreadable timeline is simply not restored */
@@ -92,7 +92,7 @@ export async function showProject(p: Project) {
 }
 
 /** How a project starts out. Symmetry belongs to the design it was set for, so it starts off (on matching faces, for a 3D object). */
-const fresh = (p: Project) => ({ tool: p.lines.length ? ('select' as const) : ('line' as const), symmetry: { ...useStore.getState().symmetry, mode: p.shape?.object ? ('faces' as const) : ('off' as const) } })
+const fresh = (p: Project) => ({ tool: p.lines.length ? ('select' as const) : ('line' as const), copperTool: p.copper?.length ? ('select' as const) : ('pen' as const), symmetry: { ...useStore.getState().symmetry, mode: p.shape?.object ? ('faces' as const) : ('off' as const) } })
 
 /** Earlier versions dropped a modelled 3D shape when a project was opened again. If its timeline still has the shape for the same net, put it back. */
 export function withObject(p: Project, was: Project): Project {
@@ -216,7 +216,7 @@ function lastMode(p: Project): Mode {
   const is3d = !!p.shape?.object
   try {
     const [id, mode] = (sessionStorage.getItem(MODE_KEY) ?? '').split('|')
-    if (id === p.id && ['draw', 'glass', 'check', 'seams', 'layout', 'print', ...(is3d ? ['model'] : [])].includes(mode)) return mode as Mode
+    if (id === p.id && ['draw', 'glass', 'copper', 'check', 'seams', 'layout', 'print', ...(is3d ? ['model'] : [])].includes(mode)) return mode as Mode
   } catch {
     /* not remembered */
   }

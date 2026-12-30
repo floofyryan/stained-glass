@@ -6,6 +6,7 @@ import { grainAngleOf, litColor } from '../model/glass'
 import type { GlassSheet } from '../model/types'
 import { usePieces } from '../store/analysis'
 import { useStore } from '../store/store'
+import { CopperLines } from './copperLayer'
 import { PieceNumbers } from './layers'
 import { useView } from './viewContext'
 
@@ -64,10 +65,10 @@ function PhotoPatterns({ library }: { library: GlassSheet[] }) {
   )
 }
 
-export function GlassFills({ highlight, dimUnassigned }: { highlight?: string | null; dimUnassigned?: boolean }) {
+export function GlassFills({ highlight, dimUnassigned, under }: { highlight?: string | null; dimUnassigned?: boolean; /** just the glass and lead, to draw copper over */ under?: boolean }) {
   const { pieces, assigned } = usePieces()
   const library = useStore((s) => s.library)
-  const lit = useStore((s) => s.litPreview)
+  const lit = useStore((s) => s.litPreview) && !under
   const project = useStore((s) => s.project)
   const showNumbers = useStore((s) => s.showNumbers)
   const lib = new Map(library.map((g) => [g.id, g]))
@@ -122,6 +123,7 @@ export function GlassFills({ highlight, dimUnassigned }: { highlight?: string | 
         </g>
         <rect x={0} y={0} width={W} height={H} fill="url(#backlight)" style={{ mixBlendMode: 'multiply' }} pointerEvents="none" />
         <LeadLines lit />
+        <CopperLines copper={project.copper ?? []} lit />
       </g>
     )
   }
@@ -145,9 +147,10 @@ export function GlassFills({ highlight, dimUnassigned }: { highlight?: string | 
         )
       })}
       <LeadLines />
+      {!under && <CopperLines copper={project.copper ?? []} />}
       {pieces.map((p) => {
         const g = glassOf(p)
-        if (!g || g.grain === 'none') return null
+        if (under || !g || g.grain === 'none') return null
         const size = Math.min(28 * px, Math.sqrt(p.area) * 0.6)
         return <GrainArrow key={p.id} at={{ x: p.label.x, y: p.label.y + size * 0.55 }} angle={grainAngleOf(assigned.get(p.id), g)} size={size} />
       })}

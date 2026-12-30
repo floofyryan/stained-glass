@@ -77,7 +77,7 @@ Simplified for now: there is no sweep along a path.
 
 ## The tabs
 
-The tabs are numbered steps (keys 1–6; 3D objects get a **Model** step first, so 1–7). Badges show what's left (open lead,
+The tabs are numbered steps (keys 1–7; 3D objects get a **Model** step first, so 1–8). Badges show what's left (open lead,
 pieces without glass, problems to check), and each side panel ends with what's
 left in that step and a button on to the next. A new panel shows a short guide
 until the first line is drawn. Draw panel sections fold away and stay as you
@@ -114,15 +114,14 @@ nearest that works, with a note either way.
 Tap or drag to draw, double-tap to stop a line, and use two fingers to zoom and
 move.
 
-- **Draw**: set the panel size and draw straight lines, curves, and Bézier paths
-  with the Pen tool (click for a corner, drag for a smooth point). Line ends
+- **Draw**: set the panel size and draw straight lines, curves and shapes. Line ends
   snap together, and a line that reaches another one is finished. Drawing back
   over a line adds nothing. Gaps and hanging lines are highlighted and listed. Resizing the
   panel refits the lines to the new edge.
   - **Panel shapes**: rectangle, rounded corners, oval or circle, round arch,
     pointed (gothic) arch, or a polygon (4 sides = diamond, 6, 8…). Everything
     (pieces, snapping, symmetry, borders, checks, printing) follows the outline.
-  - **Custom shapes**: draw any closed outline (pen, curves, shapes or an imported
+  - **Custom shapes**: draw any closed outline (lines, curves, shapes or an imported
     drawing), select it and choose *Use selected lines as the edge*. *Edit the
     edge* turns it back into lines to reshape.
   - **3D objects** (Projects → *3D object*): box, lantern, lampshade,
@@ -174,6 +173,19 @@ move.
 - **Glass**: keep a library of your sheets (photo, colour, type, size, quantity,
   grain). Pick a glass, then click the pieces to fill, or pick a piece first and
   then its glass. Preview the panel lit from behind.
+- **Copper** (optional): draw copper wire or copper tape on top of the glass, for
+  veins, stems, outlines and scrolls. It is decoration: it never divides a piece
+  or changes what is cut.
+  - Choose wire (12 to 22 gauge) or tape (1/8" to 1/2"), then draw with the **Pen**
+    (P: click for a corner, drag for a smooth curve), straight lines, quick curves
+    or shapes. The pen runs on over lead lines until you press Enter, and ends
+    snap to lead, copper and the edge.
+  - Select copper to move or reshape it, or to change its material or size.
+    Symmetry works as it does in Draw, and on a 3D object *Draw copper* in the 3D
+    view lays it straight on the faces.
+  - *What you need* adds up the length of each size. Copper shows on the glass, in
+    3D and, in brown at full size, on the printed pattern. It is saved, undone and
+    resized with the rest of the design.
 - **Check**: flags hanging lines first: every line has to join another line or the
   edge (a fold counts, on a 3D object) at both ends. Each one is marked on the
   drawing with what is wrong (one end or neither end joined, or how far it

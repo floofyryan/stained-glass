@@ -38,6 +38,7 @@ const SELECT_MODES: { id: SelectMode; label: string; key: string }[] = [
 export function ModelMode() {
   const object = useStore((s) => s.project.shape?.object)
   const lines = useStore((s) => s.project.lines)
+  const copper = useStore((s) => s.project.copper)
   const library = useStore((s) => s.library)
   const pickedFace = useStore((s) => s.pickedFace)
   const hoverFace = useStore((s) => s.hoverFace)
@@ -250,6 +251,7 @@ export function ModelMode() {
             object={showMesh ? undefined : object}
             pieces={vp}
             lines={lines}
+            copper={copper}
             display={display}
             frameFaces={frameFaces}
             width={box.w}

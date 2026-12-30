@@ -10,6 +10,14 @@ export type LeadLine = {
   c2?: Pt
 }
 
+export type CopperKind = 'wire' | 'tape'
+/** Copper laid on top of the glass (the Copper step). Decoration: it never divides a piece. */
+export type CopperLine = LeadLine & {
+  kind: CopperKind
+  /** thickness of the wire, or width of the tape (in) */
+  width: number
+}
+
 export type TraceImage = {
   id: string
   /** file name, shown in the layer list */
@@ -130,6 +138,8 @@ export type Project = {
   shape?: PanelShape
   lines: LeadLine[]
   assignments: PieceAssignment[]
+  /** copper wire and tape on top of the glass */
+  copper?: CopperLine[]
   /** pictures to trace over, bottom first */
   traces?: TraceImage[]
   seams: SeamSettings

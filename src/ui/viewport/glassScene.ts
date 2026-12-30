@@ -14,7 +14,7 @@ import { newell, vcross, vdot, vnorm, vsub } from '../../mesh/v3'
 
 export type ScenePiece = { outer: Pt[]; holes?: Pt[][]; color: string | null }
 /** One face: where it is (net and 3D corners), its pieces, and lead lines on it (net polylines). */
-export type SceneFace = { net: Pt[]; xyz: V3[]; pieces: ScenePiece[]; lines: Pt[][]; tint?: string | null }
+export type SceneFace = { net: Pt[]; xyz: V3[]; pieces: ScenePiece[]; lines: Pt[][]; /** copper on it, at its own width */ copper?: { pts: Pt[]; width: number }[]; tint?: string | null }
 export type SceneData = { faces: SceneFace[]; lead: number; edge: number; clear?: string }
 
 const CLEAR = '#dfe8ea'
@@ -45,6 +45,7 @@ export function createGlassScene(canvas: HTMLCanvasElement): GlassScene | null {
   const front = new MeshBasicMaterial({ vertexColors: true, transparent: true, side: FrontSide, depthWrite: false })
   const back = new MeshBasicMaterial({ vertexColors: true, transparent: true, side: BackSide, depthWrite: false })
   const leadMat = new MeshBasicMaterial({ color: new Color('#2a2725'), side: DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4 })
+  const copperMat = new MeshBasicMaterial({ color: new Color('#b8642f'), side: DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8 })
   const tintMat = new MeshBasicMaterial({ vertexColors: true, transparent: true, side: DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8 })
   let geoms: BufferGeometry[] = []
 
@@ -53,7 +54,7 @@ export function createGlassScene(canvas: HTMLCanvasElement): GlassScene | null {
     geoms.forEach((g) => g.dispose())
     geoms = []
     const fp: number[] = [], fc: number[] = [], bc: number[] = []
-    const lp: number[] = []
+    const lp: number[] = [], cp: number[] = []
     const tp: number[] = [], tc: number[] = []
     for (const f of d.faces) {
       if (f.net.length < 3) continue
@@ -98,7 +99,7 @@ export function createGlassScene(canvas: HTMLCanvasElement): GlassScene | null {
         }
       }
       // lead: ribbons in the face's plane, laid out flat then carried up
-      const ribbon = (a: Pt, b: Pt, w: number) => {
+      const ribbon = (a: Pt, b: Pt, w: number, to = lp) => {
         const dx = b.x - a.x, dy = b.y - a.y
         const l = Math.hypot(dx, dy)
         if (l < 1e-9) return
@@ -112,9 +113,10 @@ export function createGlassScene(canvas: HTMLCanvasElement): GlassScene | null {
           { x: b2.x - px, y: b2.y - py },
           { x: a2.x - px, y: a2.y - py },
         ].map(to3)
-        lp.push(...q[0], ...q[1], ...q[2], ...q[0], ...q[2], ...q[3])
+        to.push(...q[0], ...q[1], ...q[2], ...q[0], ...q[2], ...q[3])
       }
       for (const line of f.lines) for (let i = 0; i < line.length - 1; i++) ribbon(line[i], line[i + 1], d.lead)
+      for (const c of f.copper ?? []) for (let i = 0; i < c.pts.length - 1; i++) ribbon(c.pts[i], c.pts[i + 1], Math.max(c.width, d.lead * 0.6), cp)
       f.net.forEach((a, i) => ribbon(a, f.net[(i + 1) % f.net.length], d.edge))
     }
     const make = (pos: number[], col: number[] | null, mat: MeshBasicMaterial, order: number) => {
@@ -129,6 +131,7 @@ export function createGlassScene(canvas: HTMLCanvasElement): GlassScene | null {
       group.add(m)
     }
     make(lp, null, leadMat, 0)
+    make(cp, null, copperMat, 0)
     make(fp, bc, back, 1)
     make(fp, fc, front, 2)
     make(tp, tc, tintMat, 3)
@@ -152,6 +155,7 @@ export function createGlassScene(canvas: HTMLCanvasElement): GlassScene | null {
     front.dispose()
     back.dispose()
     leadMat.dispose()
+    copperMat.dispose()
     tintMat.dispose()
     renderer.dispose()
   }

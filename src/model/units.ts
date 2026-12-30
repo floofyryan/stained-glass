@@ -56,6 +56,14 @@ export function fmtIn(value: number, denominator = 16): string {
   return `${formatFraction(value, denominator)}"`
 }
 
+/** A length to buy or measure off a roll: e.g. 40.5 → `3 ft 4 1/2"`, and plain inches under two feet. */
+export function fmtFeet(inches: number): string {
+  const v = Math.round(inches * 8) / 8
+  if (v < 24) return fmtIn(v, 8)
+  const ft = Math.floor(v / 12)
+  return v - ft * 12 ? `${ft} ft ${fmtIn(v - ft * 12, 8)}` : `${ft} ft`
+}
+
 export function fmtArea(sqIn: number): string {
   return `${sqIn < 10 ? sqIn.toFixed(2) : sqIn.toFixed(1)} sq in`
 }

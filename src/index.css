@@ -657,6 +657,51 @@ h3 .right {
 .leads .lead-shine path {
   stroke: #5b5853;
 }
+.copper path {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.copper-rim {
+  stroke: #5a2c14;
+}
+.copper-tape {
+  stroke: #cf8250;
+}
+.copper-wire {
+  stroke: #b8642f;
+}
+.copper-shine {
+  stroke: #f0b78e;
+}
+.copper.lit path {
+  stroke: #43281a;
+}
+.copper.lit .copper-shine {
+  stroke: #7a4a30;
+}
+.copper.faint {
+  opacity: 0.4;
+}
+.copper-picked {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 3px;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+/* the copper being drawn, at its real size under the dashed line */
+.copper-ghost .draft {
+  stroke: #b8642f;
+  stroke-width: inherit;
+  stroke-dasharray: none;
+  stroke-linecap: round;
+  stroke-opacity: 0.55;
+  vector-effect: none;
+}
+.copper-ghost .handles {
+  display: none;
+}
 .grain-arrow path {
   fill: none;
   stroke: rgba(255, 255, 255, 0.9);
@@ -3439,5 +3484,27 @@ kbd {
   .glass-form {
     grid-template-columns: minmax(0, 1fr);
     flex-direction: column;
+  }
+}
+
+/* a phone held upright: eight steps have to fit side by side, so what's left is a dot, not a number (each step says how many) */
+@media (max-width: 480px) {
+  .modes {
+    gap: 0;
+  }
+  .modes button {
+    position: relative;
+    padding: 8px 3px;
+    font-size: 12px;
+  }
+  .modes .tab-badge {
+    position: absolute;
+    top: 3px;
+    right: 0;
+    width: 7px;
+    min-width: 0;
+    height: 7px;
+    padding: 0;
+    font-size: 0;
   }
 }
