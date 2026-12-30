@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { symmetryGuides } from '../../geometry/shapes'
 import { edgeEnds, edges, faceAsObjectFace } from '../../mesh/mesh'
 import { noSel, selFrom } from '../../mesh/ops'
 import { usePieces } from '../../store/analysis'
@@ -39,6 +40,10 @@ export function ModelMode() {
   const object = useStore((s) => s.project.shape?.object)
   const lines = useStore((s) => s.project.lines)
   const copper = useStore((s) => s.project.copper)
+  const fittings = useStore((s) => s.project.fittings)
+  const symmetry = useStore((s) => s.symmetry)
+  const netW = useStore((s) => s.project.width)
+  const netH = useStore((s) => s.project.height)
   const library = useStore((s) => s.library)
   const pickedFace = useStore((s) => s.pickedFace)
   const hoverFace = useStore((s) => s.hoverFace)
@@ -115,6 +120,8 @@ export function ModelMode() {
   )
   const objectTool = useMemo(() => makeEditTool({ edit: false }), [])
   const designTool = useDesignTool(design, () => setDesign('orbit'))
+  // lines drawn here repeat with the Draw step's symmetry too
+  const mirrors = useMemo(() => (design === 'draw' ? symmetryGuides(symmetry, netW, netH).mirrors : undefined), [design, symmetry, netW, netH])
   const tool = md.edit ? editTool : design !== 'orbit' ? designTool : objectTool
 
   const showMesh = md.edit || !!md.preview
@@ -211,7 +218,7 @@ export function ModelMode() {
                 ))}
               </div>
               {toggle(md.xray, 'X-ray', 'See and select through the object (Alt+Z)', () => md.set({ xray: !md.xray }))}
-              {toggle(md.xMirror, 'Mirror', 'Moves on one side are copied to the other side (left–right)', () => md.set({ xMirror: !md.xMirror }))}
+              {toggle(md.xMirror, 'Mirror', 'Moves on one side are copied to the other side (left–right), across the pink sheet', () => md.set({ xMirror: !md.xMirror }))}
               {toggle(md.prop, md.prop ? `Prop. ${fmtIn(md.propSize, 8)}` : 'Proportional', 'Proportional editing (O): nearby corners follow, less the further they are. Scroll while moving to change how far.', () => md.set({ prop: !md.prop }))}
             </>
           ) : (
@@ -252,6 +259,8 @@ export function ModelMode() {
             pieces={vp}
             lines={lines}
             copper={copper}
+            fittings={fittings}
+            mirrors={mirrors}
             display={display}
             frameFaces={frameFaces}
             width={box.w}

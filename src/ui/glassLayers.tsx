@@ -9,6 +9,7 @@ import { useStore } from '../store/store'
 import { CopperLines } from './copperLayer'
 import { FittingShapes } from './fittingLayer'
 import { PieceNumbers } from './layers'
+import { SymmetryLayer } from './SymmetryLayer'
 import { useView } from './viewContext'
 
 export function useLibraryMap() {
@@ -160,6 +161,7 @@ export function GlassFills({ highlight, dimUnassigned, under }: { highlight?: st
       {highlight && pieces.find((p) => p.id === highlight) && (
         <path d={shapeToSvgPath(pieces.find((p) => p.id === highlight)!.outer)} className="piece-highlight" />
       )}
+      {under && <SymmetryLayer />}
       {showNumbers && <PieceNumbers pieces={pieces} highlight={highlight} />}
     </g>
   )

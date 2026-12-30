@@ -3,6 +3,7 @@ import { lineToSvgPath } from '../geometry/bezier'
 import { shapeToSvgPath } from '../geometry/polygon'
 import type { Piece } from '../geometry/regions'
 import { usePieces } from '../store/analysis'
+import { SymmetryLayer } from './SymmetryLayer'
 import { useStore } from '../store/store'
 import { useView } from './viewContext'
 
@@ -36,6 +37,7 @@ export function DrawOverlay() {
         ))}
       </g>
       <IssueMarks />
+      <SymmetryLayer />
       {showNumbers && <PieceNumbers pieces={pieces} />}
     </g>
   )

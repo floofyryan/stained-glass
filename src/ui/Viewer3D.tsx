@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { foldedFaces, seamTags } from '../geometry/assembly'
+import { nearestOnLine } from '../geometry/bezier'
+import { strokeMirror } from './viewport/mirrorLine'
 import { camera, faceOnView, frameOf, splitByFace, type CamView } from '../geometry/camera3d'
 import { faceNormal, faceTo3D } from '../geometry/object3d'
 import { pointInPolygon } from '../geometry/polygon'
@@ -52,6 +54,8 @@ type Props = {
   copper?: CopperLine[]
   /** hinges, rings and other hardware, in net coordinates */
   fittings?: Fitting[]
+  /** symmetry's mirror lines, in net coordinates */
+  mirrors?: [Pt, Pt][]
   /** … or faces to show directly (the Model step's edit mode) */
   display?: Display
   /** faces used to place the camera (so editing doesn't move the view) */
@@ -153,8 +157,9 @@ export function Viewer3D(props: Props) {
     return { faces, net: object.faces, scene: sceneFor(faces, object.faces, props.pieces ?? [], props.lines ?? [], tints, props.copper, props.fittings) }
   }, [props.display, object, fold, props.pieces, props.lines, props.copper, props.fittings, picked])
   const frameSrc = props.frameFaces ?? object?.faces ?? shown.faces
-  const data = useRef({ shown, frameSrc, seamLabels, highlight, picked, object })
-  data.current = { shown, frameSrc, seamLabels, highlight, picked, object }
+  const { mirrors } = props
+  const data = useRef({ shown, frameSrc, seamLabels, highlight, picked, object, mirrors })
+  data.current = { shown, frameSrc, seamLabels, highlight, picked, object, mirrors }
 
   useEffect(() => {
     glass.current?.setData(shown.scene)
@@ -311,6 +316,18 @@ export function Viewer3D(props: Props) {
         g.lineWidth = 3 * dpr
         g.stroke()
       }
+      if (d.object)
+        for (const [p0, p1] of d.mirrors ?? [])
+          for (const part of splitByFace(d.object, { p0, p1 })) {
+            const sf = screenFaces[part.face]
+            if (!sf) continue
+            const to3 = faceTo3D({ ...faces[part.face], net: d.shown.net[part.face].net })
+            // along an edge, either of the faces that meet there will do to see it by
+            const [a, b] = [part.pts[0], part.pts[part.pts.length - 1]]
+            const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
+            const front = sf.facing || screenFaces.some((o) => o.facing && d.shown.net[o.i].net.some((q, k, net) => nearestOnLine({ id: '', p0: q, p1: net[(k + 1) % net.length] }, mid).d < 1e-3))
+            strokeMirror(g, part.pts.map((q) => cam.proj(to3(q))), dpr, front)
+          }
       if (d.seamLabels && d.object) {
         const inset = frame.radius * 0.06
         g.font = `600 ${Math.round(11 * dpr)}px system-ui, sans-serif`

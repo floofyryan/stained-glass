@@ -5,7 +5,7 @@ import { isCurve, lineToSvgPath, nearestOnLine, quadControlThrough, quadToCubic 
 import { pieceAt } from '../geometry/regions'
 import { faceAt } from '../geometry/object3d'
 import { ObjectNetLayer } from './ObjectNetLayer'
-import { shapeFromDrag, symmetryGuides, symmetryTransforms } from '../geometry/shapes'
+import { shapeFromDrag, symmetryTransforms } from '../geometry/shapes'
 import { takeFiles } from './dropIn'
 import { isProjectFile } from './openFile'
 import { add, dist, sub } from '../geometry/vec'
@@ -778,11 +778,10 @@ export function Canvas({ children, overlay, onPieceClick }: { children?: ReactNo
       </>
     )
 
-  // symmetry: guides, and ghost copies of whatever is being drawn
+  // symmetry: ghost copies of whatever is being drawn (SymmetryLayer shows where they flip)
   const symOn = drawing && symmetry.mode !== 'off'
   const center = { x: W / 2, y: H / 2 }
   const ghostTransforms = symOn ? symmetryTransforms(symmetry, center).slice(1) : []
-  const guides = symOn ? symmetryGuides(symmetry, center, Math.hypot(W, H)) : []
 
   const grid: ReactNode[] = []
   if (snapGrid && drawing && gridSize * zoom >= 6) {
@@ -854,19 +853,6 @@ export function Canvas({ children, overlay, onPieceClick }: { children?: ReactNo
                 t.visible && (
                   <image key={t.id} href={t.dataUrl} x={t.x} y={t.y} width={t.width} height={t.width * t.aspect} opacity={t.opacity} preserveAspectRatio="none" style={{ pointerEvents: 'none' }} />
                 ),
-            )}
-            {symOn && (
-              <g className="sym-guides">
-                <clipPath id="panel-clip">
-                  <path d={outlineD} />
-                </clipPath>
-                <g clipPath="url(#panel-clip)">
-                  {guides.map(([a, b], i) => (
-                    <line key={i} x1={a.x} y1={a.y} x2={b.x} y2={b.y} />
-                  ))}
-                </g>
-                <circle cx={center.x} cy={center.y} r={3 * px} />
-              </g>
             )}
             {grid.length > 0 && <g className="grid">{grid}</g>}
             {children}

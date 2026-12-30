@@ -467,7 +467,7 @@ function FileTools({ mesh }: { mesh: Mesh }) {
 export { vsub }
 
 const LIVE_HINT: Record<Modifier['kind'], string> = {
-  mirror: 'Edit one side; the other side copies it. Corners on the middle line stay on it.',
+  mirror: 'Edit one side; the other side copies it, flipped across the pink sheet. Corners on it stay on it.',
   radial: 'Edit one slice; the copies round the middle follow.',
   linear: 'Edit the first one; the copies in the row follow.',
 }

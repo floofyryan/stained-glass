@@ -3,7 +3,7 @@ import { buildObject, defaultParams } from '../../geometry/object3d'
 import type { Mesh, V3 } from '../../model/types'
 import { checkMesh, edgeKey, edges, faceVerts, flatness, meshFromObject } from '../mesh'
 import {
-  bevelEdges, bevelVerts, bridgeLoops, deleteSel, dissolveEdge, dissolveFaces, duplicateFaces, edgeLoop, edgeRing, extrudeEdges, extrudeFaces, fillHole, flattenFaces,
+  bevelEdges, bevelVerts, bridgeLoops, crossSection, deleteSel, dissolveEdge, dissolveFaces, duplicateFaces, edgeLoop, edgeRing, extrudeEdges, extrudeFaces, fillHole, flattenFaces,
   insetFaces, knifeCut, loopCut, mergeVerts, mirrorMesh, arrayRadial, planarize, selFrom, subdivideFaces, triangulateFaces,
 } from '../ops'
 import { cube, geodesic, primitive, PRIMITIVES, revolve, type PrimitiveName } from '../shapes'
@@ -251,5 +251,23 @@ describe('import and export', () => {
   it('reads a text STL', () => {
     const txt = 'solid x\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid x\n'
     expect(parseSTL(new TextEncoder().encode(txt).buffer as ArrayBuffer).faces).toHaveLength(1)
+  })
+})
+
+describe('where a mirror plane cuts the glass', () => {
+  const at = (m: Mesh, axis: 0 | 1 | 2, d: number) => m.faces.flatMap((f) => crossSection(f.loop.map((v) => m.verts[v]), axis, d))
+  const len = (s: [V3, V3][]) => s.reduce((t, [a, b]) => t + Math.hypot(...vsub(a, b)), 0)
+  it('goes right round a box, and only where the plane is', () => {
+    const s = at(cube(6, 4, 3), 0, 0)
+    expect(s).toHaveLength(4)
+    expect(len(s)).toBeCloseTo(14)
+    expect(s.flat().every((p) => Math.abs(p[0]) < 1e-9)).toBe(true)
+    expect(at(cube(6, 4, 3), 0, 9)).toEqual([])
+  })
+  it('follows edges that lie in it, and skips the gap in a hollow face', () => {
+    expect(len(crossSection([[0, 0, 0], [2, 0, 0], [2, 3, 0], [0, 3, 0]], 0, 0))).toBeCloseTo(3)
+    const u: V3[] = [[-3, 0, 0], [3, 0, 0], [3, 4, 0], [1, 4, 0], [1, 1, 0], [-1, 1, 0], [-1, 4, 0], [-3, 4, 0]]
+    expect(crossSection(u, 1, 2)).toHaveLength(2)
+    expect(len(crossSection(u, 1, 2))).toBeCloseTo(4)
   })
 })

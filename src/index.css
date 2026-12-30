@@ -11,6 +11,8 @@
   --warn: #d4820f;
   --ok: #2f8a3e;
   --lead: #2c2a28;
+  /* where symmetry flips a design over */
+  --mirror: #d11f98;
   font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   font-size: 14px;
   color: var(--ink);
@@ -1440,16 +1442,46 @@ button.danger-btn {
 }
 
 /* ---- shapes, symmetry, pictures ---- */
-.sym-guides line {
-  stroke: #c2334d;
-  stroke-width: 1px;
-  vector-effect: non-scaling-stroke;
-  stroke-dasharray: 6 5;
-  opacity: 0.6;
+.sym-guides {
+  pointer-events: none;
 }
+.sym-guides line {
+  stroke: var(--mirror);
+  stroke-width: 2px;
+  vector-effect: non-scaling-stroke;
+}
+/* a wide glow, then a white edge, so the line shows on any glass and either side of a lead on top of it */
+.sym-guides .glow {
+  stroke-width: 14px;
+  opacity: 0.22;
+}
+.sym-guides .edge {
+  stroke: #fff;
+  stroke-width: 4.5px;
+  opacity: 0.85;
+}
+.sym-guides.many .glow {
+  stroke-width: 6px;
+}
+.sym-guides.many .line {
+  stroke-width: 1.5px;
+}
+.sym-guides .turn {
+  stroke-dasharray: 6 5;
+}
+.sym-guides .edge.turn {
+  stroke-width: 3.5px;
+}
+.sym-guides path,
 .sym-guides circle {
-  fill: #c2334d;
-  opacity: 0.7;
+  fill: var(--mirror);
+  stroke: #fff;
+  stroke-width: 1.5px;
+  vector-effect: non-scaling-stroke;
+}
+.mirror-key {
+  color: var(--mirror);
+  font-weight: 600;
 }
 .ghost {
   opacity: 0.45;

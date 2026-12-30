@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { symmetryGuides } from '../geometry/shapes'
 import { objectJoints } from '../geometry/assembly'
 import { fmtIn } from '../model/units'
 import { usePieces } from '../store/analysis'
@@ -52,6 +53,12 @@ export function ObjectView() {
     const lib = new Map(library.map((g) => [g.id, g]))
     return viewPieces(pieces, (id) => lib.get(assigned.get(id)?.glassId ?? '')?.color ?? null)
   }, [pieces, assigned, library])
+
+  // the flat drawing's mirror lines, where they fall on the object
+  const symmetry = useStore((s) => (s.mode === 'draw' || s.mode === 'accessories' ? s.symmetry : null))
+  const netW = useStore((s) => s.project.width)
+  const netH = useStore((s) => s.project.height)
+  const mirrors = useMemo(() => (symmetry ? symmetryGuides(symmetry, netW, netH).mirrors : undefined), [symmetry, netW, netH])
 
   // glass is painted in the other steps, hardware added in this one
   useEffect(() => setMode((m) => (m === (what === 'copper' ? 'paint' : 'place') ? 'orbit' : m)), [what])
@@ -119,6 +126,7 @@ export function ObjectView() {
         lines={lines}
         copper={copper}
         fittings={fittings}
+        mirrors={mirrors}
         tool={tool}
         spin={mode === 'orbit'}
         size={docked ? paneSize : big ? 440 : 260}

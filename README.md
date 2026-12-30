@@ -55,7 +55,9 @@ Blender. Every face is one flat piece of glass.
   everything else, Alt+H shows them all again.
 - **Live changes** (Object menu, or the side panel): a live mirror, repeat round
   or repeat in a row. Edit one half, or one slice of a lampshade, and the copies
-  follow every edit; they show pale while you edit. "Keep the right half" and
+  follow every edit; they show pale while you edit. A see-through pink sheet
+  shows the plane a mirror flips across (the Mirror switch in Edit shape has one
+  too). "Keep the right half" and
   "Keep one slice" cut a shape down ready for them; "Apply" makes the copies
   real when you want to change them one by one.
 - Statistics in the corner (with sizes), key hints in the status bar, N hides the side panel,
@@ -154,7 +156,9 @@ move.
     squares and circles; Alt draws from the centre.
   - **Symmetry**: mirror left/right, top/bottom, four ways, or repeat around the
     centre (with an optional kaleidoscope mirror). Every new line is copied, and
-    lines drawn to the edge reach it in every copy.
+    lines drawn to the edge reach it in every copy. A glowing pink line shows
+    where the design flips over, on the panel and on the 3D view; plain repeats
+    get dashed lines instead, since nothing is flipped.
   - **Border**: add a border band with square or mitred corners, and shrink the
     design to fit inside, cut it off at the border, or leave it.
   - **Pictures & drawings**: drop, paste or choose pictures to trace over (as many

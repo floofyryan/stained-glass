@@ -176,6 +176,28 @@ export function moveVerts(m: Mesh, verts: number[], fn: (p: V3, i: number) => V3
   return { ...m, verts: m.verts.map((p, i) => (s.has(i) ? fn(p, i) : p)) }
 }
 
+/** Where a flat face crosses the plane “axis = at”, as segments (an edge lying in the plane counts). */
+export function crossSection(xyz: V3[], axis: 0 | 1 | 2, at: number): [V3, V3][] {
+  const n = xyz.length
+  const d = xyz.map((p) => (Math.abs(p[axis] - at) < 1e-6 ? 0 : p[axis] - at))
+  if (d.every((x) => x === 0)) return []
+  const out: [V3, V3][] = []
+  const hits: V3[] = []
+  xyz.forEach((a, i) => {
+    const j = (i + 1) % n
+    const b = xyz[j]
+    if (!d[i] && !d[j]) out.push([a, b])
+    else if (d[i] * d[j] < 0) hits.push(a.map((v, k) => v + ((b[k] - v) * d[i]) / (d[i] - d[j])) as V3)
+    else if (!d[i] && d[(i + n - 1) % n] * d[j] < 0) hits.push(a)
+  })
+  if (hits.length < 2) return out
+  // along the line they all lie on, inside and outside take turns
+  const u = hits[1].map((v, k) => v - hits[0][k])
+  hits.sort((p, q) => p.reduce((s, v, k) => s + (v - q[k]) * u[k], 0))
+  for (let i = 0; i + 1 < hits.length; i += 2) out.push([hits[i], hits[i + 1]])
+  return out
+}
+
 /** For X-mirror editing: the vertex across the mirror plane x = cx from each vertex (or -1). */
 export function mirrorPartners(m: Mesh, cx: number, tol = 1e-4): number[] {
   const key = (p: V3) => `${Math.round(p[1] / tol)},${Math.round(p[2] / tol)}`

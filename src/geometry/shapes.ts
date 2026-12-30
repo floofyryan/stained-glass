@@ -173,30 +173,37 @@ const mulLin = (m: [number, number, number, number], n: [number, number, number,
   m[1] * n[2] + m[3] * n[3],
 ]
 
-/** Guide lines to draw for a symmetry setting (mirror axes or spokes), clipped by the caller. */
-export function symmetryGuides(s: Symmetry, c: Pt, reach: number): [Pt, Pt][] {
-  const spoke = (deg: number): [Pt, Pt] => {
+export type SymmetryGuides = {
+  /** where copies flip over: whole lines through the centre */
+  mirrors: [Pt, Pt][]
+  /** where a copy is only turned: lines out from the centre */
+  turns: [Pt, Pt][]
+}
+
+/** The lines to show for a symmetry setting on a w × h panel. Mirror lines reach `past` beyond it at each end. */
+export function symmetryGuides(s: Symmetry, w: number, h: number, past = 0): SymmetryGuides {
+  const out = (deg: number, extra: number): Pt => {
     const t = (deg * Math.PI) / 180
-    return [c, P(c.x + reach * Math.cos(t), c.y + reach * Math.sin(t))]
+    const [x, y] = [Math.cos(t), Math.sin(t)].map((v) => (Math.abs(v) < 1e-12 ? 0 : v))
+    const r = Math.min(x ? w / 2 / Math.abs(x) : Infinity, y ? h / 2 / Math.abs(y) : Infinity) + extra
+    return P(w / 2 + x * r, h / 2 + y * r)
   }
-  const axis = (deg: number): [Pt, Pt] => {
-    const t = (deg * Math.PI) / 180
-    return [P(c.x - reach * Math.cos(t), c.y - reach * Math.sin(t)), P(c.x + reach * Math.cos(t), c.y + reach * Math.sin(t))]
-  }
+  const mirror = (deg: number): [Pt, Pt] => [out(deg, past), out(deg + 180, past)]
   switch (s.mode) {
     case 'off':
     case 'faces':
-      return []
+      return { mirrors: [], turns: [] }
     case 'mirror-x':
-      return [axis(90)]
+      return { mirrors: [mirror(-90)], turns: [] }
     case 'mirror-y':
-      return [axis(0)]
+      return { mirrors: [mirror(0)], turns: [] }
     case 'mirror-xy':
-      return [axis(0), axis(90)]
+      return { mirrors: [mirror(-90), mirror(0)], turns: [] }
     case 'radial': {
-      // with mirroring, the mirror lines sit at every half step
-      const n = Math.max(2, Math.min(64, Math.round(s.count))) * (s.mirror ? 2 : 1)
-      return Array.from({ length: n }, (_, k) => spoke(-90 + (360 * k) / n))
+      const n = Math.max(2, Math.min(64, Math.round(s.count)))
+      const each = <T,>(f: (k: number) => T) => Array.from({ length: n }, (_, k) => f(k))
+      // with mirroring, there is a mirror line on every copy and one between each two; each runs right across
+      return s.mirror ? { mirrors: each((k) => mirror(-90 + (180 * k) / n)), turns: [] } : { mirrors: [], turns: each((k) => [P(w / 2, h / 2), out(-90 + (360 * k) / n, 0)]) }
     }
   }
 }

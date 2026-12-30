@@ -298,6 +298,7 @@ export function SymmetrySection() {
   const is3d = useStore((s) => !!s.project.shape?.object)
   const { set } = useStore.getState()
   const setSym = (patch: Partial<typeof symmetry>) => set({ symmetry: { ...symmetry, ...patch } })
+  const flips = symmetry.mode.startsWith('mirror') || (symmetry.mode === 'radial' && symmetry.mirror)
   const modes = is3d ? [...SYM_MODES, { id: 'faces' as const, label: 'Faces', title: 'Repeat on every matching face of the 3D object' }] : SYM_MODES
   return (
     <Section id="symmetry" title="Symmetry" openWhen={fresh || !['off', 'faces'].includes(symmetry.mode)} badge={symmetry.mode !== 'off' ? <span className="fold-badge">On</span> : null}>
@@ -325,6 +326,14 @@ export function SymmetrySection() {
           : symmetry.mode === 'faces'
             ? 'Every new line is repeated on each face the same shape as the one you draw on, in the same place. Fixes are repeated the same way.'
             : `${modes.find((m) => m.id === symmetry.mode)?.title}: every new line, curve and shape is copied to match.`}
+        {flips ? (
+          <>
+            {' '}
+            <span className="mirror-key">The pink line{symmetry.mode === 'mirror-xy' || symmetry.mode === 'radial' ? 's show' : ' shows'} where it flips over.</span>
+          </>
+        ) : (
+          symmetry.mode === 'radial' && ' The dashed lines mark each turn; nothing is flipped.'
+        )}
       </p>
     </Section>
   )
