@@ -2637,8 +2637,8 @@ kbd {
   grid-template-columns: 11em 1fr;
 }
 
-/* seven steps on one bar */
-@media (max-width: 1500px) {
+/* every step on one bar */
+@media (max-width: 1760px) {
   .topbar {
     gap: 10px;
     padding: 8px 10px;
@@ -3357,7 +3357,7 @@ kbd {
   gap: 6px;
   color: var(--ink-2);
 }
-@media (max-width: 1500px) {
+@media (max-width: 1760px) {
   .palette-btn span,
   .palette-btn kbd {
     display: none;
@@ -3419,7 +3419,7 @@ kbd {
 .icon-text {
   gap: 5px;
 }
-@media (max-width: 1500px) {
+@media (max-width: 1760px) {
   .icon-text {
     padding: 5px 8px;
   }
@@ -3427,13 +3427,18 @@ kbd {
     display: none;
   }
 }
-@media (max-width: 1360px) {
+@media (max-width: 1460px) {
   .brand span,
   .save-state:not(.error) {
     display: none;
   }
   .project-name {
     flex-basis: 150px;
+  }
+}
+@media (max-width: 1280px) {
+  .step-num {
+    display: none;
   }
 }
 @media (max-width: 1180px) {
