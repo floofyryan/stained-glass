@@ -98,7 +98,7 @@ one-line summary when folded:
 - Model: the shape list until you've edited the shape, and the glass check
   only when there's a problem.
 - Glass: the glass-needed list only when you're short of some glass.
-- Check: open lead only when there is some.
+- Check: the list of hanging lines and gaps only when there are some.
 
 Advanced settings (Check limits, Sheets cutting room, Print paper and labels)
 start folded. Teaching hints go once they're no longer needed. The 3D view and
@@ -117,7 +117,7 @@ move.
 - **Draw**: set the panel size and draw straight lines, curves, and Bézier paths
   with the Pen tool (click for a corner, drag for a smooth point). Line ends
   snap together, and a line that reaches another one is finished. Drawing back
-  over a line adds nothing. Gaps and loose lines are highlighted. Resizing the
+  over a line adds nothing. Gaps and hanging lines are highlighted and listed. Resizing the
   panel refits the lines to the new edge.
   - **Panel shapes**: rectangle, rounded corners, oval or circle, round arch,
     pointed (gothic) arch, or a polygon (4 sides = diamond, 6, 8…). Everything
@@ -147,7 +147,7 @@ move.
     fold seams, so pieces, glass, checks, sheets and printing all work as for a
     panel. The 3D view shows it folded up in its glass colours. Symmetry *Faces* repeats lines and fixes on every face of the same
     shape, and a face's design can be copied to its matches.
-  - **Fixes that respect symmetry**: gaps close, and loose ends extend or trim,
+  - **Fixes that respect symmetry**: gaps close, and hanging lines extend or trim,
     with one click; with symmetry on, the same fix is made at every matching
     position. Lines that break the symmetry are flagged, with a button to add
     the missing copies.
@@ -174,7 +174,12 @@ move.
 - **Glass**: keep a library of your sheets (photo, colour, type, size, quantity,
   grain). Pick a glass, then click the pieces to fill, or pick a piece first and
   then its glass. Preview the panel lit from behind.
-- **Check**: flags deep inside curves, thin necks, tiny pieces, sharp and inside
+- **Check**: flags hanging lines first: every line has to join another line or the
+  edge (a fold counts, on a 3D object) at both ends. Each one is marked on the
+  drawing with what is wrong (one end or neither end joined, or how far it
+  sticks out past the last line it crosses). *Extend* carries it on to the next
+  line; *Trim* or *Remove* takes away the part that holds nothing. Print warns
+  about them too. It also flags deep inside curves, thin necks, tiny pieces, sharp and inside
   corners, islands, hinge lines and points, and pieces too big for any sheet you own,
   with suggested split lines.
 - **Seams**: copper foil or lead came. Cutting pieces shrink for the seam while

@@ -10,7 +10,7 @@ import { Canvas } from './Canvas'
 import { LeadLines } from './glassLayers'
 import { InchInput } from './InchInput'
 import { NumInput } from './NumInput'
-import { PieceNumbers } from './layers'
+import { IssueMarks, PieceNumbers } from './layers'
 import { useView } from './viewContext'
 import { NextStep } from './NextStep'
 
@@ -32,6 +32,7 @@ function CheckOverlay({ issues, selected }: { issues: Issue[]; selected: string 
         />
       ))}
       <LeadLines />
+      <IssueMarks />
       {issues
         .filter((i) => i.split)
         .map((i) => (
@@ -57,6 +58,7 @@ function CheckOverlay({ issues, selected }: { issues: Issue[]; selected: string 
 
 export function CheckMode() {
   const quick = useQuickStatus()
+  const drawn = useStore((s) => s.project.lines.length > 0)
   const issues = useIssues()
   const { pieces } = usePieces()
   const checks = useStore((s) => s.project.checks)
@@ -91,10 +93,10 @@ export function CheckMode() {
         <CheckOverlay issues={issues} selected={selected} />
       </Canvas>
       <div className="side-panel">
-        {quick.open > 0 && (
+        {drawn && (
           <section>
-            <h3>Open lead</h3>
-            <OpenLead />
+            <h3>Lines</h3>
+            {quick.open > 0 ? <OpenLead /> : <p className="ok">Every line joins another line or the edge at both ends.</p>}
           </section>
         )}
         <section>

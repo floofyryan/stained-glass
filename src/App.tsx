@@ -7,7 +7,7 @@ import { ModelMode } from './ui/model/ModelMode'
 import { Timeline } from './ui/Timeline'
 import { EmptyGuide } from './ui/EmptyGuide'
 import { CheckBadge } from './ui/NextStep'
-import { useQuickStatus } from './ui/workflow'
+import { openText, useQuickStatus } from './ui/workflow'
 import { useEffect, type ReactNode } from 'react'
 import { useStore, type Mode, type Tool } from './store/store'
 import { Canvas } from './ui/Canvas'
@@ -276,13 +276,13 @@ export default function App() {
         </span>
         <nav className="modes">
           {(has3d ? MODES : MODES.slice(1)).map((m, i) => (
-            <button key={m.id} className={mode === m.id ? 'active' : ''} onClick={() => set({ mode: m.id, selectedPiece: null })} title={`Step ${i + 1}: ${m.label} (key ${i + 1})`} aria-label={m.label} aria-description={m.id === 'draw' && quick.open ? `${quick.open} open ${quick.open === 1 ? 'spot' : 'spots'} in the lead` : m.id === 'glass' && quick.unassigned && quick.pieces > 1 ? `${quick.unassigned} ${quick.unassigned === 1 ? 'piece' : 'pieces'} without glass` : undefined} aria-current={mode === m.id ? 'step' : undefined}>
+            <button key={m.id} className={mode === m.id ? 'active' : ''} onClick={() => set({ mode: m.id, selectedPiece: null })} title={`Step ${i + 1}: ${m.label} (key ${i + 1})`} aria-label={m.label} aria-description={m.id === 'draw' && quick.open ? openText(quick) : m.id === 'glass' && quick.unassigned && quick.pieces > 1 ? `${quick.unassigned} ${quick.unassigned === 1 ? 'piece' : 'pieces'} without glass` : undefined} aria-current={mode === m.id ? 'step' : undefined}>
               <span className="step-num" aria-hidden>
                 {i + 1}
               </span>
               <span className="step-label">{m.label}</span>
               {m.id === 'draw' && quick.open > 0 && (
-                <span className="tab-badge todo" aria-label={`${quick.open} open ${quick.open === 1 ? 'spot' : 'spots'} in the lead`}>
+                <span className="tab-badge todo" aria-label={openText(quick)}>
                   {quick.open}
                 </span>
               )}

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useStore, type Mode } from '../store/store'
-import { STEP_LABELS, stepsFor, useCheckSummary, useQuickStatus } from './workflow'
+import { openText, STEP_LABELS, stepsFor, useCheckSummary, useQuickStatus } from './workflow'
 
 const NEXT_TEXT: Record<Mode, string> = {
   model: 'Draw the lead',
@@ -23,7 +23,7 @@ export function NextStep({ mode }: { mode: Mode }) {
   let tone: 'ok' | 'todo' = 'ok'
   if (mode === 'draw') {
     if (!q.pieces || q.pieces <= 1) [note, tone] = ['Draw lead lines to divide the panel into pieces.', 'todo']
-    else if (q.open) [note, tone] = [`${q.open} open ${q.open === 1 ? 'spot' : 'spots'} in the lead to fix (see Pieces above).`, 'todo']
+    else if (q.open) [note, tone] = [`${openText(q)} to fix (see Pieces above).`, 'todo']
     else note = `${q.pieces} pieces, all closed.`
   } else if (mode === 'glass') {
     if (!q.pieces || q.pieces <= 1) [note, tone] = ['Draw some lead lines first, so there are pieces to fill.', 'todo']
@@ -54,11 +54,13 @@ export function NextStep({ mode }: { mode: Mode }) {
 
 function CheckNext({ next }: { next: Mode }) {
   const c = useCheckSummary()
+  const q = useQuickStatus()
   const { set } = useStore.getState()
-  const tone = c.errors ? 'todo' : 'ok'
+  const fix = openText(q, c.errors)
+  const tone = fix ? 'todo' : 'ok'
   return (
     <div className={`next-step ${tone}`}>
-      <p>{c.errors ? `${c.errors} problem${c.errors > 1 ? 's' : ''} to look at before cutting${c.warnings ? `, and ${c.warnings} to consider` : ''}.` : c.warnings ? `Nothing serious; ${c.warnings} thing${c.warnings > 1 ? 's' : ''} to consider.` : 'Every piece can be cut.'}</p>
+      <p>{fix ? `${fix} to fix before cutting${c.warnings ? ` (${c.warnings} more to consider)` : ''}.` : c.warnings ? `Nothing serious; ${c.warnings} thing${c.warnings > 1 ? 's' : ''} to consider.` : 'Every piece can be cut.'}</p>
       <div className="next-step-row">
         <button className="link" onClick={() => set({ mode: 'glass', selectedPiece: null })}>
           ← Glass
@@ -79,7 +81,7 @@ function PrintNext({ prev }: { prev: Mode }) {
   const n = (k: number, one: string, many: string) => `${k} ${k === 1 ? one : many}`
   const todo: [Mode, string][] = []
   if (q.pieces <= 1) todo.push(['draw', 'no lead lines yet'])
-  if (q.open) todo.push(['draw', n(q.open, 'open spot in the lead', 'open spots in the lead')])
+  if (q.open) todo.push(['draw', openText(q)])
   if (q.unassigned && q.pieces > 1) todo.push(['glass', n(q.unassigned, 'piece without glass', 'pieces without glass')])
   if (c.errors) todo.push(['check', n(c.errors, 'problem to fix', 'problems to fix')])
   return (
@@ -125,13 +127,14 @@ export function CheckBadge() {
     <>
       {idle && <CheckCounter onCount={setCount} />}
       {!!count && <span className="tab-badge warn" aria-label={`${count} problems`}>{count}</span>}
-      {count === 0 && <span className="tab-tick" aria-label="no problems" title="Every piece can be cut">✓</span>}
+      {count === 0 && <span className="tab-tick" aria-label="no problems" title="Every line joins up and every piece can be cut">✓</span>}
     </>
   )
 }
 
 function CheckCounter({ onCount }: { onCount: (n: number) => void }) {
   const c = useCheckSummary()
-  useEffect(() => onCount(c.errors), [c.errors, onCount])
+  const { open } = useQuickStatus()
+  useEffect(() => onCount(c.errors + open), [c.errors, open, onCount])
   return null
 }

@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { lineToSvgPath } from '../geometry/bezier'
 import { shapeToSvgPath } from '../geometry/polygon'
 import type { Piece } from '../geometry/regions'
 import { usePieces } from '../store/analysis'
@@ -25,9 +26,8 @@ export function PieceNumbers({ pieces, highlight }: { pieces: Piece[]; highlight
 }
 
 export function DrawOverlay() {
-  const { pieces, gaps, dangling, looseEnds } = usePieces()
+  const { pieces } = usePieces()
   const showNumbers = useStore((s) => s.showNumbers)
-  const { px } = useView()
   return (
     <g>
       <g className="piece-tints">
@@ -35,27 +35,25 @@ export function DrawOverlay() {
           <path key={p.id} d={shapeToSvgPath(p.outer, p.holes)} fill={tint(p.number)} fillRule="evenodd" />
         ))}
       </g>
-      <IssueMarks gaps={gaps} dangling={dangling} looseEnds={looseEnds} px={px} />
+      <IssueMarks />
       {showNumbers && <PieceNumbers pieces={pieces} />}
     </g>
   )
 }
 
-export function IssueMarks({
-  gaps,
-  dangling,
-  looseEnds,
-  px,
-}: {
-  gaps: ReturnType<typeof usePieces>['gaps']
-  dangling: ReturnType<typeof usePieces>['dangling']
-  looseEnds: ReturnType<typeof usePieces>['looseEnds']
-  px: number
-}): ReactNode {
+/** Gaps and hanging lines, marked on the drawing. The one picked in the list stands out. */
+export function IssueMarks(): ReactNode {
+  const { gaps, dangling, looseEnds, hanging } = usePieces()
+  const selection = useStore((s) => s.selection)
+  const { px } = useView()
+  const picked = hanging.filter((h) => selection.includes(h.line.id))
   return (
     <g style={{ pointerEvents: 'none' }}>
       {dangling.map(([a, b], i) => (
         <line key={i} x1={a.x} y1={a.y} x2={b.x} y2={b.y} className="dangling" />
+      ))}
+      {picked.map((h) => (
+        <path key={'h' + h.line.id} d={lineToSvgPath(h.line)} className="hanging-picked" />
       ))}
       {looseEnds.map((p, i) => (
         <circle key={'e' + i} cx={p.x} cy={p.y} r={6 * px} className="loose-end" />

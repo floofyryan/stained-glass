@@ -119,7 +119,7 @@ export function PrintMode() {
   }
 
   const warnings: string[] = []
-  if (gaps.length || dangling.length) warnings.push('The design has gaps or loose lines; fix them in Draw so every piece is closed.')
+  if (gaps.length || dangling.length) warnings.push('The design has gaps or hanging lines. Fix them in Draw so every piece is closed.')
   const have = new Set(library.map((g) => g.id))
   const unassigned = pieces.filter((p) => !have.has(assigned.get(p.id)?.glassId ?? '')).length
   if (unassigned) warnings.push(`${unassigned} piece${unassigned === 1 ? ' has' : 's have'} no glass, so their labels show only the number.`)

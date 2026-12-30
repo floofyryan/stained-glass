@@ -1,4 +1,5 @@
 import { useMemo } from 'react'
+import { hangingLines } from '../geometry/hanging'
 import { assignmentsByPiece, detectPieces, type DetectResult } from '../geometry/regions'
 import { useStore } from './store'
 import { nearestOnEdge, panelOf } from '../geometry/outline'
@@ -23,6 +24,7 @@ export const detect = memoLast((w: number, h: number, lines: Parameters<typeof d
   return detectPieces(w, h, all, panel.rect ? {} : { outline: panel.lines })
 })
 const byPiece = memoLast(assignmentsByPiece)
+const hangingMemo = memoLast(hangingLines)
 
 export function usePieces() {
   const width = useStore((s) => s.project.width)
@@ -32,7 +34,8 @@ export function usePieces() {
   const shape = useStore((s) => s.project.shape)
   const result = detect(width, height, lines, shape)
   const assigned = byPiece(result.pieces, assignments)
-  return useMemo(() => ({ ...result, assigned }), [result, assigned])
+  const hanging = hangingMemo(lines, result.looseEnds)
+  return useMemo(() => ({ ...result, assigned, hanging }), [result, assigned, hanging])
 }
 
 import { checkPieces, checkStructure, type Issue } from '../geometry/checks'

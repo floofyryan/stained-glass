@@ -341,11 +341,25 @@ textarea {
 .piece-numbers text.hl {
   fill: var(--accent);
 }
+/* a halo wide enough to show round the lead */
 .dangling {
-  stroke: var(--warn);
-  stroke-width: 4px;
-  stroke-opacity: 0.6;
+  stroke: #f0a020;
+  stroke-width: 11px;
+  stroke-opacity: 0.55;
   vector-effect: non-scaling-stroke;
+}
+.hanging-picked {
+  fill: none;
+  stroke: var(--bad);
+  stroke-width: 5px;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+.issue.picked {
+  background: var(--accent-soft);
+  border-radius: 5px;
+  margin: 0 -6px;
+  padding: 3px 6px;
 }
 .loose-end {
   fill: rgba(212, 130, 15, 0.25);

@@ -4,17 +4,28 @@ import { useStore, type Mode } from '../store/store'
 
 export type StepStatus = { count: number; tone: 'todo' | 'warn' | 'ok'; text: string }
 
-/** Open lead (gaps and loose ends) and pieces without glass: cheap, kept live. */
+/** Open lead (gaps and hanging lines) and pieces without glass: cheap, kept live. */
 export function useQuickStatus() {
-  const { pieces, gaps, looseEnds, assigned } = usePieces()
+  const { pieces, gaps, hanging, assigned } = usePieces()
   const library = useStore((s) => s.library)
-  // each open place counts once (the line leading to it isn't another)
-  const open = gaps.length + looseEnds.length
+  const open = gaps.length + hanging.length
   const have = new Set(library.map((g) => g.id))
   // glass that has been deleted from the library no longer counts
   const unassigned = pieces.filter((p) => !have.has(assigned.get(p.id)?.glassId ?? '')).length
-  return { pieces: pieces.length, open, unassigned }
+  return { pieces: pieces.length, open, gaps: gaps.length, hanging: hanging.length, unassigned }
 }
+
+/** What is left to fix, in words: “2 hanging lines, 1 gap and 3 problems”. */
+export const openText = (q: { gaps: number; hanging: number }, problems = 0) =>
+  [
+    [q.hanging, 'hanging line'] as const,
+    [q.gaps, 'gap'] as const,
+    [problems, 'problem'] as const,
+  ]
+    .filter(([n]) => n)
+    .map(([n, what]) => `${n} ${what}${n === 1 ? '' : 's'}`)
+    .join(', ')
+    .replace(/, (?=[^,]*$)/, ' and ')
 
 /** Check problems now (use inside the Check tab or the footer, where they are wanted). */
 export function useCheckSummary() {
