@@ -1876,6 +1876,78 @@ button.danger-btn {
 .svg-options .radio-list + h3 {
   margin-top: 16px;
 }
+.picture-import .svg-options h3:not(:first-child) {
+  margin-top: 18px;
+}
+.picture-import .svg-options input[type='range'] {
+  width: 100%;
+}
+.picture-stage {
+  position: relative;
+  display: grid;
+  place-items: center;
+}
+.svg-preview .picture-stage svg {
+  width: 100%;
+  max-height: min(56vh, 560px);
+  cursor: grab;
+  touch-action: none;
+}
+.svg-preview .picture-stage svg.dragging {
+  cursor: grabbing;
+}
+.picture-stage svg {
+  transition: opacity 0.15s;
+}
+.picture-stage.busy svg {
+  opacity: 0.6;
+}
+.picture-busy {
+  position: absolute;
+  bottom: 14px;
+  padding: 5px 12px;
+  border-radius: 14px;
+  background: var(--ink);
+  color: #fff;
+  font-size: 12.5px;
+  pointer-events: none;
+}
+.picture-sum {
+  margin: 10px 0 0;
+  text-align: center;
+}
+.range-ends {
+  display: flex;
+  justify-content: space-between;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+.picture-note {
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.picture-import .form-actions {
+  flex-wrap: wrap;
+  margin-top: 16px;
+}
+.layer-body .wide-btn {
+  width: 100%;
+  justify-content: center;
+  margin-bottom: 8px;
+}
+@media (max-width: 760px) {
+  .svg-import {
+    flex-direction: column;
+    gap: 14px;
+  }
+  .svg-options {
+    flex: none;
+  }
+  .svg-preview .picture-stage svg {
+    max-height: 42vh;
+  }
+}
 
 .app-toast {
   position: fixed;
@@ -3307,7 +3379,7 @@ kbd {
 }
 .home-start {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 10px;
 }
 .home-tile {

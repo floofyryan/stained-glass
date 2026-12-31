@@ -1,7 +1,7 @@
-/** Dropping, pasting or choosing files: pictures become trace layers, SVG drawings go to the import dialog. */
+/** Dropping, pasting or choosing files: a picture or an SVG drawing opens its own dialog; several pictures at once become layers to trace over. */
 import { uid } from '../model/defaults'
 import type { Pt, TraceImage } from '../model/types'
-import { useStore } from '../store/store'
+import { useStore, type PendingPicture } from '../store/store'
 import { isProjectFile, openFile } from './openFile'
 
 const MAX_PX = 2400
@@ -17,7 +17,7 @@ function readAsDataUrl(f: Blob): Promise<string> {
   })
 }
 
-function loadImage(src: string): Promise<HTMLImageElement> {
+export function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image()
     img.onload = () => resolve(img)
@@ -27,7 +27,7 @@ function loadImage(src: string): Promise<HTMLImageElement> {
 }
 
 /** Big photos are scaled down so projects and backups stay a sensible size. */
-async function prepare(f: Blob): Promise<{ dataUrl: string; aspect: number }> {
+export async function prepare(f: Blob): Promise<{ dataUrl: string; aspect: number }> {
   const raw = await readAsDataUrl(f)
   const img = await loadImage(raw)
   const w = img.naturalWidth || 1
@@ -45,20 +45,34 @@ async function prepare(f: Blob): Promise<{ dataUrl: string; aspect: number }> {
 
 /** Add a picture to trace over, centred on `at` (or the panel) and sized to fit. */
 export async function addPicture(f: Blob, name: string, at?: Pt): Promise<TraceImage> {
-  const { dataUrl, aspect } = await prepare(f)
+  return addLayer({ ...(await prepare(f)), name, at })
+}
+
+export function addLayer({ dataUrl, aspect, name, at }: PendingPicture): TraceImage {
   const { project, update, set } = useStore.getState()
   const width = Math.min(project.width * 0.9, (project.height * 0.9) / aspect)
   const c = at ?? { x: project.width / 2, y: project.height / 2 }
   const t: TraceImage = { id: uid('img_'), name: name || 'Picture', dataUrl, x: c.x - width / 2, y: c.y - (width * aspect) / 2, width, aspect, opacity: 0.5, visible: true, locked: false }
-  update((p) => ({ ...p, traces: [...(p.traces ?? []), t] }))
+  update((p) => ({ ...p, traces: [...(p.traces ?? []), t] }), { label: 'Added a picture', kind: 'picture' })
   set({ selectedTrace: t.id })
   return t
+}
+
+/** Ask for a picture and open it, to turn into a design. Call it straight from a click. */
+export function choosePicture() {
+  const input = document.createElement('input')
+  input.type = 'file'
+  input.accept = 'image/*,.svg'
+  input.onchange = () => void takeFiles(Array.from(input.files ?? [])).then((msg) => msg && window.dispatchEvent(new CustomEvent('gs-toast', { detail: msg })))
+  input.click()
 }
 
 /** Handle files from a drop, paste or file picker. Returns a message for anything that wasn't used. */
 export async function takeFiles(files: File[], at?: Pt): Promise<string | null> {
   const skipped: string[] = []
   let svgTaken = false
+  const isPicture = (f: File) => f.type.startsWith('image/') && !isSvgFile(f)
+  const one = files.filter(isPicture).length === 1 && !files.some(isSvgFile)
   for (const f of files) {
     try {
       if (isProjectFile(f)) {
@@ -72,11 +86,14 @@ export async function takeFiles(files: File[], at?: Pt): Promise<string | null> 
         }
         svgTaken = true
         useStore.getState().set({ pendingSvg: { name: f.name, text: await f.text() } })
-      } else if (f.type.startsWith('image/')) await addPicture(f, f.name.replace(/\.[^.]+$/, ''), at)
-      else skipped.push(f.name)
+      } else if (isPicture(f)) {
+        const name = f.name.replace(/\.[^.]+$/, '')
+        if (one) useStore.getState().set({ pendingPicture: { ...(await prepare(f)), name, at } })
+        else await addPicture(f, name, at)
+      } else skipped.push(f.name)
     } catch {
       skipped.push(f.name)
     }
   }
-  return skipped.length ? `Couldn’t use ${skipped.join(', ')}. You can drop pictures (PNG, JPG…) to trace over, one SVG drawing to turn into lines, or a saved Glass Studio project.` : null
+  return skipped.length ? `Couldn’t use ${skipped.join(', ')}. You can drop a picture (PNG, JPG…) to turn into a design or trace over, one SVG drawing to turn into lines, or a saved Glass Studio project.` : null
 }

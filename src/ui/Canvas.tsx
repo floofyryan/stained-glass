@@ -945,7 +945,7 @@ export function Canvas({ children, overlay, onPieceClick }: { children?: ReactNo
       </div>
       {overlay}
       <ReviewCard />
-      {dropping && <div className="drop-hint">Drop a picture to trace over, or an SVG drawing to turn into lead lines</div>}
+      {dropping && <div className="drop-hint">Drop a picture to turn into a design or trace over, or an SVG drawing to turn into lead lines</div>}
       {toast && (
         <div className="canvas-toast" onClick={() => setToast(null)}>
           {toast}
@@ -967,7 +967,7 @@ export function Canvas({ children, overlay, onPieceClick }: { children?: ReactNo
               : tool === 'image'
                 ? (project.traces ?? []).length
                   ? ['Drag a picture to move it, or its corner to resize it']
-                  : ['Drop or paste a picture here to trace over it, or an SVG drawing to turn into lines']
+                  : ['Drop or paste a picture here to turn it into a design or trace over it, or an SVG drawing to turn into lines']
                 : tool === 'pen'
                   ? !pen.length
                     ? ['Click for a corner, or drag for a curve']

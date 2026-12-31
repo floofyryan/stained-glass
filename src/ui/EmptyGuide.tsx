@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useStore } from '../store/store'
+import { choosePicture } from './dropIn'
 
 /** A short start guide on an empty panel: how to get the first lines down. Goes once anything is drawn. */
 export function EmptyGuide() {
@@ -31,11 +32,11 @@ export function EmptyGuide() {
           Lines that meet make <b>pieces</b>. Each one gets a number, ready for its glass.
         </li>
         <li>
-          Got a picture? <b>Drop it here</b> to{' '}
-          <button className="link" onClick={() => set({ tool: 'image' })}>
-            trace over it
+          Got a picture? <b>Drop it here</b>, or{' '}
+          <button className="link" onClick={choosePicture}>
+            choose one
           </button>
-          .
+          , to turn it into a design or trace over it.
         </li>
       </ol>
       <p className="hint">{is3d ? 'Lines repeat on every matching face: see Symmetry on the right. ' : ''}Changed your mind? Undo takes back any step.</p>

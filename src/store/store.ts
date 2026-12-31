@@ -49,6 +49,17 @@ export type AccessoryTool = 'select' | 'pen' | 'line' | 'curve' | 'shape' | 'tex
 /** An SVG waiting in the import dialog. */
 export type PendingSvg = { name: string; text: string }
 
+/** A picture waiting to be made into a design, or traced over. */
+export type PendingPicture = {
+  name: string
+  dataUrl: string
+  aspect: number
+  /** where it was dropped */
+  at?: Pt
+  /** the picture layer it came from, if it is on the panel already */
+  trace?: string
+}
+
 type State = {
   project: Project
   library: GlassSheet[]
@@ -91,6 +102,7 @@ type State = {
   /** picture selected for moving / resizing */
   selectedTrace: string | null
   pendingSvg: PendingSvg | null
+  pendingPicture: PendingPicture | null
   /** show the floating 3D view (3D objects) */
   show3d: boolean
   /** 3D objects: the face under the pointer (in the net or the 3D view), and the face picked in the 3D view */
@@ -213,6 +225,7 @@ export const useStore = create<State & Actions>((set, get) => ({
   shape: { kind: 'rect', sides: 6, innerRatio: 0.5 },
   selectedTrace: null,
   pendingSvg: null,
+  pendingPicture: null,
   show3d: roomy(),
   hoverFace: null,
   pickedFace: null,

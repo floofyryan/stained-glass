@@ -12,7 +12,9 @@ import { roomy, useStore } from '../store/store'
 import { InchInput, justCorrected } from './InchInput'
 import { Modal } from './Modal'
 import { ObjectDialog } from './ObjectDialog'
+import { prepare } from './dropIn'
 import { openFile } from './openFile'
+import { sizeFor } from './PictureDialog'
 import { saveFileOrWarn } from './save'
 
 /** Common panel sizes: a suncatcher fits on one 6 × 4 sheet. */
@@ -62,6 +64,7 @@ export function ProjectsDialog({ onClose }: { onClose: () => void }) {
   const [message, setMessage] = useState<{ text: string; bad?: boolean } | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<Project | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
+  const pictureRef = useRef<HTMLInputElement>(null)
   const [query, setQuery] = useState('')
 
   const refresh = async () => {
@@ -99,6 +102,19 @@ export function ProjectsDialog({ onClose }: { onClose: () => void }) {
       await showProject(rest[0] ?? newProject())
     }
     setProjects(await listProjects())
+  }
+
+  /** A new panel the picture's shape, with the picture ready to turn into a design. */
+  const onPicture = async (file: File) => {
+    try {
+      const name = file.name.replace(/\.[^.]+$/, '')
+      const pic = await prepare(file)
+      const { width, height } = sizeFor(pic.aspect, 16)
+      await start(newProject(name || 'Untitled panel', width, height))
+      set({ mode: 'draw', pendingPicture: { ...pic, name } })
+    } catch {
+      setMessage({ text: `“${file.name}” couldn’t be opened as a picture.`, bad: true })
+    }
   }
 
   const onFile = async (file: File) => {
@@ -171,6 +187,13 @@ export function ProjectsDialog({ onClose }: { onClose: () => void }) {
               </svg>
               <strong>Flat panel</strong>
               <span>A window, suncatcher or panel of any shape</span>
+            </button>
+            <button className="home-tile" onClick={() => pictureRef.current?.click()}>
+              <svg viewBox="0 0 32 32" width="34" height="34" aria-hidden fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
+                <path d="M4 6h24v20H4zM4 21l7-7 6 6 4-4 7 7M21 11.5a2 2 0 104 0 2 2 0 10-4 0" />
+              </svg>
+              <strong>From a picture</strong>
+              <span>A photo or drawing, turned into pieces of glass</span>
             </button>
             <button className="home-tile" onClick={() => setObjOpen(true)}>
               <svg viewBox="0 0 32 32" width="34" height="34" aria-hidden fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
@@ -259,6 +282,17 @@ export function ProjectsDialog({ onClose }: { onClose: () => void }) {
           <span className="hint">Everything is saved in this browser automatically. Export a backup now and then, or to move to another computer.</span>
           <button onClick={async () => downloadJson(`glass-studio-backup-${new Date().toISOString().slice(0, 10)}.json`, exportBackup(await listProjects(), library))}>Export backup</button>
         </section>
+        <input
+          ref={pictureRef}
+          type="file"
+          accept="image/*"
+          hidden
+          onChange={(e) => {
+            const f = e.target.files?.[0]
+            e.target.value = ''
+            if (f) void onPicture(f)
+          }}
+        />
         <input
           ref={fileRef}
           type="file"

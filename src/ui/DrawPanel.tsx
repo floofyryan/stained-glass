@@ -382,7 +382,7 @@ function PicturesSection() {
           }}
         />
       </label>
-      <p className="hint">Or drop files on the canvas, or paste. Pictures sit under your lines to trace over. An SVG drawing can be turned straight into lead lines.</p>
+      <p className="hint">Or drop one on the canvas, or paste. A picture can be turned into a design, or sit under your lines to trace over. An SVG drawing can be turned straight into lead lines.</p>
       {msg && <p className="warn-text">{msg}</p>}
       {traces.length > 0 && (
         <ul className="layer-list">
@@ -402,6 +402,9 @@ function PicturesSection() {
               </div>
               {t.id === selectedTrace && (
                 <div className="layer-body" onClick={(e) => e.stopPropagation()}>
+                  <button className="wide-btn" onClick={() => set({ pendingPicture: { name: t.name, dataUrl: t.dataUrl, aspect: t.aspect, trace: t.id } })}>
+                    Turn into a design…
+                  </button>
                   <div className="row">
                     <label>Opacity</label>
                     <input type="range" min={0.05} max={1} step={0.05} value={t.opacity} onChange={(e) => patch(t.id, { opacity: +e.target.value }, false)} />

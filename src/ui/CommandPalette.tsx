@@ -8,6 +8,7 @@ import type { Project } from '../model/types'
 import { listProjects, openProject } from '../store/persist'
 import { useModel } from '../store/model'
 import { useStore, type AccessoryTool, type Mode, type Tool } from '../store/store'
+import { choosePicture } from './dropIn'
 import { OPERATORS } from './model/operators'
 import { STEP_LABELS, stepsFor } from './workflow'
 
@@ -64,6 +65,7 @@ export function CommandPalette({ onClose, onLibrary }: { onClose: () => void; on
     for (const [t, name, key] of ACCESSORY_NAMES) out.push({ id: `accessory-${t}`, label: `${name} tool`, group: 'Accessories', key, words: t === 'fitting' ? 'fittings' : `copper wire tape ${t === 'text' ? 'letters numbers name date write' : 'bézier bezier'}`, run: () => set({ mode: 'accessories', accessoryTool: t }) })
     for (const k of FITTING_KINDS) out.push({ id: `fitting-${k}`, label: `Add a ${FITTINGS[k].label.toLowerCase()}`, group: 'Accessories', words: `hardware ${FITTINGS[k].many}`, run: () => set({ mode: 'accessories', accessoryTool: 'fitting', selection: [], fitting: { ...useStore.getState().fitting, kind: k } }) })
     out.push(
+      { id: 'picture', label: 'Turn a picture into a design…', group: 'Draw', words: 'photo image drawing convert import trace', run: choosePicture },
       { id: 'projects', label: 'Projects…', group: 'App', words: 'new open sample backup import', run: () => set({ projectsOpen: true }) },
       { id: 'library', label: 'My glass…', group: 'App', words: 'library sheets colours', run: onLibrary },
       { id: 'undo', label: 'Undo', group: 'App', key: 'Ctrl Z', run: () => useStore.getState().undo() },

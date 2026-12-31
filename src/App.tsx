@@ -2,6 +2,7 @@ import { LayoutMode } from './ui/LayoutMode'
 import { PrintMode } from './ui/PrintMode'
 import { ProjectsDialog } from './ui/ProjectsDialog'
 import { SvgImportDialog } from './ui/SvgImportDialog'
+import { PictureDialog } from './ui/PictureDialog'
 import { ObjectView } from './ui/ObjectView'
 import { ModelMode } from './ui/model/ModelMode'
 import { Timeline } from './ui/Timeline'
@@ -276,6 +277,7 @@ export default function App() {
   const projectsOpen = useStore((s) => s.projectsOpen)
   const saveState = useStore((s) => s.saveState)
   const pendingSvg = useStore((s) => s.pendingSvg)
+  const pendingPicture = useStore((s) => s.pendingPicture)
   useShortcuts()
   useDropAnywhere()
   // the Model step is only there for 3D objects
@@ -419,6 +421,7 @@ export default function App() {
       {libOpen && <LibraryDialog onClose={() => setLibOpen(false)} />}
       {projectsOpen && <ProjectsDialog onClose={() => set({ projectsOpen: false })} />}
       {pendingSvg && <SvgImportDialog pending={pendingSvg} />}
+      {pendingPicture && <PictureDialog key={pendingPicture.dataUrl} pending={pendingPicture} />}
       {paletteOpen && <CommandPalette onClose={() => setPaletteOpen(false)} onLibrary={() => setLibOpen(true)} />}
       <AppToast />
     </div>

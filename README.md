@@ -168,10 +168,21 @@ move.
     get dashed lines instead, since nothing is flipped.
   - **Border**: add a border band with square or mitred corners, and shrink the
     design to fit inside, cut it off at the border, or leave it.
-  - **Pictures & drawings**: drop, paste or choose pictures to trace over (as many
-    as you like, each movable, resizable, fadeable and lockable with the
-    Pictures tool, I). Drop an SVG drawing to turn its outlines straight into
-    lead lines, sized to the panel, with nearly-touching ends joined.
+  - **A design from a picture**: drop, paste or choose a photo or drawing (or start
+    with “From a picture” in Projects) and see it as pieces of glass. Choose how
+    much detail to keep, from a few big pieces to lots of small ones, and drag or
+    resize the picture on the panel. The lines are joined up, rings and pieces too
+    big for your sheets are split, and each piece gets the closest colour from your
+    own glass. A line drawing or colouring page gets its lead on the drawn lines.
+    On a 3D object the picture can go on one face and every face like it, or over
+    all of them. Nothing changes until you use it, one Undo takes it all back, and
+    Check goes through anything still hard to cut, one at a time. Clear shapes work
+    best; busy photos and faces need some tidying by hand. The picture never leaves
+    your device.
+  - **Pictures & drawings**: or trace over pictures yourself (as many as you like,
+    each movable, resizable, fadeable and lockable with the Pictures tool, I).
+    Drop an SVG drawing to turn its outlines straight into lead lines, sized to the
+    panel, with nearly-touching ends joined.
 - **Timeline** (along the bottom, as in a CAD program): every change is a step.
   Click a step to roll the design back to just after it; later steps stay,
   greyed, until you move forward again (or discard them). A change made while
