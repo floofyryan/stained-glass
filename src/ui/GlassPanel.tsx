@@ -1,14 +1,19 @@
 import { Section } from './Section'
 import { useState } from 'react'
 import { useQuickStatus } from './workflow'
+import { familyOf } from '../geometry/nesting'
 import { defaultGrainAngle, grainAngleOf, TYPE_LABEL } from '../model/glass'
 import { fmtArea } from '../model/units'
 import { usePieces } from '../store/analysis'
-import { assignMany, assignPiece } from '../store/assign'
+import { assignMany, assignPiece, setReady } from '../store/assign'
 import { useStore } from '../store/store'
+import { SolderSection } from './SolderSection'
+import { BiggerSheetsDialog } from './BiggerSheetsDialog'
 import { LibraryDialog, sizeLabel, Swatch } from './LibraryDialog'
+import { ColourIdeas } from './ColourIdeas'
 import { NextStep } from './NextStep'
 import { PieceLinks } from './PieceLinks'
+import { ShoppingDialog } from './ShoppingDialog'
 
 export function GlassPanel() {
   const quick = useQuickStatus()
@@ -19,11 +24,15 @@ export function GlassPanel() {
   const { set } = useStore.getState()
   const { pieces, assigned } = usePieces()
   const [showLib, setShowLib] = useState(false)
+  const [dialog, setDialog] = useState<'bigger' | 'shopping' | 'ideas' | null>(null)
 
   const lib = new Map(library.map((g) => [g.id, g]))
   const usage = new Map<string, { count: number; area: number }>()
+  // by kind of glass: every sheet size and scrap of it counts together
+  const needs = new Map<string, { count: number; area: number }>()
   let unassigned = 0
   for (const p of pieces) {
+    if (assigned.get(p.id)?.ready) continue
     const gid = assigned.get(p.id)?.glassId
     if (!gid || !lib.has(gid)) {
       unassigned++
@@ -33,7 +42,15 @@ export function GlassPanel() {
     u.count++
     u.area += p.area
     usage.set(gid, u)
+    const family = familyOf(lib.get(gid)!)
+    const n = needs.get(family) ?? { count: 0, area: 0 }
+    n.count++
+    n.area += p.area
+    needs.set(family, n)
   }
+  const ownedArea = (family: string) => library.reduce((t, g) => (familyOf(g) === family ? t + g.width * g.height * g.quantity : t), 0)
+  // other sheet sizes of a glass aren't listed twice to paint with
+  const paints = library.filter((g) => g.isScrap || !g.parentId || !lib.has(g.parentId) || usage.has(g.id) || g.id === active)
 
   const piece = pieces.find((p) => p.id === selectedPiece)
   const pieceAssign = piece ? assigned.get(piece.id) : undefined
@@ -48,10 +65,7 @@ export function GlassPanel() {
   const activeName = active ? lib.get(active)?.name : undefined
 
   // kinds of glass you don't have enough of
-  const short = [...usage.entries()].filter(([id, u]) => {
-    const g = lib.get(id)
-    return g && u.area > g.width * g.height * g.quantity
-  }).length
+  const short = [...needs.entries()].filter(([family, u]) => u.area > ownedArea(family)).length
   return (
     <div className="side-panel">
       <section>
@@ -61,6 +75,7 @@ export function GlassPanel() {
           Lit from behind
         </label>
       </section>
+      <SolderSection />
 
       <section>
         <h3>
@@ -84,12 +99,17 @@ export function GlassPanel() {
             <>Pick a glass, then click the pieces to fill.</>
           )}
         </p>
+        {pieces.length > 1 && (
+          <button className="small-btn" onClick={() => setDialog('ideas')}>
+            Colour ideas from my glass…
+          </button>
+        )}
         <div className="palette">
           <button className={`pal-item ${active === '' ? 'active' : ''}`} onClick={() => pick('')} aria-pressed={active === ''} title="Take the glass off pieces">
             <span className="swatch eraser" style={{ width: 30, height: 30 }} />
             <span className="pal-name">Remove glass</span>
           </button>
-          {library.map((g) => {
+          {paints.map((g) => {
             const u = usage.get(g.id)
             return (
               <button key={g.id} className={`pal-item ${active === g.id ? 'active' : ''}`} onClick={() => pick(g.id)} aria-pressed={active === g.id} title={`${g.name} — ${TYPE_LABEL[g.type]}, ${sizeLabel(g)} × ${g.quantity}`}>
@@ -104,7 +124,7 @@ export function GlassPanel() {
         {active && activeName && unassigned > 0 && (
           <button
             className="small-btn"
-            onClick={() => assignMany(pieces.filter((p) => !assigned.get(p.id)?.glassId || !lib.has(assigned.get(p.id)!.glassId!)), active)}
+            onClick={() => assignMany(pieces.filter((p) => !assigned.get(p.id)?.ready && !lib.has(assigned.get(p.id)?.glassId ?? '')), active)}
           >
             {unassigned === 1 ? 'Fill the last empty piece' : `Fill all ${unassigned} empty pieces`} with {activeName}
           </button>
@@ -115,7 +135,15 @@ export function GlassPanel() {
         <section>
           <h3>Piece {piece.number}</h3>
           <p className="stat">{fmtArea(piece.area)}</p>
-          {pieceGlass ? (
+          {pieceAssign?.ready ? (
+            <>
+              <div className="row">
+                <input type="color" aria-label="Colour of the bought piece" value={pieceAssign.ready.color} onFocus={() => useStore.getState().checkpoint({ label: 'Colour of a bought piece', kind: 'glass' })} onBlur={() => useStore.getState().commitPending()} onChange={(e) => setReady(piece, e.target.value, false)} />
+                <span>{pieceAssign.ready.name}, bought</span>
+              </div>
+              <button onClick={() => setReady(piece, null)}>Cut this one from glass instead</button>
+            </>
+          ) : pieceGlass ? (
             <div className="row">
               <Swatch glass={pieceGlass} size={26} />
               <span>{pieceGlass.name}</span>
@@ -149,10 +177,10 @@ export function GlassPanel() {
         </section>
       )}
 
-      <Section id="glass-needed" title="Glass needed" openWhen={short > 0} note={short ? undefined : usage.size ? `${usage.size} kinds, enough of each` : 'nothing yet'} badge={short ? <span className="tab-badge todo">{short} short</span> : undefined}>
-        {[...usage.entries()].map(([id, u]) => {
-          const g = lib.get(id)!
-          const owned = g.width * g.height * g.quantity
+      <Section id="glass-needed" title="Glass needed" openWhen={short > 0} note={short ? undefined : needs.size ? `${needs.size} kinds, enough of each` : 'nothing yet'} badge={short ? <span className="tab-badge todo">{short} short</span> : undefined}>
+        {[...needs.entries()].map(([id, u]) => {
+          const g = lib.get(id) ?? library.find((x) => familyOf(x) === id)!
+          const owned = ownedArea(id)
           return (
             <div key={id} className="need-row">
               <Swatch glass={g} size={22} />
@@ -165,13 +193,22 @@ export function GlassPanel() {
         })}
         {unassigned > 0 && (
           <p className="warn-text">
-            {unassigned} piece{unassigned > 1 ? 's have' : ' has'} no glass yet: <PieceLinks pieces={pieces.filter((p) => !lib.has(assigned.get(p.id)?.glassId ?? ''))} />
+            {unassigned} piece{unassigned > 1 ? 's have' : ' has'} no glass yet: <PieceLinks pieces={pieces.filter((p) => !assigned.get(p.id)?.ready && !lib.has(assigned.get(p.id)?.glassId ?? ''))} />
           </p>
         )}
         {!usage.size && <p className="hint">Nothing assigned yet.</p>}
         <p className="hint">Area shown is finished piece area; the Sheets tab works out exactly what fits.</p>
+        {needs.size > 0 && (
+          <div className="btn-pair">
+            <button onClick={() => setDialog('shopping')}>Shopping list…</button>
+            <button onClick={() => setDialog('bigger')}>Bigger sheets…</button>
+          </div>
+        )}
       </Section>
       {showLib && <LibraryDialog onClose={() => setShowLib(false)} />}
+      {dialog === 'bigger' && <BiggerSheetsDialog onClose={() => setDialog(null)} />}
+      {dialog === 'ideas' && <ColourIdeas onClose={() => setDialog(null)} />}
+      {dialog === 'shopping' && <ShoppingDialog onClose={() => setDialog(null)} />}
       <NextStep mode="glass" />
     </div>
   )

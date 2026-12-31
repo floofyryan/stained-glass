@@ -1,5 +1,5 @@
 import type { Camera, CamFrame } from '../../geometry/camera3d'
-import type { ObjectFace, Pt, V3 } from '../../model/types'
+import type { Frame, ObjectFace, Pt, V3 } from '../../model/types'
 
 /** A face as it is on screen now. */
 export type ScreenFace = { i: number; f: ObjectFace; normal: V3; facing: boolean; screen: Pt[] }
@@ -44,6 +44,10 @@ export type ViewTool = {
   cursor?: () => string
   /** a point to frame with the . key */
   focus?: () => V3 | null
+  /** a face to look straight at with the . key */
+  focusFace?: () => number | null
+  /** or a drawing's plane */
+  focusPlane?: () => Frame | null
   /** leaving the view */
   leave?: () => void
 }

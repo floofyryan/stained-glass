@@ -8,10 +8,13 @@ import { countText, FITTING_KINDS, FITTINGS, fittingBox, fittingShapes, fittingS
 import { panelOf } from '../geometry/outline'
 import type { CopperKind, CopperLine, Fitting, FittingKind } from '../model/types'
 import { fmtFeet } from '../model/units'
+import { deleteAccessories } from '../store/joints'
 import { useStore } from '../store/store'
 import { Canvas } from './Canvas'
 import { ShapeOptions, SnapSection, SymmetrySection } from './DrawPanel'
 import { GlassFills } from './glassLayers'
+import { hangersText } from '../hardware/panel'
+import { HangersSection } from './HangersSection'
 import { NextStep } from './NextStep'
 import { TextOptions } from './TextOptions'
 
@@ -33,13 +36,14 @@ function AccessoriesPanel() {
   const project = useStore((s) => s.project)
   const selection = useStore((s) => s.selection)
   const tool = useStore((s) => s.accessoryTool)
-  const { set, deleteAccessories } = useStore.getState()
+  const { set, deleteAccessories: removeAll } = useStore.getState()
   const copper = project.copper ?? NONE
   const fittings = project.fittings ?? NO_FITTINGS
   const lines = copper.filter((c) => selection.includes(c.id))
   const parts = fittings.filter((f) => selection.includes(f.id))
   const totals = copperTotals(copper, panelOf(project.width, project.height, project.shape))
   const counts = fittingTotals(fittings)
+  const hangers = project.shape?.object ? undefined : project.hangers
   // what the panel is about: what is picked, or else the tool in hand
   const hardware = parts.length ? !lines.length : !lines.length && tool === 'fitting'
   const both = lines.length > 0 && parts.length > 0
@@ -70,7 +74,7 @@ function AccessoriesPanel() {
 
       {tool === 'text' && <TextOptions />}
       {tool === 'shape' && <ShapeOptions />}
-      {totals.length + counts.length > 0 && (
+      {(totals.length + counts.length > 0 || hangers) && (
         <section>
           <h3>What you need</h3>
           {totals.map((t) => (
@@ -83,12 +87,16 @@ function AccessoriesPanel() {
               {countText(t)}
             </p>
           ))}
+          {hangers && <p className="stat">{hangersText(hangers)}</p>}
           {totals.length > 0 && <p className="hint">Allow a little extra copper for bends and joins.</p>}
-          <div className="row small">
-            <button onClick={() => deleteAccessories([...copper, ...fittings].map((c) => c.id))}>Remove all accessories</button>
-          </div>
+          {totals.length + counts.length > 0 && (
+            <div className="row small">
+              <button onClick={() => removeAll([...copper, ...fittings].map((c) => c.id))}>{hangers ? 'Remove all but the hangers' : 'Remove all accessories'}</button>
+            </div>
+          )}
         </section>
       )}
+      {hardware && !parts.length && <HangersSection />}
       <SymmetrySection />
       <SnapSection />
       <NextStep mode="accessories" />
@@ -100,7 +108,7 @@ function AccessoriesPanel() {
 function PickedActions({ children }: { children?: React.ReactNode }) {
   const selection = useStore((s) => s.selection)
   const symmetry = useStore((s) => s.symmetry)
-  const { set, deleteAccessories, repeatAccessories } = useStore.getState()
+  const { set, repeatAccessories } = useStore.getState()
   return (
     <div className="row small">
       {children}

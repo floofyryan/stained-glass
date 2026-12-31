@@ -1,32 +1,22 @@
 import { panelOf } from '../geometry/outline'
 import { create } from 'zustand'
 import { newProject, starterLibrary, uid } from '../model/defaults'
-import type { CopperKind, CopperLine, Fitting, FittingKind, GlassSheet, LeadLine, Project, Pt } from '../model/types'
+import type { CopperKind, CopperLine, Fitting, FittingKind, GlassSheet, LeadLine, PaintStroke, PieceAssignment, Project, Pt } from '../model/types'
 import type { LayoutPlan } from './analysis'
+import { DEFAULT_MOTIF, type MotifKind, type MotifOptions } from '../geometry/motifs'
 import { dedupeLines, type ShapeKind, type Symmetry } from '../geometry/shapes'
+import { FILL_SIZES, type FillOptions } from '../geometry/fills'
+import { followLines } from '../geometry/sections'
 import { eachCopper, onGlass } from '../geometry/copper'
-import { carryFittings, FITTINGS, GEM_COLOR, repeatFittings } from '../geometry/fittings'
+import { FITTINGS, GEM_COLOR, repeatFittings } from '../geometry/fittings'
 import type { TextAround, WireStyle } from '../geometry/text'
-import { repeatCopies } from '../geometry/object3d'
-import { describe, diffProjects, isEmpty, mapDiff, rebase, type Step, type StepEdit, type StepMeta } from './timeline'
-import { applyText, runEdit, type TextSettings } from './features'
-import { faceRemap, OBJECT_LABELS } from '../geometry/object3d'
+import { OBJECT_LABELS, repeatCopies } from '../geometry/object3d'
+import { describe, diffProjects, isEmpty, keepProgress, type Step, type StepEdit, type StepMeta } from './timeline'
+import { applyFeature, applyText, runEdit, type TextSettings } from './features'
+import { featureName } from '../features/describe'
+import { replay, sourceIn } from './replay'
+import type { Motif } from '../model/fileFormat'
 import { SHAPE_LABELS } from '../geometry/outline'
-
-/** When an object's sizes change, later steps' lines and glass follow their faces. */
-function remapSteps(steps: Step[], from: Project, to: Project): Step[] {
-  const a = from.shape?.object
-  const b = to.shape?.object
-  if (!a || !b || a === b) return steps
-  const m = faceRemap(a, b)
-  const out: Step[] = []
-  for (const s of steps) {
-    out.push({ ...s, diff: mapDiff(s.diff, m.line, m.point, (fs) => carryFittings(fs, a, b)) })
-    // a later step that changes the object again maps from its own object onwards
-    if ('shape' in s.diff.fields) return [...out, ...steps.slice(out.length)]
-  }
-  return out
-}
 
 function editLabel(e: StepEdit, old: string): string {
   if (e.kind === 'shape') return `Shape: ${SHAPE_LABELS[e.shape?.kind ?? 'rect']}`
@@ -41,9 +31,9 @@ const textLabel = (t: TextSettings) => {
   return `Text “${words.length > 14 ? `${words.slice(0, 13).trim()}…` : words}”`
 }
 
-export type Mode = 'model' | 'draw' | 'glass' | 'accessories' | 'check' | 'seams' | 'layout' | 'print'
+export type Mode = 'model' | 'draw' | 'glass' | 'accessories' | 'check' | 'seams' | 'layout' | 'print' | 'build'
 /** Draw's tools. The pen belongs to the Accessories step. */
-export type Tool = 'select' | 'line' | 'curve' | 'shape' | 'text' | 'pan' | 'image'
+export type Tool = 'select' | 'line' | 'curve' | 'shape' | 'text' | 'pan' | 'image' | 'fill' | 'measure' | 'paint'
 export type AccessoryTool = 'select' | 'pen' | 'line' | 'curve' | 'shape' | 'text' | 'fitting' | 'pan'
 
 /** An SVG waiting in the import dialog. */
@@ -59,6 +49,8 @@ export type PendingPicture = {
   /** the picture layer it came from, if it is on the panel already */
   trace?: string
 }
+/** Lines and the glass in their pieces, placed about (0, 0). */
+export type Clip = { lines: LeadLine[]; glass: Omit<PieceAssignment, 'id'>[]; paint?: Omit<PaintStroke, 'id'>[] }
 
 type State = {
   project: Project
@@ -67,6 +59,8 @@ type State = {
   start: Project
   steps: Step[]
   cursor: number
+  /** the marker got here by undoing (not by choosing a step on the timeline) */
+  undone: boolean
   /** project before a history-less gesture (drag, slider) that hasn't become a step yet */
   pendingBase: Project | null
   pendingMeta: StepMeta | null
@@ -80,16 +74,24 @@ type State = {
   /** the hardware to put down next; each kind remembers its own size */
   fitting: { kind: FittingKind; sizes: Partial<Record<FittingKind, number>>; color: string }
   /** what the text tool writes; the words are shared, the rest is kept for each step */
-  text: { value: string; turn: number; /** just put down: no preview until it is changed */ placed?: boolean; lead: { height: number; around: TextAround; glassId: string }; copper: { height: number; style: WireStyle } }
+  text: { value: string; turn: number; /** just put down: no preview until it is changed */ placed?: boolean; lead: { height: number; around: TextAround; glassId: string; /** glass behind the letters */ behindId: string }; copper: { height: number; style: WireStyle } }
   /** ids of what is picked: lead, or copper and hardware in the Accessories step */
   selection: string[]
+  /** the piece last clicked in Draw, for as long as the selection it made stands */
+  face: { at: Pt; sel: string[] } | null
   /** id of the piece selected in glass/check modes */
   selectedPiece: string | null
   activeGlass: string | null
+  /** catch on corners, lines and edges while drawing and dragging */
+  snapOn: boolean
   snapGrid: boolean
   gridSize: number
   showNumbers: boolean
   litPreview: boolean
+  /** show the finished solder (or lead) in its colour */
+  showSolder: boolean
+  /** clicking pieces chooses which get the second tape */
+  pickTape: boolean
   /** `span`: how much of the design to show, in inches */
   focus: { x: number; y: number; span?: number; nonce: number } | null
   /** going through the problems one at a time: the one on show, its place in the list, the fix picked, and what has been decided so far */
@@ -98,11 +100,29 @@ type State = {
   saveState: 'idle' | 'saving' | 'saved' | 'error'
   projectsOpen: boolean
   symmetry: Symmetry
-  shape: { kind: ShapeKind; sides: number; innerRatio: number }
+  shape: { kind: ShapeKind | MotifKind; sides: number; innerRatio: number; motif: MotifOptions }
+  /** the background the Fill tool draws, and where its rays start */
+  fill: FillOptions & { from: 'click' | 'middle' | 'bottom' }
+  /** the brush for painted details */
+  brush: { width: number; erase: boolean }
+  /** which stage clicking a piece on the bench marks (1 to 5) */
+  stage: number
+  /** Shift and Alt pressed on screen, for touch; `step` turns by 15° at a time */
+  held: { shift: boolean; alt: boolean; step: boolean }
+  /** what is being used to draw: fingers need bigger targets and on-screen buttons */
+  pointerKind: 'mouse' | 'pen' | 'touch'
   /** picture selected for moving / resizing */
   selectedTrace: string | null
   pendingSvg: PendingSvg | null
   pendingPicture: PendingPicture | null
+  /** lines copied, about their own middle, with their glass */
+  clip: Clip | null
+  /** the user's own shapes, kept with the glass library */
+  motifs: Motif[]
+  /** lines just pasted: they move freely until something else is selected */
+  loose: string[]
+  /** lines a button would add, shown while it is pointed at */
+  ghost: LeadLine[]
   /** show the floating 3D view (3D objects) */
   show3d: boolean
   /** 3D objects: the face under the pointer (in the net or the 3D view), and the face picked in the 3D view */
@@ -126,6 +146,8 @@ type Actions = {
   /** Start a gesture: the following history-less updates become one step. */
   checkpoint: (meta?: StepMeta) => void
   /** Turn an ongoing gesture into a step now. */
+  /** put back what a gesture has changed so far */
+  cancelPending: () => void
   commitPending: () => void
   undo: () => void
   redo: () => void
@@ -142,7 +164,7 @@ type Actions = {
   loadProject: (p: Project) => void
   setLibrary: (fn: (l: GlassSheet[]) => GlassSheet[]) => void
   set: (partial: Partial<State>) => void
-  addLines: (lines: LeadLine[]) => void
+  addLines: (lines: LeadLine[], meta?: StepMeta) => void
   deleteLines: (ids: string[]) => void
   /** Lay copper along these lines with the current material, repeated by symmetry and kept on the glass. */
   addCopper: (lines: LeadLine[]) => void
@@ -181,7 +203,7 @@ function insertStep(st: { start: Project; steps: Step[]; cursor: number }, befor
   const d = describe(diff)
   const step: Step = { id: uid('st_'), label: meta.label ?? d.label, kind: meta.kind ?? d.kind, edit: meta.edit, at: Date.now(), diff, after }
   const head = st.steps.slice(0, st.cursor)
-  const tail = rebase(st.steps.slice(st.cursor), after)
+  const tail = replay(st.steps.slice(st.cursor), before, after, { start: st.start, steps: [...head, step] })
   let steps = [...head, step, ...tail]
   let start = st.start
   let cursor = st.cursor + 1
@@ -201,6 +223,7 @@ export const useStore = create<State & Actions>((set, get) => ({
   start: newProject(),
   steps: [],
   cursor: 0,
+  undone: false,
   pendingBase: null,
   pendingMeta: null,
   editingStep: null,
@@ -209,23 +232,36 @@ export const useStore = create<State & Actions>((set, get) => ({
   accessoryTool: 'pen',
   copperPen: { kind: 'wire', wire: 0.04, tape: 3 / 16 },
   fitting: { kind: 'hinge', sizes: {}, color: GEM_COLOR },
-  text: { value: '', turn: 0, lead: { height: 3, around: 'box', glassId: '' }, copper: { height: 1, style: 'script' } },
+  text: { value: '', turn: 0, lead: { height: 3, around: 'box', glassId: '', behindId: '' }, copper: { height: 1, style: 'script' } },
   selection: [],
+  face: null,
   selectedPiece: null,
   activeGlass: null,
+  snapOn: true,
   snapGrid: false,
   gridSize: 0.25,
   showNumbers: true,
   litPreview: false,
+  showSolder: false,
+  pickTape: false,
   focus: null,
   loaded: false,
   saveState: 'idle',
   projectsOpen: false,
   symmetry: { mode: 'off', count: 8, mirror: false },
-  shape: { kind: 'rect', sides: 6, innerRatio: 0.5 },
+  shape: { kind: 'rect', sides: 6, innerRatio: 0.5, motif: DEFAULT_MOTIF },
+  fill: { kind: 'diamond', ...FILL_SIZES.diamond, count: 8, from: 'click' },
+  brush: { width: 1 / 16, erase: false },
+  stage: 1,
+  held: { shift: false, alt: false, step: false },
+  pointerKind: typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches ? 'touch' : 'mouse',
   selectedTrace: null,
   pendingSvg: null,
   pendingPicture: null,
+  clip: null,
+  motifs: [],
+  loose: [],
+  ghost: [],
   show3d: roomy(),
   hoverFace: null,
   pickedFace: null,
@@ -237,19 +273,23 @@ export const useStore = create<State & Actions>((set, get) => ({
   update: (fn, history = true) => {
     if (history === false) {
       const { project, pendingBase } = get()
-      const next = { ...fn(project), updatedAt: Date.now() }
+      const next = { ...followLines(project, fn(project)), updatedAt: Date.now() }
       set({ project: next, pendingBase: pendingBase ?? project })
       return
     }
     get().commitPending()
     const st = get()
-    const next = { ...fn(st.project), updatedAt: Date.now() }
+    const next = { ...followLines(st.project, fn(st.project)), updatedAt: Date.now() }
     const r = insertStep(st, st.project, next, history === true ? {} : history)
     set(r ? { ...r, project: next } : { project: next })
   },
   checkpoint: (meta) => {
     get().commitPending()
     set({ pendingBase: get().project, pendingMeta: meta ?? null })
+  },
+  cancelPending: () => {
+    const { pendingBase, project } = get()
+    if (pendingBase) set({ project: keepProgress(pendingBase, project), pendingBase: null, pendingMeta: null })
   },
   commitPending: () => {
     const st = get()
@@ -259,17 +299,24 @@ export const useStore = create<State & Actions>((set, get) => ({
   },
   undo: () => {
     get().commitPending()
-    if (get().cursor > 0) get().rollTo(get().cursor - 1)
+    if (get().cursor > 0) {
+      get().rollTo(get().cursor - 1)
+      set({ undone: true })
+    }
   },
   redo: () => {
     get().commitPending()
-    if (get().cursor < get().steps.length) get().rollTo(get().cursor + 1)
+    if (get().cursor < get().steps.length) {
+      const was = get().undone
+      get().rollTo(get().cursor + 1)
+      set({ undone: was })
+    }
   },
   rollTo: (n) => {
     get().commitPending()
     const { start, steps } = get()
     const c = Math.max(0, Math.min(steps.length, n))
-    set({ cursor: c, project: projectAt(start, steps, c), selection: [], selectedPiece: null })
+    set({ cursor: c, undone: false, project: keepProgress(projectAt(start, steps, c), get().project), selection: [], selectedPiece: null })
   },
   editStep: (id, edit) => {
     get().commitPending()
@@ -277,12 +324,22 @@ export const useStore = create<State & Actions>((set, get) => ({
     const i = steps.findIndex((s) => s.id === id)
     if (i < 0) return 'That step is gone.'
     const before = projectAt(start, steps, i)
-    const after = runEdit(before, edit)
+    let label = editLabel(edit, steps[i].label)
+    let after: Project | { error: string }
+    if (edit.kind === 'feature') {
+      const r = applyFeature(before, edit.feature, { source: sourceIn(start, steps.slice(0, i)) })
+      after = 'error' in r ? r : r.project
+      if (!('error' in r)) {
+        label = featureName(edit.feature, r.result.op)
+        if (r.result.feature) edit = { ...edit, feature: r.result.feature }
+      }
+    } else after = runEdit(before, edit)
     if ('error' in after) return after.error
     const next = { ...after, updatedAt: Date.now() }
-    const step: Step = { ...steps[i], edit, diff: diffProjects(before, next), after: next, label: editLabel(edit, steps[i].label) }
-    const all = [...steps.slice(0, i), step, ...rebase(remapSteps(steps.slice(i + 1), steps[i].after, next), next)]
-    set({ steps: all, project: projectAt(start, all, cursor) })
+    const step: Step = { ...steps[i], edit, problem: undefined, diff: diffProjects(before, next), after: next, label }
+    const head = [...steps.slice(0, i), step]
+    const all = [...head, ...replay(steps.slice(i + 1), steps[i].after, next, { start, steps: head })]
+    set({ steps: all, project: keepProgress(projectAt(start, all, cursor), get().project) })
     return null
   },
   editStart: (edit) => {
@@ -290,8 +347,8 @@ export const useStore = create<State & Actions>((set, get) => ({
     const { start, steps, cursor } = get()
     const r = runEdit(start, edit)
     if ('error' in r) return r.error
-    const all = rebase(remapSteps(steps, start, r), r)
-    set({ start: r, steps: all, project: projectAt(r, all, cursor) })
+    const all = replay(steps, start, r)
+    set({ start: r, steps: all, project: keepProgress(projectAt(r, all, cursor), get().project) })
     return null
   },
   deleteStep: (id) => {
@@ -299,15 +356,16 @@ export const useStore = create<State & Actions>((set, get) => ({
     const { start, steps, cursor } = get()
     const i = steps.findIndex((s) => s.id === id)
     if (i < 0) return
-    const all = [...steps.slice(0, i), ...rebase(steps.slice(i + 1), projectAt(start, steps, i))]
+    const head = steps.slice(0, i)
+    const all = [...head, ...replay(steps.slice(i + 1), steps[i].after, projectAt(start, steps, i), { start, steps: head })]
     const c = cursor > i ? cursor - 1 : cursor
-    set({ steps: all, cursor: c, project: projectAt(start, all, c), editingStep: null, selection: [] })
+    set({ steps: all, cursor: c, project: keepProgress(projectAt(start, all, c), get().project), editingStep: null, selection: [] })
   },
   discardAfterMarker: () => {
     get().commitPending()
     set({ steps: get().steps.slice(0, get().cursor) })
   },
-  loadProject: (p) => set({ project: p, start: p, steps: [], cursor: 0, pendingBase: null, pendingMeta: null, editingStep: null, selection: [], selectedPiece: null, activeGlass: null, selectedTrace: null, cut: null, review: null }),
+  loadProject: (p) => set({ project: p, start: p, steps: [], cursor: 0, undone: false, pendingBase: null, pendingMeta: null, editingStep: null, selection: [], loose: [], selectedPiece: null, activeGlass: null, selectedTrace: null, cut: null, review: null }),
   setLibrary: (fn) => set({ library: fn(get().library) }),
   set: (partial) => {
     // picked lead means nothing among the accessories, and the other way round
@@ -316,14 +374,14 @@ export const useStore = create<State & Actions>((set, get) => ({
     const leaving = partial.mode && partial.mode !== get().mode
     set({ ...(crossing ? { selection: [] } : {}), ...(leaving ? { review: null } : {}), ...partial })
   },
-  addLines: (lines) => {
+  addLines: (lines, meta) => {
     const { symmetry } = get()
     get().update((p) => {
       const copies = repeatCopies(lines, symmetry, panelOf(p.width, p.height, p.shape), p.lines, newLineId)
       // going back over a line that is already there adds nothing
       const fresh = dedupeLines(lines, p.lines)
       return fresh.length + copies.length ? { ...p, lines: [...p.lines, ...fresh, ...copies] } : p
-    })
+    }, meta ?? true)
   },
   deleteLines: (ids) => {
     if (!ids.length) return
@@ -391,8 +449,10 @@ export const useStore = create<State & Actions>((set, get) => ({
   textAt: (at) => {
     const { mode, text, copperPen, library } = get()
     const on = mode === 'accessories' ? 'copper' : 'lead'
-    const glassId = library.some((g) => g.id === text.lead.glassId) ? text.lead.glassId : undefined
-    return { on, value: text.value, at, turn: text.turn, height: text[on].height, around: text.lead.around, ...(glassId ? { glassId } : {}), style: text.copper.style, kind: copperPen.kind, width: copperPen[copperPen.kind] }
+    const own = (id: string) => (library.some((g) => g.id === id) ? id : undefined)
+    const glassId = own(text.lead.glassId)
+    const behindId = own(text.lead.behindId)
+    return { on, value: text.value, at, turn: text.turn, height: text[on].height, around: text.lead.around, ...(glassId ? { glassId } : {}), ...(behindId ? { behindId } : {}), style: text.copper.style, kind: copperPen.kind, width: copperPen[copperPen.kind] }
   },
   addText: (at) => {
     get().commitPending()

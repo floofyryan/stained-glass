@@ -2,17 +2,20 @@
  * Everything wrong with a design, one problem at a time: where it is, what is
  * wrong, and the fixes to choose from. Nothing is changed until a fix is taken.
  */
-import type { LeadLine, Pt } from '../model/types'
+import type { LeadLine, PieceAssignment, Pt } from '../model/types'
 import { fmtIn } from '../model/units'
 import { lineLength } from './bezier'
-import { ISSUE_LABEL, type Issue, type IssueKind, type Show } from './checks'
+import { ISSUE_LABEL, REDESIGN, type Issue, type IssueKind, type Show } from './checks'
 import { closeGaps, fixLooseEnd, sticksOut, symmetricPoints } from './fixes'
 import type { HangingLine } from './hanging'
 import { repeatCopies } from './object3d'
 import type { Panel } from './outline'
 import { bbox, distToPolyBoundary, pointInShape } from './polygon'
-import { detectPieces, type DetectResult, type Gap, type Piece } from './regions'
+import type { FixContext, Inspection } from './recheck'
+import type { DetectResult, Gap, Piece } from './regions'
+import { canStar, hasFixes, reliefFix, starFixes } from './relief'
 import { dedupeLines, pointAt, sameLine, type Symmetry } from './shapes'
+import { isSliver, sliverFixes, type Fix as PieceFix } from './slivers'
 import { evenOut, middleOf, replaceLine, type SymmetryBreak } from './symmetryBreaks'
 import { dist } from './vec'
 
@@ -26,6 +29,10 @@ export type Fix = {
   /** its name in the timeline */
   step: string
   apply: (lines: LeadLine[]) => LeadLine[]
+  /** the glass of every piece afterwards, where the fix has a say in it */
+  glass?: PieceAssignment[]
+  /** the pieces it changes, as they would be */
+  pieces?: { outer: Pt[]; holes: Pt[][]; glassId?: string }[]
 }
 
 export type Problem = {
@@ -46,6 +53,10 @@ export type Problem = {
   /** where lead is missing */
   missing?: LeadLine[]
   pieceId?: string
+  /** the check it comes from */
+  issue?: Issue
+  /** how to redraw it, where no simple fix will do */
+  tip?: string
   /** the same problem in the matching places, put right by the same fix */
   mates: string[]
   fixes: () => Fix[]
@@ -228,37 +239,29 @@ export function symmetryProblems(d: Design, breaks: SymmetryBreak[]): Problem[] 
 
 // ---------------------------------------------------------------------------
 
-/** Take out the line that joins a small piece to its neighbour over the longest run, if that leaves nothing hanging. */
-function mergeFix(piece: Piece, d: Design): Fix | null {
-  const look = (ls: LeadLine[]) => detectPieces(d.panel.width, d.panel.height, [...d.panel.folds, ...ls], d.panel.rect ? {} : { outline: d.panel.lines })
-  const open = d.found.looseEnds.length + d.found.gaps.length
-  /** the part of each line that runs along the piece, and how long that is */
-  const beside = d.lines
-    .map((l) => ({ l, part: [0.1, 0.3, 0.5, 0.7, 0.9].filter((t) => distToPolyBoundary(pointAt(l, t), piece.outer) < 0.03).length / 5 }))
-    .filter((c) => c.part > 0)
-    .map((c) => ({ ...c, run: c.part * lineLength(c.l) }))
-    .sort((a, b) => b.run - a.run)
-  for (const { l } of beside.slice(0, 8)) {
-    const copies = on(d.symmetry) ? repeatCopies([l], d.symmetry, d.panel, [], d.id) : []
-    const gone = new Set(d.lines.filter((x) => x.id === l.id || copies.some((c) => sameLine(x, c, 1e-3))).map((x) => x.id))
-    const after = look(d.lines.filter((x) => !gone.has(x.id)))
-    if (after.pieces.length !== d.found.pieces.length - gone.size || after.looseEnds.length + after.gaps.length > open) continue
-    const next = d.found.pieces.find((x) => x.id !== piece.id && distToPolyBoundary(middleOf(l), x.outer) < 0.03)
-    return {
-      name: next ? `Join it to piece ${next.number}` : 'Join it to its neighbour',
-      does: `Take out the line between them, so they are cut as one piece.${others(gone.size)}`,
-      step: 'Joined a small piece to its neighbour',
-      apply: (ls) => ls.filter((x) => !gone.has(x.id)),
-    }
-  }
-  // a small piece on its own inside another: every line round it goes
-  const round = new Set(beside.filter((c) => c.part === 1).map((c) => c.l.id))
-  const after = round.size > 1 ? look(d.lines.filter((x) => !round.has(x.id))) : null
-  if (!after || after.pieces.length !== d.found.pieces.length - 1 || after.looseEnds.length + after.gaps.length > open) return null
-  return { name: 'Take it out', does: 'Remove the lines round it, so it becomes part of the piece it sits in.', step: 'Took out a small piece', apply: (ls) => ls.filter((x) => !round.has(x.id)) }
-}
+/** What the glass fixes are tried on: worked out only when a fix is asked for. */
+export type Look = () => { ctx: FixContext; ins: Inspection }
 
-export function cutProblems(d: Design, issues: Issue[]): Problem[] {
+const STEP: Record<PieceFix['kind'], string> = { merge: 'Merged a small piece', nudge: 'Widened a small piece', relief: 'Added a relief line', star: 'Split into points' }
+const DOES: Record<PieceFix['kind'], string> = {
+  merge: 'Take out the lead between them, so they are cut as one piece.',
+  nudge: 'Move a line a little to make the piece wide enough.',
+  relief: 'Run a line from the corner, so neither part has an inside corner there.',
+  star: 'Cut the shape into pieces with no inside corners.',
+}
+const sentence = (s?: string) => (s ? ` ${s}${/[.!?]$/.test(s) ? '' : '.'}` : '')
+
+/** A fix that was tried on the whole design first, lines and glass together. */
+const tried = (f: PieceFix): Fix => ({
+  name: f.label,
+  does: `${DOES[f.kind]}${sentence(f.note)}${others(f.copies)}`,
+  step: STEP[f.kind],
+  apply: () => f.after.design.lines,
+  glass: f.after.design.assignments,
+  pieces: f.pieces.map((p) => ({ outer: p.outer, holes: p.holes, glassId: f.after.assigned.get(p.id)?.glassId })),
+})
+
+export function cutProblems(d: Design, issues: Issue[], look?: Look): Problem[] {
   return issues.map((i): Problem => {
     const mates = on(d.symmetry)
       ? issues.filter((x) => x !== i && x.kind === i.kind && symmetricPoints(i.at, d.symmetry, d.panel).some((q) => dist(q, x.at) < 0.02)).map(cutKey)
@@ -273,16 +276,19 @@ export function cutProblems(d: Design, issues: Issue[]): Problem[] {
       text: i.message,
       where: i.number ? `Piece ${i.number}` : 'Panel',
       show: i.show,
+      issue: i,
+      tip: REDESIGN[i.kind],
       ...(i.number ? { pieceId: i.pieceId } : {}),
       mates,
       fixes: () => {
-        if (i.split) {
+        if (i.split && !hasFixes(i)) {
           const [p0, p1] = i.split
           return [{ name: 'Add a line here', does: `Split the piece along the green line.${others(mates.length + 1)}`, step: `Split piece ${i.number}`, apply: (ls) => withCopies(ls, [{ id: d.id(), p0, p1 }], d) }]
         }
-        const piece = i.kind === 'tiny' || i.kind === 'narrow' ? d.found.pieces.find((p) => p.id === i.pieceId) : undefined
-        const join = piece && mergeFix(piece, d)
-        return join ? [join] : []
+        if (!look || !hasFixes(i)) return []
+        const { ctx, ins } = look()
+        const found = isSliver(i) ? sliverFixes(ctx, ins, i.pieceId) : canStar(i) ? starFixes(ctx, ins, i) : [reliefFix(ctx, ins, i)]
+        return found.flatMap((f) => (f ? [tried(f)] : []))
       },
     }
   })

@@ -192,7 +192,7 @@ export const turned = (deg: number, at: Pt): Affine => {
   const r = (deg * Math.PI) / 180
   return [Math.cos(r), Math.sin(r), -Math.sin(r), Math.cos(r), at.x, at.y]
 }
-const undo = ([a, b, c, d, e, f]: Affine): Affine => [a, c, b, d, -(a * e + b * f), -(c * e + d * f)]
+export const undo = ([a, b, c, d, e, f]: Affine): Affine => [a, c, b, d, -(a * e + b * f), -(c * e + d * f)]
 
 /** The turn that makes something upright on a face of a 3D object, as it stands; 0 for a lid or a base. */
 export function faceUpright(o: Object3D, face: number): number {

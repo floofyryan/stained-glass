@@ -9,11 +9,14 @@ import { useLayoutPlan } from '../store/analysis'
 import { loadCut, saveCut, type CutNote } from '../store/persist'
 import { reviewIn } from '../store/problems'
 import { useStore } from '../store/store'
+import { BiggerSheetsDialog } from './BiggerSheetsDialog'
 import { InchInput } from './InchInput'
+import { LayoutProgress } from './LayoutProgress'
 import { Swatch } from './LibraryDialog'
 import { Modal } from './Modal'
 import { NextStep } from './NextStep'
 import { PieceLinks } from './PieceLinks'
+import { ShoppingDialog } from './ShoppingDialog'
 
 const SCALES = [
   { label: 'S', px: 26 },
@@ -95,7 +98,7 @@ function SheetCard({ lay, glass, px, trim, highlight, onPick }: { lay: SheetLayo
   )
 }
 
-function GlassGroup({ plan, lib, px, trim, highlight, onPick }: { plan: GlassPlan; lib: Map<string, GlassSheet>; px: number; trim: number; highlight: string | null; onPick: (id: string) => void }) {
+function GlassGroup({ plan, lib, px, trim, highlight, onPick, onBigger }: { plan: GlassPlan; lib: Map<string, GlassSheet>; px: number; trim: number; highlight: string | null; onPick: (id: string) => void; onBigger: () => void }) {
   const glass = lib.get(plan.family)
   const shown = plan.withExtra ?? plan.result
   const pieceCount = shown.sheets.reduce((t, s) => t + s.placements.length, 0) + shown.unplaced.length + shown.oversize.length
@@ -129,10 +132,27 @@ function GlassGroup({ plan, lib, px, trim, highlight, onPick }: { plan: GlassPla
       </div>
       {(shown.oversize.length > 0 || (!plan.withExtra && shown.unplaced.length > 0)) && (
         <div className="leftover">
-          {shown.oversize.length > 0 && <>Too big for any sheet: {shown.oversize.map((p) => `#${p.number}`).join(', ')}. Split them in Check. </>}
+          {shown.oversize.length > 0 && <>Too big for any sheet: {shown.oversize.map((p) => `#${p.number}`).join(', ')}. Split them in Check, or <button className="link" onClick={onBigger}>use bigger sheets…</button> </>}
           {!plan.withExtra && shown.unplaced.length > 0 && <>Not placed: {shown.unplaced.map((p) => `#${p.number}`).join(', ')}.</>}
         </div>
       )}
+    </section>
+  )
+}
+
+/** Holds a colour's place while its layout is being worked out. */
+function PendingGroup({ glass, pieces }: { glass?: GlassSheet; pieces: number }) {
+  return (
+    <section className="glass-group pending" aria-busy>
+      <header>
+        {glass && <Swatch glass={glass} size={28} />}
+        <div>
+          <strong>{glass?.name ?? 'Unknown glass'}</strong>
+          <div className="muted">
+            Fitting {pieces} piece{pieces === 1 ? '' : 's'}…
+          </div>
+        </div>
+      </header>
     </section>
   )
 }
@@ -156,6 +176,7 @@ export function LayoutMode() {
       on = false
     }
   }, [project.id])
+  const [dialog, setDialog] = useState<'bigger' | 'shopping' | null>(null)
   const L = project.layout
   const setLayout = (patch: Partial<typeof L>) => update((p) => ({ ...p, layout: { ...p.layout, ...patch } }))
   const lib = new Map((cut?.before ?? library).map((g) => [g.id, g]))
@@ -166,9 +187,13 @@ export function LayoutMode() {
   const totalReal = plan.plans.reduce((t, p) => t + (p.withExtra ?? p.result).sheets.filter((s) => !s.sheet.virtual).length, 0)
   const totalScraps = plan.plans.reduce((t, p) => t + (p.withExtra ?? p.result).sheets.filter((s) => !s.sheet.virtual).reduce((u, s) => u + s.scraps.length, 0), 0)
   const allPlaced = shortPlans.length === 0 && oversize.length === 0 && plan.unassigned.length === 0 && plan.missingGlass.length === 0
-  const sorted = [...plan.plans].sort((a, b) => (lib.get(a.family)?.name ?? '').localeCompare(lib.get(b.family)?.name ?? ''))
+  const groups: { family: string; plan?: GlassPlan; pieces: number }[] = [...plan.plans.map((p) => ({ family: p.family, plan: p, pieces: 0 })), ...plan.pending]
+  groups.sort((a, b) => (lib.get(a.family)?.name ?? '').localeCompare(lib.get(b.family)?.name ?? ''))
 
   const record = () => {
+    // only ever act on a finished plan of the design and glass as they are now
+    const now = useStore.getState()
+    if (!plan.ready || now.library !== library || now.project !== project) return
     const r = libraryAfterCut(library, plan.plans, L.minScrap)
     const note = { at: Date.now(), sheets: r.usedSheets }
     setLibrary(() => r.library)
@@ -188,7 +213,7 @@ export function LayoutMode() {
   return (
     <>
       <div className="layout-main">
-        {plan.plans.length === 0 && (
+        {groups.length === 0 && plan.ready && (
           <div className="placeholder">
             <p>Give the pieces some glass first, and this shows how to cut them from your sheets.</p>
             <button className="primary" onClick={() => set({ mode: 'glass' })}>
@@ -196,22 +221,27 @@ export function LayoutMode() {
             </button>
           </div>
         )}
-        {sorted.map((p) => (
-          <GlassGroup key={p.family} plan={p} lib={lib} px={px} trim={L.edgeTrim} highlight={sel} onPick={(id) => set({ selectedPiece: id })} />
-        ))}
+        {groups.map((p) =>
+          p.plan ? (
+            <GlassGroup key={p.family} plan={p.plan} lib={lib} px={px} trim={L.edgeTrim} highlight={sel} onPick={(id) => set({ selectedPiece: id })} onBigger={() => setDialog('bigger')} />
+          ) : (
+            <PendingGroup key={p.family} glass={lib.get(p.family)} pieces={p.pieces} />
+          ),
+        )}
       </div>
       <div className="side-panel">
         <section>
           <h3>Summary</h3>
+          <LayoutProgress plan={plan} />
           <div className="row">
             <span>Sheets to cut</span>
-            <strong className="right">{totalReal}</strong>
+            <strong className="right">{plan.ready ? totalReal : '…'}</strong>
           </div>
           <div className="row">
             <span>Usable scraps left</span>
-            <strong className="right">{totalScraps}</strong>
+            <strong className="right">{plan.ready ? totalScraps : '…'}</strong>
           </div>
-          {allPlaced ? (
+          {!plan.ready ? null : allPlaced ? (
             !cut && <div className="ok-note">{plan.plans.length ? 'Everything fits on the glass you have.' : 'Nothing to lay out yet.'}</div>
           ) : (
             <ul className="short-list">
@@ -232,7 +262,11 @@ export function LayoutMode() {
                   <span>
                     {oversize.length} piece{oversize.length === 1 ? ' is' : 's are'} bigger than any sheet of its glass.{' '}
                     <button className="link" onClick={() => reviewIn('check', (p) => p.kind === 'too-big')}>
-                      Show me
+                      Split in Check
+                    </button>{' '}
+                    or{' '}
+                    <button className="link" onClick={() => setDialog('bigger')}>
+                      use bigger sheets…
                     </button>
                   </span>
                 </li>
@@ -253,6 +287,9 @@ export function LayoutMode() {
               )}
             </ul>
           )}
+          <button className="wide list-btn" onClick={() => setDialog('shopping')} disabled={groups.length === 0}>
+            Shopping list…
+          </button>
           {cut ? (
             <div className="ok-note" role="status">
               <b>Cut recorded.</b> {cut.sheets} sheet{cut.sheets === 1 ? '' : 's'} came out of My glass and {cut.scraps} scrap{cut.scraps === 1 ? ' was' : 's were'} added.{' '}
@@ -262,7 +299,7 @@ export function LayoutMode() {
             </div>
           ) : (
             <>
-              <button className="wide" disabled={totalReal === 0} onClick={() => setConfirm(true)} title="Once you’ve cut the glass: takes these sheets out of My glass and adds the scraps">
+              <button className="wide" disabled={!plan.ready || totalReal === 0} onClick={() => setConfirm(true)} title="Once you’ve cut the glass: takes these sheets out of My glass and adds the scraps">
                 I’ve cut this glass…
               </button>
               {last ? (
@@ -309,7 +346,15 @@ export function LayoutMode() {
         </section>
         <NextStep mode="layout" />
       </div>
-      {confirm && (
+      {dialog === 'bigger' && <BiggerSheetsDialog onClose={() => setDialog(null)} />}
+      {dialog === 'shopping' && <ShoppingDialog onClose={() => setDialog(null)} />}
+      {confirm && !plan.ready && (
+        <Modal title="Record this cut?" onClose={() => setConfirm(false)}>
+          <p>The design or your glass has changed, so the layout is being worked out again.</p>
+          <LayoutProgress plan={plan} />
+        </Modal>
+      )}
+      {confirm && plan.ready && (
         <Modal title="Record this cut?" onClose={() => setConfirm(false)}>
           <p>
             This takes the {totalReal} sheet{totalReal === 1 ? '' : 's'} shown here out of your glass library and adds {totalScraps} scrap{totalScraps === 1 ? '' : 's'} at least{' '}

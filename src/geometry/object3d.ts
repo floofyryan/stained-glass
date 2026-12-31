@@ -5,7 +5,7 @@
  * faces and the rest of the app (pieces, glass, checks, sheets, print) works as is.
  */
 import type { LeadLine, Object3D, ObjectFace, ObjectParams, PanelShape, Pt, V3 } from '../model/types'
-import { pointInPolygon, polygonsOverlap } from './polygon'
+import { convexHull, pointInPolygon, polygonsOverlap } from './polygon'
 import { applyAffine, clipLinesToPanel, dedupeLines, symmetricCopies, type Affine, type Symmetry } from './shapes'
 import type { Panel } from './outline'
 import { flattenLine } from './bezier'
@@ -140,7 +140,7 @@ export function faceNormal(ps: V3[]): V3 {
 
 /** faces, the tree to unfold them along, and other trees worth trying (custom shapes) */
 /** blocked: pairs of faces ("i-j", smaller first) that must never be joined in the layout (seams the user marked). */
-type Solid = { faces: { name: string; xyz: V3[] }[]; parent: number[]; alts?: number[][]; rows?: number[]; blocked?: Set<string> }
+type Solid = { faces: { name: string; id?: string; xyz: V3[] }[]; parent: number[]; alts?: number[][]; rows?: number[]; blocked?: Set<string> }
 
 /** A ring of n points round the y axis at height y; the first side faces the viewer (+z). */
 function ring(n: number, sideWidth: number, y: number): V3[] {
@@ -329,13 +329,44 @@ function customSolid(p: ObjectParams): Solid {
   return { faces, parent, alts: [hang], rows: rowsPref }
 }
 
+const area2 = (f: Pt[]) => f.reduce((s, a, i) => s + a.x * f[(i + 1) % f.length].y - f[(i + 1) % f.length].x * a.y, 0)
+/** A direction as it runs in a face's own plane: a tiny edge can tilt out of it, which would lay the whole face out too narrow. */
+const within = (d: V3, n: V3): V3 => {
+  const k = vdot(d, n)
+  return vnorm(vsub(d, [n[0] * k, n[1] * k, n[2] * k]))
+}
+
+/** A face drawn in a hair, so faces side by side don't count as overlapping. */
+function shrink(f: Pt[]): Pt[] {
+  const s = Math.sign(area2(f)) || 1
+  const n = f.length
+  const turn = (i: number) => {
+    const a = f[(i + n - 1) % n], b = f[i], c = f[(i + 1) % n]
+    return ((b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x)) * s
+  }
+  if (f.every((_, i) => turn(i) > -1e-9)) {
+    const c = f.reduce((a, q) => P(a.x + q.x / n, a.y + q.y / n), P(0, 0))
+    return f.map((q) => P(c.x + (q.x - c.x) * 0.995, c.y + (q.y - c.y) * 0.995))
+  }
+  // a face with a notch has no middle to shrink to: every edge moves in instead
+  const inward = (a: Pt, b: Pt) => {
+    const l = Math.hypot(b.x - a.x, b.y - a.y) || 1
+    return P((-(b.y - a.y) / l) * s, ((b.x - a.x) / l) * s)
+  }
+  return f.map((q, i) => {
+    const u = inward(f[(i + n - 1) % n], q), v = inward(q, f[(i + 1) % n])
+    const k = 0.002 / Math.max(0.2, 1 + u.x * v.x + u.y * v.y)
+    return P(q.x + (u.x + v.x) * k, q.y + (u.y + v.y) * k)
+  })
+}
+
 /**
  * Lay faces flat one at a time, each turned out about an edge it shares with a
  * face already placed, trying its preferred neighbour first and then any other,
  * and keeping the first place where it overlaps nothing. Faces that fit nowhere
  * go to their preferred neighbour (and the net is reported as overlapping).
  */
-function unfoldGreedy(s: Solid, prefer: number[] = s.parent, strict = false): { net: Pt[][]; parts: number } {
+function unfoldGreedy(s: Solid, prefer: number[] = s.parent, strict = false, apart = false): { net: Pt[][]; parts: number } {
   s = { ...s, parent: prefer }
   // which separate part of the layout each face is in
   const part: number[] = s.faces.map(() => -1)
@@ -355,62 +386,76 @@ function unfoldGreedy(s: Solid, prefer: number[] = s.parent, strict = false): { 
   for (const o of edgeOwners.values()) for (const a of o) for (const b of o) if (a !== b && !s.blocked?.has(a < b ? `${a}-${b}` : `${b}-${a}`)) neighbours[a].add(b)
   const net: (Pt[] | null)[] = s.faces.map(() => null)
   const boxes: ({ x0: number; y0: number; x1: number; y1: number } | null)[] = s.faces.map(() => null)
+  const small: (Pt[] | null)[] = s.faces.map(() => null)
   const box = (f: Pt[]) => ({ x0: Math.min(...f.map((q) => q.x)), y0: Math.min(...f.map((q) => q.y)), x1: Math.max(...f.map((q) => q.x)), y1: Math.max(...f.map((q) => q.y)) })
   const fits = (f: Pt[], inPart: number) => {
-    const sf = shrunk(f)
+    const sf = shrink(f)
     const b = box(sf)
     for (let j = 0; j < N; j++) {
       if (part[j] !== inPart) continue
       const o = net[j]
       const ob = boxes[j]
       if (!o || !ob || ob.x1 < b.x0 || ob.x0 > b.x1 || ob.y1 < b.y0 || ob.y0 > b.y1) continue
-      if (polygonsOverlap(sf, shrunk(o))) return false
+      if (polygonsOverlap(sf, small[j]!)) return false
     }
     return true
   }
   const placeAbout = (i: number, par: number): Pt[] | null => {
-    const pk = keys[par]
+    const pk = keys[par], ck = keys[i]
     const cf = s.faces[i].xyz
-    const shared = cf.map((q, j) => ({ j, k: pk.indexOf(key(q)) })).filter((x) => x.k >= 0)
-    if (shared.length < 2) return null
-    const [u, w] = shared
-    const U = cf[u.j]
-    const W = cf[w.j]
-    const pu = net[par]![u.k]
-    const pw = net[par]![w.k]
-    const e3 = vnorm(vsub(W, U))
-    const ex = { x: pw.x - pu.x, y: pw.y - pu.y }
-    const el = Math.hypot(ex.x, ex.y)
-    const e2 = P(ex.x / el, ex.y / el)
-    const pf = net[par]!
-    const pc = pf.reduce((a, q) => P(a.x + q.x / pf.length, a.y + q.y / pf.length), P(0, 0))
-    let n2 = P(-e2.y, e2.x)
-    if ((pc.x - pu.x) * n2.x + (pc.y - pu.y) * n2.y > 0) n2 = P(-n2.x, -n2.y)
-    // a face that isn't perfectly flat comes out a hair different in size from one side to the other:
-    // corners it shares with its neighbour are one point all the same, or the outline would come apart
-    const joined = new Map(shared.map((x) => [x.j, net[par]![x.k]]))
+    // the edge they share, and which way the neighbour runs along it
+    // (the longest, if there are several: a tiny one says little about direction)
+    let at = -1, k0 = -1, k1 = -1, long = 0
+    for (let j = 0; j < ck.length; j++) {
+      const a = ck[j], b = ck[(j + 1) % ck.length]
+      const k = pk.findIndex((x, q) => (x === b && pk[(q + 1) % pk.length] === a) || (x === a && pk[(q + 1) % pk.length] === b))
+      const l = vlen(vsub(cf[(j + 1) % cf.length], cf[j]))
+      if (k < 0 || l <= long * (1 + 1e-6)) continue
+      at = j
+      long = l
+      const n = (k + 1) % pk.length
+      ;[k0, k1] = pk[k] === a ? [k, n] : [n, k]
+    }
+    if (at < 0) return null
+    const U = cf[at], W = cf[(at + 1) % cf.length]
+    const pu = net[par]![k0], pw = net[par]![k1]
+    const e3 = within(vsub(W, U), faceNormal(cf))
+    const l = Math.hypot(pw.x - pu.x, pw.y - pu.y)
+    const e2 = P((pw.x - pu.x) / l, (pw.y - pu.y) / l)
+    // which side is out follows from how the neighbour is wound, so L-shaped and notched faces keep their shape
+    const n3 = vcross(e3, faceNormal(cf))
+    const turn = area2(net[par]!) > 0 ? 1 : -1
+    const with_ = (k0 + 1) % pk.length === k1
+    const out = with_ ? turn : -turn
+    const n2 = P(e2.y * out, -e2.x * out)
+    // the face lies on its own edge's inner side, away from the neighbour
     return cf.map((q, j) => {
-      if (j === u.j) return pu
-      if (j === w.j) return pw
       const d = vsub(q, U)
-      const along = vdot(d, e3)
-      const h = vlen(vsub(d, vscale(e3, along)))
-      const at = P(pu.x + e2.x * along + n2.x * h, pu.y + e2.y * along + n2.y * h)
-      const to = joined.get(j)
-      return to && Math.hypot(to.x - at.x, to.y - at.y) < 1 / 32 ? to : at
+      const along = vdot(d, e3), h = -vdot(d, n3)
+      const p = P(pu.x + e2.x * along + n2.x * h, pu.y + e2.y * along + n2.y * h)
+      // a face that isn't perfectly flat comes out a hair different in size from one side to the other:
+      // corners it shares with its neighbour are one point all the same, or the outline would come apart
+      const k = pk.indexOf(ck[j])
+      const to = k < 0 ? null : net[par]![k]
+      return to && Math.hypot(to.x - p.x, to.y - p.y) < 1 / 32 ? to : p
     })
   }
   const put = (i: number, f: Pt[], inPart: number) => {
     net[i] = f
     part[i] = inPart
-    boxes[i] = box(shrunk(f))
+    small[i] = shrink(f)
+    boxes[i] = box(small[i]!)
   }
   const putRoot = (i: number) => {
     const ps = s.faces[i].xyz
     const o = ps[0]
-    const ex = vnorm(vsub(ps[1], o))
+    const ex = within(vsub(ps[1], o), faceNormal(ps))
     const ey = vcross(ex, faceNormal(ps))
     put(i, ps.map((q) => P(vdot(vsub(q, o), ex), vdot(vsub(q, o), ey))), parts++)
+  }
+  if (apart) {
+    s.faces.forEach((_, i) => putRoot(i))
+    return { net: packParts(net as Pt[][], part, parts), parts }
   }
   // root: the preferred root nearest the middle of the list
   const roots = s.parent.map((p, i) => (p < 0 ? i : -1)).filter((i) => i >= 0)
@@ -605,13 +650,16 @@ function unfold(s: Solid): Pt[][] {
  * across a marked seam; a second tree spreads out breadth first.
  */
 function meshSolid(m: Mesh): Solid {
-  const seen = new Map<string, number>()
+  const taken = new Set<string>()
+  const parts = [...new Set(m.faces.map((f) => f.body))]
   const faces = m.faces.map((f) => {
-    let name = faceLabel(f)
-    const k = seen.get(name) ?? 0
-    seen.set(name, k + 1)
-    if (k) name = `${name} (${f.id})`
-    return { name, xyz: f.loop.map((i) => m.verts[i]) }
+    // names are printed: a second part's "Side 1" says which part it's on
+    const label = faceLabel(f), part = parts.indexOf(f.body)
+    const base = part > 0 && taken.has(label) ? `Part ${part + 1} ${label}` : label
+    let name = base
+    for (let k = 2; taken.has(name); k++) name = `${base} (${k})`
+    taken.add(name)
+    return { name, id: f.id, xyz: f.loop.map((i) => m.verts[i]) }
   })
   const seams = new Set(m.seams ?? [])
   const blocked = new Set<string>()
@@ -648,8 +696,9 @@ function meshSolid(m: Mesh): Solid {
       parent[root] = -1
       const frontier: { from: number; to: number; w: number }[] = adj[root].map((e) => ({ from: root, to: e.to, w: e.w }))
       while (frontier.length) {
-        frontier.sort((x, y) => y.w - x.w)
-        const e = frontier.shift()!
+        let top = 0
+        for (let i = 1; i < frontier.length; i++) if (frontier[i].w > frontier[top].w) top = i
+        const e = frontier.splice(top, 1)[0]
         if (parent[e.to] !== -2) continue
         parent[e.to] = e.from
         for (const n of adj[e.to]) if (parent[n.to] === -2) frontier.push({ from: e.to, to: n.to, w: n.w })
@@ -677,10 +726,17 @@ function meshSolid(m: Mesh): Solid {
 
 /** Turn the net to its smallest box, then move it to the origin. */
 function tidy(net: Pt[][], margin: number): { net: Pt[][]; width: number; height: number } {
-  const all = net.flat()
+  // only the outermost corners set the box, and a direction need only be tried once
+  const all = convexHull(net.flat())
   let best = { a: 0, area: Infinity }
   const angles = new Set<number>([0])
-  for (const f of net) for (let i = 0; i < f.length; i++) angles.add(Math.atan2(f[(i + 1) % f.length].y - f[i].y, f[(i + 1) % f.length].x - f[i].x))
+  const tried = new Set<number>()
+  for (const f of net)
+    for (let i = 0; i < f.length; i++) {
+      const a = Math.atan2(f[(i + 1) % f.length].y - f[i].y, f[(i + 1) % f.length].x - f[i].x)
+      const k = Math.round((((a % (Math.PI / 2)) + Math.PI / 2) % (Math.PI / 2)) * 1e7)
+      if (!tried.has(k)) tried.add(k), angles.add(a)
+    }
   for (const a of angles) {
     const c = Math.cos(-a)
     const s = Math.sin(-a)
@@ -706,14 +762,8 @@ export type BuiltObject = { shape: PanelShape; width: number; height: number; ov
 
 /** The faces that lie on top of each other when an object is laid flat, by their place in the list. */
 export function overlappingFaces(o: Object3D): number[] {
-  const net = o.faces.map((f) => shrunk(f.net))
+  const net = o.faces.map((f) => shrink(f.net))
   return net.flatMap((a, i) => (net.some((b, j) => j !== i && polygonsOverlap(a, b)) ? [i] : []))
-}
-
-/** A little smaller, so faces that only touch don't count as overlapping. */
-function shrunk(f: Pt[]): Pt[] {
-  const c = f.reduce((a, q) => P(a.x + q.x / f.length, a.y + q.y / f.length), P(0, 0))
-  return f.map((q) => P(c.x + (q.x - c.x) * 0.995, c.y + (q.y - c.y) * 0.995))
 }
 
 function tidyNoTurn(net: Pt[][]): { net: Pt[][]; width: number; height: number } {
@@ -725,15 +775,35 @@ function tidyNoTurn(net: Pt[][]): { net: Pt[][]; width: number; height: number }
   return { net: net.map((f) => f.map((q) => P(r(q.x - mx), r(q.y - my)))), width: r(Math.max(...xs) - mx), height: r(Math.max(...ys) - my) }
 }
 
+const built = new WeakMap<ObjectParams, BuiltObject>()
+
 /** Build an object's panel: the net outline, its fold lines and the 3D faces. */
 export function buildObject(p: ObjectParams): BuiltObject {
+  let b = built.get(p)
+  if (!b) built.set(p, (b = layOut(p)))
+  return b
+}
+
+function layOut(p: ObjectParams): BuiltObject {
   if (p.kind === 'mesh') {
-    if (!p.mesh || !p.mesh.faces.length) throw new Error('The model has no faces.')
-    const solid = meshSolid(evalModifiers(p.mesh, p.modifiers))
+    if (!p.mesh) throw new Error('The model has no faces.')
+    // an empty floor, or only drawings so far: a blank sheet until there is something to unfold
+    if (!p.mesh.faces.length) return { shape: { kind: 'rect', object: { params: p, faces: [] } }, width: 12, height: 12, overlaps: false, parts: 0 }
+    const full = evalModifiers(p.mesh, p.modifiers)
+    // open faces close the solid but aren't glass
+    const glass = full.faces.some((f) => f.open) ? { ...full, faces: full.faces.filter((f) => !f.open) } : full
+    if (!glass.faces.length) throw new Error('Every face is open: there is no glass left to make.')
+    const solid = meshSolid(glass)
     const tries = [solid.parent, ...(solid.alts ?? [])].map((pref) => {
       const u = unfoldGreedy(solid, pref, false)
       return { ...buildFrom(p, solid, u.net, u.parts > 1), parts: u.parts }
     })
+    // whatever the shape, every piece laid out on its own always works
+    if (tries.every((t) => t.overlaps)) {
+      const u = unfoldGreedy(solid, solid.parent, false, true)
+      const b = buildFrom(p, solid, u.net, true)
+      tries.push({ ...b, overlaps: false, parts: u.parts })
+    }
     const score = (t: (typeof tries)[0]) => (t.overlaps ? 1e9 : 0) + (t.parts === 1 ? 0 : 1e5 * t.parts) + t.width * t.height
     tries.sort((a, b) => score(a) - score(b))
     return tries[0]
@@ -761,7 +831,7 @@ export function buildObject(p: ObjectParams): BuiltObject {
 function buildFrom(p: ObjectParams, solid: Solid, flat: Pt[][], packed = false): Omit<BuiltObject, 'parts'> {
   // a packed layout is already arranged; only move it to the origin
   const { net, width, height } = packed ? tidyNoTurn(flat) : tidy(flat, 0)
-  const faces: ObjectFace[] = solid.faces.map((f, i) => ({ name: f.name, xyz: f.xyz, net: net[i] }))
+  const faces: ObjectFace[] = solid.faces.map((f, i) => ({ name: f.name, xyz: f.xyz, net: net[i], ...(f.id ? { id: f.id } : {}) }))
   // edges used by two faces are folds; the rest make the outline
   const ek = (a: Pt, b: Pt) => {
     const ka = `${a.x.toFixed(5)},${a.y.toFixed(5)}`
@@ -782,26 +852,46 @@ function buildFrom(p: ObjectParams, solid: Solid, flat: Pt[][], packed = false):
   const boundary = [...count.values()].filter((e) => e.n === 1)
   // chain the boundary edges into loops (one per separate part)
   const path: { p0: Pt; p1: Pt }[] = []
-  const left = [...boundary]
+  const ends = new Map<string, number[]>()
+  const pk = (a: Pt) => `${Math.round(a.x * 1e4)},${Math.round(a.y * 1e4)}`
+  boundary.forEach((e, i) => [e.a, e.b].forEach((q) => ends.set(pk(q), [...(ends.get(pk(q)) ?? []), i])))
+  const taken = boundary.map(() => false)
   const same = (a: Pt, b: Pt) => Math.abs(a.x - b.x) < 1e-6 && Math.abs(a.y - b.y) < 1e-6
   let broken = false
-  while (left.length) {
-    const first = left.shift()!
+  for (let s = 0; s < boundary.length; s++) {
+    if (taken[s]) continue
+    taken[s] = true
+    const first = boundary[s]
     const loop = [{ p0: first.a, p1: first.b }]
     while (!same(loop[loop.length - 1].p1, loop[0].p0)) {
       const end = loop[loop.length - 1].p1
-      const i = left.findIndex((e) => same(e.a, end) || same(e.b, end))
+      // corners that round to neighbouring cells still meet
+      let i = -1
+      for (let dx = -1; dx <= 1 && i < 0; dx++)
+        for (let dy = -1; dy <= 1 && i < 0; dy++)
+          i = (ends.get(`${Math.round(end.x * 1e4) + dx},${Math.round(end.y * 1e4) + dy}`) ?? []).find((k) => !taken[k] && (same(boundary[k].a, end) || same(boundary[k].b, end))) ?? -1
       if (i < 0) {
         broken = true
         break
       }
-      const cur = left.splice(i, 1)[0]
+      taken[i] = true
+      const cur = boundary[i]
       loop.push(same(cur.a, end) ? { p0: cur.a, p1: cur.b } : { p0: cur.b, p1: cur.a })
     }
     path.push(...loop)
   }
   let overlaps = broken
-  for (let i = 0; i < net.length && !overlaps; i++) for (let j = i + 1; j < net.length; j++) if (polygonsOverlap(shrunk(net[i]), shrunk(net[j]))) overlaps = true
+  const small = net.map(shrink)
+  const bx = small.map((f) => ({ x0: Math.min(...f.map((q) => q.x)), y0: Math.min(...f.map((q) => q.y)), x1: Math.max(...f.map((q) => q.x)), y1: Math.max(...f.map((q) => q.y)) }))
+  const byX = net.map((_, i) => i).sort((a, b) => bx[a].x0 - bx[b].x0)
+  for (let a = 0; a < byX.length && !overlaps; a++)
+    for (let b = a + 1; b < byX.length; b++) {
+      const [i, j] = [byX[a], byX[b]]
+      if (bx[j].x0 > bx[i].x1) break
+      if (bx[j].y0 > bx[i].y1 || bx[j].y1 < bx[i].y0 || !polygonsOverlap(small[i], small[j])) continue
+      overlaps = true
+      break
+    }
   const object: Object3D = { params: p, faces }
   return { shape: { kind: 'custom', path, folds, object }, width, height, overlaps }
 }
@@ -843,11 +933,6 @@ export function basisIdx(net: Pt[]): [number, number, number] {
   return [0, j, k]
 }
 
-const affineFaces = (f: { net: Pt[] }, g: { net: Pt[] }) => {
-  const [i, j, k] = basisIdx(f.net)
-  return affineFrom3(f.net[i], f.net[j], f.net[k], g.net[i], g.net[j], g.net[k])
-}
-
 export function faceAt(o: Object3D, q: Pt): number {
   return o.faces.findIndex((f) => pointInPolygon(q, f.net))
 }
@@ -878,7 +963,7 @@ export function matchingFaceMaps(o: Object3D, from: number): { face: number; m: 
 
 const dist2 = (a: Pt, b: Pt) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2
 
-function affineFrom3(a: Pt, b: Pt, c: Pt, A: Pt, B: Pt, C: Pt): Affine {
+export function affineFrom3(a: Pt, b: Pt, c: Pt, A: Pt, B: Pt, C: Pt): Affine {
   // solve [A B C] = M [a b c] for the 2x3 matrix M
   const det = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y)
   const i00 = (c.y - a.y) / det
@@ -892,13 +977,15 @@ function affineFrom3(a: Pt, b: Pt, c: Pt, A: Pt, B: Pt, C: Pt): Affine {
   return [ma, mb, mc, md, A.x - ma * a.x - mc * a.y, A.y - mb * a.x - md * a.y]
 }
 
-function facePanel(f: ObjectFace, id: IdFn): Panel {
+export function facePanel(f: ObjectFace, id: IdFn): Panel {
   const lines: LeadLine[] = f.net.map((q, i) => ({ id: id(), p0: q, p1: f.net[(i + 1) % f.net.length] }))
   return { width: 0, height: 0, shape: { kind: 'rect' }, rect: false, lines, poly: f.net, polys: [f.net], folds: [] }
 }
 
-const mapLine = (l: LeadLine, m: Affine, id: string): LeadLine => ({
+export const mapLine = (l: LeadLine, m: Affine, id: string, face = 0): LeadLine => ({
   id,
+  // a copy on another face is a shape of its own
+  ...(l.part ? { part: { ...l.part, of: `${l.part.of}~${face}` } } : {}),
   p0: applyAffine(m, l.p0),
   p1: applyAffine(m, l.p1),
   ...(l.c1 ? { c1: applyAffine(m, l.c1), c2: applyAffine(m, l.c2!) } : {}),
@@ -913,7 +1000,7 @@ export function faceCopies(lines: LeadLine[], o: Object3D, existing: LeadLine[],
     const q = mid.length === 2 ? P((l.p0.x + l.p1.x) / 2, (l.p0.y + l.p1.y) / 2) : at
     const from = faceAt(o, q)
     if (from < 0) continue
-    for (const { face, m } of matchingFaceMaps(o, from)) out.push(...clipLinesToPanel([mapLine(l, m, id())], facePanel(o.faces[face], id), 'inside', id))
+    for (const { face, m } of matchingFaceMaps(o, from)) out.push(...clipLinesToPanel([mapLine(l, m, id(), face)], facePanel(o.faces[face], id), 'inside', id))
   }
   return dedupeLines(out, [...existing, ...lines])
 }
@@ -941,76 +1028,10 @@ export function copyFaceDesign<A extends { seed: Pt; id: string }>(lines: LeadLi
   const keep = lines.filter((l) => !targetSet.has(lineFace(l)))
   const src = lines.filter((l) => lineFace(l) === from)
   const added: LeadLine[] = []
-  for (const { face, m } of targets) added.push(...clipLinesToPanel(src.map((l) => mapLine(l, m, id())), facePanel(o.faces[face], id), 'inside', id))
+  for (const { face, m } of targets) added.push(...clipLinesToPanel(src.map((l) => mapLine(l, m, id(), face)), facePanel(o.faces[face], id), 'inside', id))
   const keptSeeds = assignments.filter((a) => !targets.some((t) => inFace(t.face, a.seed)))
   const newSeeds = assignments.filter((a) => inFace(from, a.seed)).flatMap((a) => targets.map(({ m }) => ({ ...a, id: `as_${id()}`, seed: applyAffine(m, a.seed) })))
   return { lines: [...keep, ...dedupeLines(added, keep)], assignments: [...keptSeeds, ...newSeeds] }
-}
-
-/**
- * Carry a design from one version of an object to a resized one: each face's
- * lines and glass are stretched onto the face of the same name, if it has the
- * same number of corners, and clipped to it. Other faces start empty.
- */
-export function carryFaceDesign<P extends { lines: LeadLine[]; assignments: { seed: Pt }[] }>(from: P, to: P, old: Object3D, nu: Object3D, id: IdFn = () => Math.random().toString(36).slice(2)): P {
-  const mid = (l: LeadLine) => P((l.p0.x + l.p1.x) / 2 + (l.c1 ? (l.c1.x + l.c2!.x - l.p0.x - l.p1.x) * 0.375 : 0), (l.p0.y + l.p1.y) / 2 + (l.c1 ? (l.c1.y + l.c2!.y - l.p0.y - l.p1.y) * 0.375 : 0))
-  const lines: LeadLine[] = []
-  const assignments: P['assignments'] = []
-  old.faces.forEach((f, i) => {
-    const g = nu.faces.find((x) => x.name === f.name && x.net.length === f.net.length)
-    if (!g) return
-    const m = affineFaces(f, g)
-    const mine = from.lines.filter((l) => faceAt(old, mid(l)) === i)
-    if (mine.length) lines.push(...clipLinesToPanel(mine.map((l) => mapLine(l, m, id())), facePanel(g, id), 'inside', id))
-    for (const a of from.assignments) {
-      if (!pointInPolygon(a.seed, f.net)) continue
-      const s = applyAffine(m, a.seed)
-      if (pointInPolygon(s, g.net)) assignments.push({ ...a, seed: s })
-    }
-  })
-  return { ...to, lines: dedupeLines(lines, []), assignments }
-}
-
-/**
- * Maps from one version of an object's net to a resized one, face by face (by
- * name): a point or a line is carried by its face's mapping. Null when it isn't
- * on a face that still exists.
- */
-export function faceRemap(old: Object3D, nu: Object3D) {
-  const maps = old.faces.map((f) => {
-    const g = nu.faces.find((x) => x.name === f.name && x.net.length === f.net.length)
-    return g ? affineFaces(f, g) : null
-  })
-  // a point on a fold belongs to either face; nearest face centre decides when no face contains it
-  const faceOf = (q: Pt) => {
-    const i = faceAt(old, q)
-    if (i >= 0) return i
-    let best = -1
-    let bd = 1e-3
-    old.faces.forEach((f, k) => {
-      for (let j = 0; j < f.net.length; j++) {
-        const a = f.net[j]
-        const b = f.net[(j + 1) % f.net.length]
-        const t = Math.max(0, Math.min(1, ((q.x - a.x) * (b.x - a.x) + (q.y - a.y) * (b.y - a.y)) / ((b.x - a.x) ** 2 + (b.y - a.y) ** 2 || 1)))
-        const d = Math.hypot(a.x + t * (b.x - a.x) - q.x, a.y + t * (b.y - a.y) - q.y)
-        if (d < bd) {
-          bd = d
-          best = k
-        }
-      }
-    })
-    return best
-  }
-  const point = (q: Pt): Pt | null => {
-    const i = faceOf(q)
-    return i >= 0 && maps[i] ? applyAffine(maps[i]!, q) : null
-  }
-  const line = (l: LeadLine): LeadLine | null => {
-    const mid = P((l.p0.x + l.p1.x) / 2 + (l.c1 ? (l.c1.x + l.c2!.x - l.p0.x - l.p1.x) * 0.375 : 0), (l.p0.y + l.p1.y) / 2 + (l.c1 ? (l.c1.y + l.c2!.y - l.p0.y - l.p1.y) * 0.375 : 0))
-    const i = faceOf(mid)
-    return i >= 0 && maps[i] ? mapLine(l, maps[i]!, l.id) : null
-  }
-  return { point, line }
 }
 
 export type ProfileKind = 'drum' | 'empire' | 'bell' | 'dome' | 'tulip' | 'flare' | 'onion'

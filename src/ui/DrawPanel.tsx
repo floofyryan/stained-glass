@@ -1,6 +1,7 @@
+import { moveStructure } from '../geometry/structure'
 import { insidePanel, nearestOnEdge, loopFromLines, outlineLines, outlinePath, panelOf, shapeParams, SHAPE_LABELS } from '../geometry/outline'
 import type { PanelShape } from '../model/types'
-import { flattenLine, isCurve, lineLength, splitLine, toggleCurve } from '../geometry/bezier'
+import { flattenLine, isCurve, lineLength } from '../geometry/bezier'
 import { eachCopper, mapCopper, onGlass } from '../geometry/copper'
 import { shiftFittings } from '../geometry/fittings'
 import type { LeadLine } from '../model/types'
@@ -8,6 +9,8 @@ import { fmtIn } from '../model/units'
 import { TextOptions } from './TextOptions'
 import { usePieces } from '../store/analysis'
 import { newLineId, useStore } from '../store/store'
+import { isMotif } from '../geometry/motifs'
+import { MotifControls, ShapePicker } from './MotifControls'
 import { InchInput, justCorrected } from './InchInput'
 import { touch } from './keys'
 import { NumInput } from './NumInput'
@@ -20,17 +23,74 @@ import { applyBorder, applyObject, applyShape, copperPatch, fittingPatch, refitA
 import { useMemo, useState } from 'react'
 import { takeFiles } from './dropIn'
 import { OpenLead } from './OpenLead'
+import { ArrangeSection } from './ArrangeSection'
+import { FillOptions } from './FillOptions'
+import { BoughtSection, StarterShapes } from './PlaceSections'
+import { PaintOptions } from './PaintOptions'
+import { MyShapes } from './MyShapes'
+import { LineSize, ParallelSection } from './PreciseSection'
+import { cornerCount, roundSelection } from '../store/fill'
+import { deleteChosen, useFace } from '../store/faces'
+import { deleteMatching, disconnectOffer, disconnectSelection, setLocked, toggleLock, unlocked, splitMatching, toggleCurveMatching } from '../store/joints'
 
 /** Nothing drawn yet: the panel's size, symmetry and pictures are what you want first. */
 const useFresh = () => useStore((s) => s.project.lines.length === 0 && !(s.project.traces ?? []).length)
+
+/** What Disconnect would do to the selection, if anything. */
+function useApart() {
+  const project = useStore((s) => s.project)
+  const selection = useStore((s) => s.selection)
+  return useMemo(() => disconnectOffer(project, unlocked(selection)), [project, selection])
+}
+
+function LockSection() {
+  const lines = useStore((s) => s.project.lines)
+  const locked = useStore((s) => s.project.locked)
+  const selection = useStore((s) => s.selection)
+  const held = lines.filter((l) => locked?.includes(l.id)).map((l) => l.id)
+  if (!selection.length && !held.length) return null
+  const mine = selection.filter((id) => held.includes(id)).length
+  return (
+    <section>
+      <div className="row small">
+        {selection.length > 0 && (
+          <button onClick={toggleLock} title="K">
+            {mine === selection.length ? 'Unlock' : 'Lock'}
+          </button>
+        )}
+        {held.length > 0 && mine < held.length && <button onClick={() => setLocked(held, false)}>Unlock all {held.length}</button>}
+      </div>
+      <p className="hint">{mine === selection.length && mine ? 'Locked: these can’t be moved, changed or deleted by hand.' : held.length ? `${held.length} line${held.length === 1 ? ' is' : 's are'} locked. Lines joined to them bend round them instead of pulling them along.` : 'Lock finished parts so they can’t be moved by accident.'}</p>
+    </section>
+  )
+}
+
+/** Two lines that meet at a corner, or a whole shape: swap its corners for curves. */
+function RoundSection() {
+  const project = useStore((s) => s.project)
+  const selection = useStore((s) => s.selection)
+  const n = useMemo(() => cornerCount(project, selection), [project, selection])
+  const [radius, setRadius] = useState(0.5)
+  if (!n) return null
+  return (
+    <section>
+      <div className="row">
+        <button onClick={() => roundSelection(radius)}>{n === 1 ? 'Round this corner' : `Round ${n} corners`}</button>
+        <InchInput value={radius} min={0.05} max={24} onChange={setRadius} title="Radius of the curve" />
+      </div>
+      <p className="hint">Bigger is rounder. Where the lines are short the curve is made to fit.</p>
+    </section>
+  )
+}
 
 export function DrawPanel() {
   const fresh = useFresh()
   const project = useStore((s) => s.project)
   const selection = useStore((s) => s.selection)
-  const { update, set, deleteLines } = useStore.getState()
+  const { update } = useStore.getState()
   const [scaleTo, setScaleTo] = useState<number | null>(null)
   const { pieces } = usePieces()
+  const face = useFace()
   const tool = useStore((s) => s.tool)
   const symmetry = useStore((s) => s.symmetry)
 
@@ -82,39 +142,44 @@ export function DrawPanel() {
         ...copperPatch(p, (cu) => mapCopper(cu, f)),
         ...fittingPatch(p, (fs) => shiftFittings(fs, f)),
         ...(p.traces ? { traces: p.traces.map((t) => ({ ...t, x: t.x * sx, y: t.y * sy, width: t.width * sx })) } : {}),
+        ...moveStructure(p, f),
       }
     }, { label: 'Scaled the design', kind: 'settings' })
   }
 
-  const sel = project.lines.filter((l) => selection.includes(l.id))
+  const sel = useMemo(() => project.lines.filter((l) => selection.includes(l.id)), [project.lines, selection])
   const one = sel.length === 1 ? sel[0] : null
 
-  const bend = (l: LeadLine) => {
-    update((p) => ({
-      ...p,
-      lines: p.lines.map((x) => (x.id === l.id ? toggleCurve(x) : x)),
-    }))
-  }
-
-  const split = (l: LeadLine) => {
-    const [a, b] = splitLine(l, 0.5, newLineId(), newLineId())
-    update((p) => ({
-      ...p,
-      lines: p.lines.flatMap((x) => (x.id === l.id ? [a, b] : [x])),
-    }))
-    set({ selection: [a.id, b.id] })
-  }
+  const apart = useApart()
 
   return (
     <div className="side-panel">
-      {one && (
+      {tool === 'shape' && <ShapeOptions />}
+      {tool === 'shape' && <StarterShapes />}
+      {tool === 'shape' && <MyShapes />}
+      {tool === 'shape' && <MotifSection />}
+      {tool === 'shape' && <BoughtSection />}
+      {tool === 'paint' && <PaintOptions />}
+      {tool === 'fill' && <FillOptions />}
+      {face && (
+        <section>
+          <h3>Piece {face.number} selected</h3>
+          <div className="row small">
+            <button className="danger" onClick={deleteChosen}>
+              Delete piece
+            </button>
+          </div>
+          <p className="hint">Its space goes to the background, or to the piece it shares most edge with, so no lead is left open.</p>
+        </section>
+      )}
+      {one && !face && (
         <section>
           <h3>Selected {isCurve(one) ? 'curve' : 'line'}</h3>
-          <p className="stat">Length {fmtIn(lineLength(one))}</p>
+          {isCurve(one) ? <p className="stat">Length {fmtIn(lineLength(one))}</p> : <LineSize line={one} />}
           <div className="row small">
-            <button onClick={() => bend(one)}>{isCurve(one) ? 'Make straight' : 'Make curve'}</button>
-            <button onClick={() => split(one)}>Split</button>
-            <button className="danger" onClick={() => deleteLines([one.id])}>
+            <button onClick={() => toggleCurveMatching(one.id)}>{isCurve(one) ? 'Make straight' : 'Make curve'}</button>
+            <button onClick={() => splitMatching(one.id)}>Split</button>
+            <button className="danger" onClick={() => deleteMatching([one.id])}>
               Delete
             </button>
           </div>
@@ -124,21 +189,33 @@ export function DrawPanel() {
       {sel.length > 1 && (
         <section>
           <h3>{sel.length} lines selected</h3>
-          <p className="hint">Drag any selected line to move them together: lines joined to them stretch to follow. {touch ? '' : 'Hold Alt to pull them free. '}Shift-click adds or removes lines.</p>
-          <button className="danger" onClick={() => deleteLines(selection)}>
+          <p className="hint">Drag any selected line to move them together: lines joined to them stretch to follow. {touch ? '' : 'Hold Alt to pull them free. '}Shift-click or Shift-drag a box to add more.</p>
+          <button className="danger" onClick={() => deleteMatching(selection)}>
             Delete
           </button>
+        </section>
+      )}
+      <LockSection />
+      <RoundSection />
+      <ArrangeSection sel={sel} />
+      <ParallelSection />
+      {apart && (
+        <section>
+          <button onClick={disconnectSelection} title="Opens the joint a little, so each end can be dragged by itself (U)">
+            {apart.joint ? 'Disconnect this joint' : sel.length === 1 ? 'Disconnect from other lines' : 'Disconnect from the rest'}
+          </button>
+          <p className="hint">Or hold Alt and drag {apart.joint ? 'the way one of the lines runs, to pull just that one out' : 'to pull it away'}. Drag an end back onto a line to join it again.</p>
         </section>
       )}
       {sel.length > 0 && symmetry.mode !== 'off' && (
         <section>
           <button onClick={() => mirrorSelection(sel)}>Copy selection with symmetry</button>
           <p className="hint">Adds the symmetric copies of the selected lines, as if you had just drawn them.</p>
+          <p className="hint">Symmetry is on, so any change here, Delete too, is made to matching lines as well.</p>
         </section>
       )}
 
       {tool === 'text' && <TextOptions />}
-      {tool === 'shape' && <ShapeOptions />}
       <section>
         <h3>Pieces</h3>
         <p className="stat big">{pieces.length}</p>
@@ -203,6 +280,7 @@ export function DrawPanel() {
 }
 
 export function SnapSection() {
+  const snapOn = useStore((s) => s.snapOn)
   const snapGrid = useStore((s) => s.snapGrid)
   const gridSize = useStore((s) => s.gridSize)
   const showNumbers = useStore((s) => s.showNumbers)
@@ -210,7 +288,10 @@ export function SnapSection() {
   return (
     <Section id="snap" title="Snapping & view" defaultOpen={false}>
       <label className="check">
-        <input type="checkbox" checked={snapGrid} onChange={(e) => set({ snapGrid: e.target.checked })} /> Snap to grid
+        <input type="checkbox" checked={snapOn} onChange={(e) => set({ snapOn: e.target.checked })} /> Snap to corners, lines and edges
+      </label>
+      <label className="check">
+        <input type="checkbox" disabled={!snapOn} checked={snapGrid} onChange={(e) => set({ snapGrid: e.target.checked })} /> Snap to grid
       </label>
       {snapGrid && (
         <div className="row">
@@ -221,7 +302,7 @@ export function SnapSection() {
       <label className="check">
         <input type="checkbox" checked={showNumbers} onChange={(e) => set({ showNumbers: e.target.checked })} /> Show piece numbers
       </label>
-      <p className="hint">Line ends always snap to other ends, to lines and to the panel edge.</p>
+      <p className="hint">A label says what you have caught on. {touch ? '' : 'Hold Ctrl (⌘ on a Mac) to place something freely for a moment.'}</p>
     </Section>
   )
 }
@@ -237,19 +318,11 @@ function mirrorSelection(sel: LeadLine[]) {
   set({ selection: [...sel.map((l) => l.id), ...added] })
 }
 
-const SHAPES: { id: ShapeKind; label: string; icon: string }[] = [
-  { id: 'rect', label: 'Rectangle', icon: 'M4 6h16v12H4z' },
-  {
-    id: 'ellipse',
-    label: 'Ellipse',
-    icon: 'M12 5c4.4 0 8 3.1 8 7s-3.6 7-8 7-8-3.1-8-7 3.6-7 8-7z',
-  },
-  { id: 'polygon', label: 'Polygon', icon: 'M12 3l8 6-3 10H7L4 9z' },
-  {
-    id: 'star',
-    label: 'Star',
-    icon: 'M12 3l2.6 6 6.4.6-4.9 4.2 1.5 6.2L12 16.8 6.4 20l1.5-6.2L3 9.6 9.4 9z',
-  },
+const SHAPES: { id: ShapeKind; label: string }[] = [
+  { id: 'rect', label: 'Rectangle' },
+  { id: 'ellipse', label: 'Ellipse' },
+  { id: 'polygon', label: 'Polygon' },
+  { id: 'star', label: 'Star' },
 ]
 
 export function ShapeOptions() {
@@ -259,16 +332,8 @@ export function ShapeOptions() {
   const setShape = (patch: Partial<typeof shape>) => set({ shape: { ...shape, ...patch } })
   return (
     <section>
-      <h3>Shape</h3>
-      <div className="seg icons">
-        {SHAPES.map((k) => (
-          <button key={k.id} className={shape.kind === k.id ? 'active' : ''} title={k.label} onClick={() => setShape({ kind: k.id })}>
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round">
-              <path d={k.icon} />
-            </svg>
-          </button>
-        ))}
-      </div>
+      <h3>Drag out a shape</h3>
+      <ShapePicker plain={SHAPES} motifs={false} value={shape.kind} onChange={(kind) => setShape({ kind })} />
       {(shape.kind === 'polygon' || shape.kind === 'star') && (
         <div className="row">
           <label>{shape.kind === 'star' ? 'Points' : 'Sides'}</label>
@@ -281,8 +346,20 @@ export function ShapeOptions() {
           <input type="range" min={0.2} max={0.85} step={0.05} value={1.05 - shape.innerRatio} onChange={(e) => setShape({ innerRatio: 1.05 - +e.target.value })} />
         </div>
       )}
-      <p className="hint">{copper ? 'Symmetry copies shapes too.' : 'Shapes join up with the lines they cross. Symmetry copies them too.'}</p>
+      <p className="hint">{copper ? 'Symmetry copies shapes too.' : 'Shapes join up with the lines they cross. Pick a curve with the select tool to bend it. Symmetry copies them too.'}</p>
     </section>
+  )
+}
+
+/** The flowers and leaves of the 3D tools, folded away from the plain shapes. */
+function MotifSection() {
+  const shape = useStore((s) => s.shape)
+  const setShape = (patch: Partial<typeof shape>) => useStore.getState().set({ shape: { ...shape, ...patch } })
+  return (
+    <Section id="motifs" title="Flowers & leaves" defaultOpen={false}>
+      <ShapePicker plain={[]} value={shape.kind} onChange={(kind) => setShape({ kind })} />
+      {isMotif(shape.kind) && <MotifControls value={shape.motif} flower={shape.kind === 'flower'} onChange={(c) => setShape({ motif: { ...shape.motif, ...c } })} />}
+    </Section>
   )
 }
 

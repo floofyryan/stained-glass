@@ -9,6 +9,10 @@ import { InchInput } from './InchInput'
 import { PieceNumbers } from './layers'
 import { NextStep } from './NextStep'
 import { PieceLinks } from './PieceLinks'
+import { matchingPieces, setSmallTape } from '../store/assign'
+import { TapePicks } from './glassLayers'
+import { TapeWidth } from './TapeWidth'
+import { StructurePanel } from './StructurePanel'
 import { AssemblySection } from './AssemblySection'
 
 function SeamsOverlay() {
@@ -51,7 +55,7 @@ export function SeamsMode() {
   const project = useStore((s) => s.project)
   const sel = useStore((s) => s.selectedPiece)
   const { update, set } = useStore.getState()
-  const { pieces } = usePieces()
+  const { pieces, assigned } = usePieces()
   const cutting = useCutting()
   const s = project.seams
   const setSeams = (patch: Partial<typeof s>) => update((p) => ({ ...p, seams: { ...p.seams, ...patch } }))
@@ -68,8 +72,15 @@ export function SeamsMode() {
 
   return (
     <>
-      <Canvas onPieceClick={(pid) => set({ selectedPiece: pid })}>
+      <Canvas
+        onPieceClick={(pid) => {
+          const hit = pieces.find((p) => p.id === pid)
+          if (useStore.getState().pickTape && hit) return setSmallTape(matchingPieces(hit, pieces), !assigned.get(hit.id)?.smallTape)
+          set({ selectedPiece: pid })
+        }}
+      >
         <SeamsOverlay />
+        <TapePicks />
       </Canvas>
       <div className="side-panel">
         <section>
@@ -84,6 +95,7 @@ export function SeamsMode() {
           </div>
           {s.method === 'foil' ? (
             <>
+              <TapeWidth />
               <div className="row">
                 <label>Glass gap</label>
                 <InchInput value={s.foilGap} min={0} max={0.5} denominator={64} onChange={(v) => setSeams({ foilGap: v })} />
@@ -140,6 +152,7 @@ export function SeamsMode() {
           <p className="hint">Coloured shapes are the glass you cut. Thin lines show the finished outlines. Zoom in to see the gaps.</p>
         </section>
         {project.shape?.object && <AssemblySection object={project.shape.object} />}
+        <StructurePanel />
         {piece && cut && (
           <section>
             <h3>Piece {piece.number}</h3>

@@ -4,9 +4,10 @@ import { evalModifiers } from '../mesh/modifiers'
 import { DEFAULT_CHECK } from '../mesh/mesh'
 import { noSel } from '../mesh/ops'
 import { meshProblems, newEdges, type MeshFix, type MeshProblem } from '../mesh/problems'
-import type { GlassSheet, Mesh, Modifier } from '../model/types'
+import type { GlassSheet, Mesh, Modifier, Project } from '../model/types'
 import { memoLast } from './analysis'
 import { commitMesh, currentMesh, useModel } from './model'
+import { make } from './session'
 import { useStore } from './store'
 
 /** The largest sheet you have (most are 6 × 4). */
@@ -15,7 +16,13 @@ export const biggestSheet = memoLast((library: GlassSheet[]): [number, number] =
   return big ? [Math.max(big.width, big.height), Math.min(big.width, big.height)] : [6, 4]
 })
 
-const find = memoLast((mesh: Mesh, mods: Modifier[] | undefined, sheet: [number, number]) => meshProblems(mesh, evalModifiers(mesh, mods), { ...DEFAULT_CHECK, sheet }))
+/** The room at a sheet's edges, as Check allows, less what the seams take off a piece. */
+export const sheetWaste = (p: Project) => Math.max(0, 2 * p.layout.edgeTrim + p.layout.cuttingRoom - 1 / 32)
+
+const find = memoLast((mesh: Mesh, mods: Modifier[] | undefined, sheet: [number, number], waste: number) => {
+  const full = evalModifiers(mesh, mods)
+  return meshProblems(mesh, full.faces.some((f) => f.open) ? { ...full, faces: full.faces.filter((f) => !f.open) } : full, { ...DEFAULT_CHECK, sheet, waste })
+})
 const split = memoLast((all: MeshProblem[], declined: string[] | undefined) => ({ all, left: all.filter((p) => !declined?.includes(p.key)), declined: all.filter((p) => declined?.includes(p.key)) }))
 const NONE: MeshProblem[] = []
 
@@ -23,7 +30,7 @@ function meshProblemsNow() {
   const { project, library } = useStore.getState()
   const mesh = currentMesh()
   const o = project.shape?.object
-  return split(mesh && o ? find(mesh, o.params.kind === 'mesh' ? o.params.modifiers : undefined, biggestSheet(library)) : NONE, project.declined)
+  return split(mesh && o ? find(mesh, o.params.kind === 'mesh' ? o.params.modifiers : undefined, biggestSheet(library), sheetWaste(project)) : NONE, project.declined)
 }
 
 export function useMeshProblems() {
@@ -33,6 +40,7 @@ export function useMeshProblems() {
 }
 
 function fitsObject(f: MeshFix): boolean {
+  if (f.join) return true
   const mesh = currentMesh()
   const o = useStore.getState().project.shape?.object
   if (!mesh || !o) return false
@@ -55,7 +63,7 @@ export function useMeshReview() {
   const fixes = w?.fixes ?? []
   const fix = fixes[Math.min(review?.pick ?? 0, fixes.length - 1)] ?? null
   const mesh = currentMesh()
-  if (w && fix && mesh && !w.put.has(fix)) w.put.set(fix, newEdges(mesh, fix.apply(mesh)))
+  if (w && fix && !fix.join && mesh && !w.put.has(fix)) w.put.set(fix, newEdges(mesh, fix.apply(mesh)))
   return { review, left, problem, fixes, fix, pick: Math.max(0, fixes.indexOf(fix!)), put: (w && fix && w.put.get(fix)) ?? null }
 }
 
@@ -76,7 +84,7 @@ export function acceptMeshFix(p: MeshProblem, fix: MeshFix, left: MeshProblem[])
   const r = useModel.getState().review
   if (!mesh) return
   // the object may refuse the change, and says why
-  if (!commitMesh(fix.apply(mesh), fix.step)) return
+  if (fix.join ? !make({ kind: 'combine', target: fix.join[0], tools: [fix.join[1]], op: 'join', keep: false }) : !commitMesh(fix.apply(mesh), fix.step)) return
   useModel.getState().set({ sel: noSel(), preview: null, lastOp: null })
   next(left, p, { yes: (r?.yes ?? 0) + 1, no: r?.no ?? 0 })
 }

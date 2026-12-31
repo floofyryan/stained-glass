@@ -110,6 +110,12 @@ export const multiply = (m: Affine, n: Affine): Affine => [
   m[1] * n[4] + m[3] * n[5] + m[5],
 ]
 
+/** The map that undoes m. */
+export function invert([a, b, c, d, e, f]: Affine): Affine {
+  const k = a * d - b * c
+  return [d / k, -b / k, -c / k, a / k, (c * f - d * e) / k, (b * e - a * f) / k]
+}
+
 export function transformLine(l: LeadLine, m: Affine, id: string): LeadLine {
   const out: LeadLine = { id, p0: applyAffine(m, l.p0), p1: applyAffine(m, l.p1) }
   if (isCurve(l)) {

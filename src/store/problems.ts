@@ -1,15 +1,18 @@
 /** The problems in the step you're on, and going through them one at a time. */
 import { panelOf } from '../geometry/outline'
-import { changesOf, cutProblems, gapProblems, hangingProblems, symmetryProblems, type Design, type Fix, type Problem } from '../geometry/problems'
+import { redesigns } from '../geometry/checks'
+import { inspect, type FixContext, type Inspection } from '../geometry/recheck'
+import { withLargestSizes } from '../model/glass'
+import { changesOf, cutProblems, gapProblems, hangingProblems, symmetryProblems, type Design, type Fix, type Look, type Problem } from '../geometry/problems'
 import { bbox } from '../geometry/polygon'
 import { flattenLine } from '../geometry/bezier'
 import { symmetryBreaks } from '../geometry/symmetryBreaks'
-import type { LeadLine, PanelShape, Project, Pt } from '../model/types'
+import type { GlassSheet, LeadLine, PanelShape, Project, Pt } from '../model/types'
 import type { Symmetry } from '../geometry/shapes'
 import type { DetectResult } from '../geometry/regions'
 import type { Issue } from '../geometry/checks'
 import type { HangingLine } from '../geometry/hanging'
-import { issuesOf, memoLast, piecesOf } from './analysis'
+import { barsOf, issuesOf, memoLast, piecesOf } from './analysis'
 import { newLineId, useStore, type Mode } from './store'
 
 /** More lines than this and comparing every copy gets slow. */
@@ -36,8 +39,16 @@ const designMemo = memoLast((w: number, h: number, lines: LeadLine[], symmetry: 
 
 const openMemo = memoLast((d: Design, hanging: HangingLine[]) => [...gapProblems(d), ...hangingProblems(d, hanging)])
 const drawMemo = memoLast((open: Problem[], d: Design, breaks: ReturnType<typeof symmetryBreaks>) => [...open, ...symmetryProblems(d, breaks)])
-const checkMemo = memoLast((open: Problem[], d: Design, issues: Issue[]) => {
-  const cut = cutProblems(d, issues)
+/** The whole design as the glass fixes try things out on it. */
+const lookMemo = memoLast(
+  (width: number, height: number, lines: LeadLine[], assignments: Project['assignments'], shape: PanelShape | undefined, checks: Project['checks'], layout: Project['layout'], seams: Project['seams'], owned: GlassSheet[], symmetry: Symmetry, bars: FixContext['bars'], breaks: FixContext['breaks']): Look => {
+    const ctx: FixContext = { width, height, shape, checks, layout, seams, library: withLargestSizes(owned), symmetry: symmetry.mode === 'off' ? null : symmetry, bars, breaks, id: newLineId }
+    let ins: Inspection | undefined
+    return () => ({ ctx, ins: (ins ??= inspect(ctx, { lines, assignments })) })
+  },
+)
+const checkMemo = memoLast((open: Problem[], d: Design, issues: Issue[], look: Look) => {
+  const cut = cutProblems(d, issues, look)
   return [...open, ...cut.filter((p) => p.severity === 'error'), ...cut.filter((p) => p.severity !== 'error')]
 })
 
@@ -56,9 +67,15 @@ export function problemsOf({ project, symmetry, library }: Now, step: Mode) {
   const { result, hanging } = piecesOf(project)
   const design = designMemo(width, height, lines, symmetry, result, shape)
   const open = openMemo(design, hanging)
-  const all = step === 'draw' ? drawMemo(open, design, breaksOf(project, symmetry)) : checkMemo(open, design, issuesOf(project, library))
+  const all = step === 'draw' ? drawMemo(open, design, breaksOf(project, symmetry)) : checkMemo(open, design, issuesOf(project, library), lookMemo(width, height, lines, project.assignments, shape, project.checks, project.layout, project.seams, library, symmetry, barsOf(project), shape?.object ? undefined : project.breaks))
   return splitMemo(all, project.declined)
 }
+
+/** Pieces whose shape is the problem, so careful cutting won't get round it. */
+export const redesignsOf = memoLast((all: Problem[], left: Problem[]) => {
+  const open = new Set(left)
+  return redesigns(all.flatMap((p) => (p.issue && (p.severity === 'error' || open.has(p)) ? [p.issue] : [])))
+})
 
 export function useProblems() {
   const project = useStore((s) => s.project)
@@ -122,7 +139,7 @@ function next(before: Problem[], from: Problem, after: Problem[], tally: { yes: 
 export function acceptFix(p: Problem, fix: Fix, left: Problem[]) {
   const st = useStore.getState()
   const tally = { yes: (st.review?.yes ?? 0) + 1, no: st.review?.no ?? 0 }
-  st.update((x) => ({ ...x, lines: fix.apply(x.lines) }), { label: fix.step, kind: 'fix' })
+  st.update((x) => ({ ...x, lines: fix.apply(x.lines), ...(fix.glass ? { assignments: fix.glass } : {}) }), { label: fix.step, kind: 'fix' })
   const now = useStore.getState()
   next(left, p, problemsOf(now, now.mode).left, tally)
 }

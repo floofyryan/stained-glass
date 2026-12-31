@@ -1,21 +1,23 @@
 import { LeftAsIs, OpenLead } from './OpenLead'
 import { Section } from './Section'
 import { useQuickStatus } from './workflow'
+import { useState } from 'react'
 import { ISSUE_LABEL, type IssueKind } from '../geometry/checks'
 import type { Problem } from '../geometry/problems'
 import { shapeToSvgPath } from '../geometry/polygon'
 import { usePieces } from '../store/analysis'
-import { showProblem, useProblems, useShown } from '../store/problems'
+import { redesignsOf, reviewIn, showProblem, useProblems, useShown } from '../store/problems'
 import { useStore } from '../store/store'
 import { Canvas } from './Canvas'
 import { LeadLines } from './glassLayers'
 import { InchInput } from './InchInput'
+import { LimitsHint, LimitsOffer } from './Limits'
 import { NumInput } from './NumInput'
 import { IssueMarks, PieceNumbers } from './layers'
 import { useView } from './viewContext'
 import { NextStep } from './NextStep'
 
-function CheckOverlay() {
+function CheckOverlay({ hovered }: { hovered: string | null }) {
   const { pieces } = usePieces()
   const { px } = useView()
   const { all, declined } = useProblems()
@@ -26,6 +28,8 @@ function CheckOverlay() {
   const worst = new Map<string, Problem['severity']>()
   for (const p of cut) if (p.pieceId && worst.get(p.pieceId) !== 'error') worst.set(p.pieceId, p.severity)
   const selPiece = useStore((s) => s.selectedPiece)
+  // the piece in question: the one pointed at in the list, else the one chosen
+  const focus = problem ? undefined : pieces.find((p) => p.id === (hovered ?? selPiece))
   return (
     <g>
       {pieces.map((p) => (
@@ -33,14 +37,23 @@ function CheckOverlay() {
           key={p.id}
           d={shapeToSvgPath(p.outer, p.holes)}
           fillRule="evenodd"
-          className={`check-fill ${worst.get(p.id) ?? 'ok'} ${p.id === selPiece ? 'sel' : ''}`}
+          className={`check-fill ${worst.get(p.id) ?? 'ok'}`}
         />
       ))}
       <LeadLines />
+      {/* every piece that's hard to cut is outlined; choosing one fades the rest */}
+      {!problem && pieces.map((p) => worst.has(p.id) && <path key={'g' + p.id} d={shapeToSvgPath(p.outer, p.holes)} className={`check-glow ${worst.get(p.id)}`} />)}
+      {focus && (
+        <>
+          <path d={`M-1000 -1000H2000V2000H-1000Z${shapeToSvgPath(focus.outer, focus.holes)}`} fillRule="evenodd" className="check-dim" />
+          <path d={shapeToSvgPath(focus.outer, focus.holes)} className="check-glow sel" />
+        </>
+      )}
       <IssueMarks />
       <PieceNumbers pieces={pieces} />
       {cut
-        .filter((p) => p !== problem)
+        // a tiny piece is the problem as a whole, so a dot would only hide its number
+        .filter((p) => p !== problem && p.kind !== 'tiny')
         .map((p) => (
           <g key={p.key} transform={`translate(${p.at.x} ${p.at.y})`} className={`issue-mark ${p.severity}`}>
             <circle r={6 * px} />
@@ -59,6 +72,8 @@ export function CheckMode() {
   const checks = useStore((s) => s.project.checks)
   const selPiece = useStore((s) => s.selectedPiece)
   const { update, set } = useStore.getState()
+  const [hovered, setHovered] = useState<string | null>(null)
+  const redraw = redesignsOf(all, left)
 
   const cut = all.filter((p) => p.group === 'cut')
   const open = left.filter((p) => p.group === 'cut')
@@ -80,7 +95,7 @@ export function CheckMode() {
           set({ selectedPiece: pid })
         }}
       >
-        <CheckOverlay />
+        <CheckOverlay hovered={hovered} />
       </Canvas>
       <div className="side-panel">
         {drawn && (
@@ -91,6 +106,7 @@ export function CheckMode() {
         )}
         <section>
           <h3>Cuttability</h3>
+          <LimitsOffer />
           {cut.length === 0 ? (
             <p className="ok">All {pieces.length} pieces look cuttable with your glass.</p>
           ) : (
@@ -109,7 +125,7 @@ export function CheckMode() {
               )}
               <div className="kind-chips">
                 {[...byKind.entries()].map(([k, { n, first }]) => (
-                  <button key={k} className={`chip ${k === 'too-big' || k === 'island' ? 'error' : k.startsWith('hinge') ? 'structure' : 'warning'}`} onClick={() => showProblem(first, left)} title="Show the first of these">
+                  <button key={k} className={`chip ${open.some((p) => p.kind === k && p.severity === 'error') ? 'error' : k.startsWith('hinge') || k === 'crowded' ? 'structure' : 'warning'}`} onClick={() => showProblem(first, left)} title="Show the first of these">
                     {ISSUE_LABEL[k]} · {n}
                   </button>
                 ))}
@@ -123,6 +139,21 @@ export function CheckMode() {
             </>
           )}
         </section>
+        {redraw.length > 0 && !selPiece && (
+          <section className="redesign">
+            <h3>Redesign {redraw.length === 1 ? 'this piece' : `these ${redraw.length} pieces`}</h3>
+            <p className="hint">The shape is the problem here, so careful cutting won’t get round it. Click one to see where, and what to change.</p>
+            <div className="redesign-list">
+              {redraw.map((r) => (
+                <button key={r.pieceId} className={r.must ? 'must' : ''} onMouseEnter={() => setHovered(r.pieceId)} onMouseLeave={() => setHovered(null)} onClick={() => reviewIn('check', (p) => p.pieceId === r.pieceId && p.kind === r.kinds[0])}>
+                  <span className="pnum">{r.number}</span>
+                  <span>{r.kinds.map((k) => ISSUE_LABEL[k]).join(', ')}</span>
+                  <b>{r.must ? 'Can’t hand-cut' : 'Risky'}</b>
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
         {(open.length > 0 || selPiece) && <section className="issue-list">
           <h3>
             {selPiece ? `Piece ${pieces.find((p) => p.id === selPiece)?.number ?? ''}` : 'All issues'}
@@ -134,7 +165,7 @@ export function CheckMode() {
           </h3>
           {shown.length === 0 && <p className="hint">{selPiece ? 'No problems with this piece.' : 'Nothing to fix.'}</p>}
           {shown.map((p) => (
-            <button key={p.key} className={`issue-card ${p.severity} ${p.key === problem?.key ? 'sel' : ''}`} onClick={() => showProblem(p, left)} title="Show this one on the drawing">
+            <button key={p.key} className={`issue-card ${p.severity} ${p.key === problem?.key ? 'sel' : ''}`} onMouseEnter={() => setHovered(p.pieceId ?? null)} onMouseLeave={() => setHovered(null)} onClick={() => showProblem(p, left)} title="Show this one on the drawing">
               <span className="issue-title">
                 <span className="pnum">{p.pieceId ? p.where.replace('Piece ', '') : 'Panel'}</span>
                 {p.title}
@@ -153,6 +184,7 @@ export function CheckMode() {
             <label>Min width</label>
             <InchInput value={checks.minWidth} min={0.05} max={3} onChange={(v) => update((p) => ({ ...p, checks: { ...p.checks, minWidth: v } }))} />
           </div>
+          <LimitsHint />
           <div className="row">
             <label>Curve depth</label>
             <input

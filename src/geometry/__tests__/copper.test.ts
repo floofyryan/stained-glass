@@ -4,6 +4,7 @@ import { readProject } from '../../model/fileFormat'
 import { fmtFeet } from '../../model/units'
 import type { CopperLine, LeadLine, Project } from '../../model/types'
 import { applyBorder, applyObject, applyShape } from '../../store/features'
+import { deleteAccessories } from '../../store/joints'
 import { useStore } from '../../store/store'
 import { patternDrawing } from '../../print/layout'
 import { lineLength, toggleCurve } from '../bezier'
@@ -108,6 +109,21 @@ describe('copper in the project', () => {
     expect(store().steps.at(-1)!.label).toBe('Removed 2 copper lines')
     store().undo()
     expect(store().project.copper).toHaveLength(2)
+  })
+
+  it('goes with its matching copper and hardware when symmetry is on', () => {
+    load(project({ copper: [wire(1, 2, 4, 3), wire(9, 2, 6, 3), tape(9, 2, 6, 3), wire(1, 8, 4, 8)], fittings: [{ id: 'l', kind: 'ring', size: 0.5, at: { x: 2, y: 0 }, angle: 0 }, { id: 'r', kind: 'ring', size: 0.5, at: { x: 8, y: 0 }, angle: 0 }] }))
+    store().set({ symmetry: { mode: 'mirror-x', count: 8, mirror: false } })
+    const [a, , band, low] = store().project.copper!.map((c) => c.id)
+    deleteAccessories([a])
+    expect(store().project.copper!.map((c) => c.id)).toEqual([band, low])
+    deleteAccessories(['r'])
+    expect(store().project.fittings).toEqual([])
+    // with it off, only what was picked goes
+    store().undo()
+    store().set({ symmetry: { mode: 'off', count: 8, mirror: false } })
+    deleteAccessories(['r'])
+    expect(store().project.fittings!.map((f) => f.id)).toEqual(['l'])
   })
 
   it('picked lead is let go on the way in and out of the Copper step, and only then', () => {

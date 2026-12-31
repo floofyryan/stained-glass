@@ -2,6 +2,7 @@ import { lineToSvgPath } from '../geometry/bezier'
 import { shapeToSvgPath } from '../geometry/polygon'
 import { useProblems, useReview, useShown } from '../store/problems'
 import type { Pt } from '../model/types'
+import { useStore } from '../store/store'
 import { useView } from './viewContext'
 
 type Curve = Parameters<typeof lineToSvgPath>[0]
@@ -32,7 +33,8 @@ export function SymmetryMarks() {
 
 /** The problem being looked at: what is wrong in red, what the fix would put there in green. */
 export function ProblemLayer() {
-  const { problem: p, change } = useReview()
+  const { problem: p, change, fix } = useReview()
+  const library = useStore((st) => st.library)
   const { px } = useView()
   if (!p) return null
   const s = p.show
@@ -44,6 +46,10 @@ export function ProblemLayer() {
   const pill = { x: at.x, y: at.y - 30 * px }
   return (
     <g className={`problem ${p.severity}`}>
+      {/* the glass the changed pieces would be */}
+      {fix?.pieces?.map((q, i) => (
+        <path key={i} d={shapeToSvgPath(q.outer, q.holes)} fillRule="evenodd" fill={library.find((g) => g.id === q.glassId)?.color ?? 'none'} className="fix-piece" />
+      ))}
       {s.area && <path d={shapeToSvgPath(s.area.outer, s.area.holes)} fillRule="evenodd" className="area" />}
       {s.across && <path d={way(...s.across)} className="across" />}
       {s.circle && <circle cx={s.circle.at.x} cy={s.circle.at.y} r={s.circle.r} className="fits" />}

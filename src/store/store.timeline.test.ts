@@ -125,7 +125,7 @@ describe('adjusting the last model step', () => {
     const id = currentMesh()!.faces[0].id
     const run = (m: Mesh, v: Record<string, number>) => {
       if (v.t > 1) throw new Error('too far')
-      if (v.t < 0) return { mesh: { verts: [], faces: [] }, sel: noSel() }
+      if (v.t < 0) return { mesh: { ...m, faces: m.faces.map((f) => ({ ...f, open: true })) }, sel: noSel() }
       return insetFaces(m, [id], v.t)
     }
     runOp('Inset', (m) => run(m, { t: 0.5 }), { params: { t: 0.5 }, fields: [{ key: 't', label: 'By', step: 0.1 }], run })

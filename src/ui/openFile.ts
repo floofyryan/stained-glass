@@ -1,7 +1,7 @@
 /** Opening a saved file (a project or a backup), from the Projects dialog or dropped anywhere on the window. */
 import { uid } from '../model/defaults'
 import { claimProjectId, ImportError, mergeGlass, parseImport } from '../model/fileFormat'
-import { flush, listProjects, openProject, saveLibrary, saveProject } from '../store/persist'
+import { flush, listProjects, openProject, saveLibrary, saveProject, saveShapes } from '../store/persist'
 import { useStore } from '../store/store'
 
 export const isProjectFile = (f: File) => f.type === 'application/json' || /\.json$/i.test(f.name)
@@ -34,6 +34,11 @@ export async function openFile(file: File): Promise<OpenResult> {
         copies++
         await saveProject({ ...p, id: uid('prj_'), name: `${p.name} (from backup)` })
       } else await saveProject(p)
+    }
+    if (res.shapes?.length) {
+      const shapes = [...new Map([...useStore.getState().motifs, ...res.shapes].map((m) => [m.id, m])).values()]
+      useStore.getState().set({ motifs: shapes })
+      await saveShapes(shapes)
     }
     const byId = new Map(library.map((g) => [g.id, g]))
     for (const g of res.library) byId.set(g.id, g)

@@ -1,11 +1,12 @@
 /** What would be hard to make in glass, one face or joint at a time, each with the fixes to choose from. */
 import type { Mesh, V3 } from '../model/types'
+import { bodyId } from '../features/refs'
 import { fmtIn } from '../model/units'
 import { checkMesh, DEFAULT_CHECK, edgeEnds, edgeKey, edges, faceBox, faceVerts, flatness, type CheckOptions, type EdgeKey, type MeshIssue } from './mesh'
 import { flattenFaces, knifeCut, mergeVerts, recalcNormals, triangulateFaces, type KnifePoint } from './ops'
 import { flatten2D, vdist, vmean } from './v3'
 
-export type MeshFix = { name: string; does: string; step: string; apply: (m: Mesh) => Mesh }
+export type MeshFix = { name: string; does: string; step: string; apply: (m: Mesh) => Mesh; /** two parts to make one, instead of `apply` */ join?: [string, string] }
 export type MeshProblem = {
   key: string
   kind: MeshIssue['kind']
@@ -30,6 +31,8 @@ const TITLE: Record<MeshIssue['kind'], string> = {
   open: 'Open edges',
   flipped: 'Some faces point inward',
   'tiny-edge': 'Tiny edge',
+  crossing: 'Faces cut through each other',
+  doubled: 'Two layers of glass',
 }
 
 const key = (kind: string, p: V3) => `mesh:${kind}:${p.map((x) => x.toFixed(2)).join(',')}`
@@ -96,6 +99,21 @@ export function meshProblems(mesh: Mesh, full: Mesh, o: CheckOptions = DEFAULT_C
     const faces = i.faces?.some((id) => own.has(id)) ? i.faces.filter((id) => own.has(id)) : (i.faces ?? [])
     const copy = ' It is on a live copy: change the part it copies, and the copy follows.'
 
+    if (i.kind === 'crossing' || i.kind === 'doubled') {
+      const rings = faces.map(verts)
+      const parts = [...new Set(mesh.faces.filter((f) => faces.includes(f.id)).map(bodyId))]
+      return [
+        {
+          ...base,
+          key: key(i.kind, vmean(rings.flat())),
+          text: i.text,
+          faces: rings,
+          edges: [],
+          look: faces.map((id) => index.get(id) ?? -1).find((x) => x >= 0) ?? -1,
+          fixes: () => (parts.length > 1 ? [{ name: 'Join them', does: 'Make the two parts one shape, with no glass inside it.', step: 'Joined two parts', apply: (m) => m, join: [parts[0], parts[1]] }] : []),
+        },
+      ]
+    }
     if (i.faces)
       return faces.map((id) => {
         const ps = verts(id)
@@ -103,7 +121,7 @@ export function meshProblems(mesh: Mesh, full: Mesh, o: CheckOptions = DEFAULT_C
         const has = own.has(id)
         const says: Partial<Record<MeshIssue['kind'], string>> = {
           bent: `This face bends by ${fmtIn(flatness(ps), 32)}. Glass is flat, so it can’t be cut as one piece.`,
-          big: `${sizeIs(long, short) === sizeIs(...sheet) ? `This face is a hair over ${sizeIs(long, short)}` : `This face is ${sizeIs(long, short)}`}, and your biggest sheet is ${sizeIs(...sheet)}.`,
+          big: long <= sheet[0] && short <= sheet[1] ? `This face is ${sizeIs(long, short)}. With room to cut round it, it won’t fit on your biggest sheet (${sizeIs(...sheet)}).` : `${sizeIs(long, short) === sizeIs(...sheet) ? `This face is a hair over ${sizeIs(long, short)}` : `This face is ${sizeIs(long, short)}`}, and your biggest sheet is ${sizeIs(...sheet)}.`,
           small: `This face is only ${fmtIn(short)} across: hard to cut and foil.`,
           sliver: `This face has a corner sharper than ${o.minAngle}°, which tends to snap.`,
         }

@@ -10,6 +10,7 @@ import { useStore } from '../store/store'
 import type { Step, StepEdit, StepKind } from '../store/timeline'
 import { InchInput } from './InchInput'
 import { NumInput } from './NumInput'
+import { FeatureFields } from './model/OpCard'
 import { ObjectDialog } from './ObjectDialog'
 
 /** Small icons per kind of step. */
@@ -106,7 +107,12 @@ export function Timeline() {
             </button>
             {cursor === 0 && <span className="tl-marker" aria-label="Marker" />}
             {steps.map((s, i) => (
-              <StepChip key={s.id} step={s} index={i} active={i < cursor} isOpen={open === s.id} marker={i === cursor - 1} onClick={() => {
+              <StepChip key={s.id} step={s} index={i} active={i < cursor} isOpen={open === s.id} marker={i === cursor - 1} onClick={(e) => {
+                // double-click: change it with everything after it in view
+                if (e.detail > 1) {
+                  rollTo(steps.length)
+                  return setOpen(s.id)
+                }
                 rollTo(i + 1)
                 setOpen(s.id === open ? null : s.id)
               }} />
@@ -132,12 +138,12 @@ export function Timeline() {
   )
 }
 
-function StepChip({ step, index, active, isOpen, marker, onClick }: { step: Step; index: number; active: boolean; isOpen: boolean; marker: boolean; onClick: () => void }) {
+function StepChip({ step, index, active, isOpen, marker, onClick }: { step: Step; index: number; active: boolean; isOpen: boolean; marker: boolean; onClick: (e: React.MouseEvent) => void }) {
   return (
     <>
-      <button className={`tl-step ${active ? '' : 'rolled'} ${isOpen ? 'open' : ''} ${step.edit ? 'editable' : ''}`} title={`${index + 1}. ${step.label}${step.edit ? ' (can be edited)' : ''}`} onClick={onClick}>
+      <button className={`tl-step ${active ? '' : 'rolled'} ${isOpen ? 'open' : ''} ${step.edit ? 'editable' : ''} ${step.problem ? 'problem' : ''}`} title={`${index + 1}. ${step.label}${step.problem ? `: skipped. ${step.problem}` : step.edit ? '. Click to go back to it, double-click to change it and see everything after it follow' : ''}`} onClick={onClick}>
         <StepIcon kind={step.kind} />
-        <span>{step.label}</span>
+        <span>{step.problem ? '⚠ ' : ''}{step.label}</span>
       </button>
       {marker && <span className="tl-marker" aria-label="Marker" />}
     </>
@@ -146,6 +152,7 @@ function StepChip({ step, index, active, isOpen, marker, onClick }: { step: Step
 
 function StepPopover({ step, onClose }: { step: Step; onClose: () => void }) {
   const { deleteStep, editStep } = useStore.getState()
+  const last = useStore((s) => s.steps[s.cursor - 1]?.id === step.id && s.cursor < s.steps.length)
   const [err, setErr] = useState<string | null>(null)
   const [objOpen, setObjOpen] = useState(false)
   const apply = (e: StepEdit) => setErr(editStep(step.id, e))
@@ -157,12 +164,13 @@ function StepPopover({ step, onClose }: { step: Step; onClose: () => void }) {
           ✕
         </button>
       </div>
-      <p className="hint">The design is shown as it was just after this step. Steps after it are greyed until you move forward.</p>
+      {step.problem ? <p className="warn-text small">This step is skipped. {step.problem}</p> : last && <p className="hint">Shown as it was just after this step. Later steps are greyed until you move forward.</p>}
+      {step.edit?.kind === 'feature' && <FeatureFields feature={step.edit.feature} onChange={(feature) => apply({ kind: 'feature', feature })} />}
       {step.edit?.kind === 'shape' && <ShapeEdit value={step.edit.shape ?? { kind: 'rect' }} onApply={(shape) => apply({ kind: 'shape', shape })} />}
       {step.edit?.kind === 'border' && <BorderEdit value={step.edit} onApply={apply} />}
       {step.edit?.kind === 'text' && <TextEdit value={step.edit.text} onApply={(text) => apply({ kind: 'text', text })} />}
       {step.edit?.kind === 'object' && step.edit.params.kind !== 'mesh' && <button onClick={() => setObjOpen(true)}>Change sizes…</button>}
-      {step.edit?.kind === 'object' && step.edit.params.kind === 'mesh' && <p className="hint">A change made in the Model step. Undo it, or delete the step, to take it out.</p>}
+      {step.edit?.kind === 'object' && step.edit.params.kind === 'mesh' && <p className="hint">A change made in the Model step.</p>}
       {objOpen && step.edit?.kind === 'object' && (
         <ObjectDialog
           initial={step.edit.params}
@@ -184,7 +192,7 @@ function StepPopover({ step, onClose }: { step: Step; onClose: () => void }) {
           Delete step
         </button>
       </div>
-      {step.edit && <p className="hint">Changes here are replayed through every later step.</p>}
+      {step.edit && <p className="hint">Later steps are worked out again after any change here.</p>}
     </div>
   )
 }
@@ -320,17 +328,19 @@ function TextEdit({ value, onApply }: { value: TextSettings; onApply: (t: TextSe
               <option value="strip">In a strip</option>
             </select>
           </div>
-          <div className="row">
-            <label htmlFor="tl-glass">Letter glass</label>
-            <select id="tl-glass" value={library.some((g) => g.id === v.glassId) ? v.glassId : ''} onChange={(e) => setV({ ...v, glassId: e.target.value || undefined })}>
-              <option value="">None</option>
-              {library.map((g) => (
-                <option key={g.id} value={g.id}>
-                  {g.name}
-                </option>
-              ))}
-            </select>
-          </div>
+          {([['glassId', 'Letter glass'], ['behindId', 'Glass behind']] as const).map(([k, label]) => (
+            <div className="row" key={k}>
+              <label htmlFor={`tl-${k}`}>{label}</label>
+              <select id={`tl-${k}`} value={library.some((g) => g.id === v[k]) ? v[k] : ''} onChange={(e) => setV({ ...v, [k]: e.target.value || undefined })}>
+                <option value="">None</option>
+                {library.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ))}
         </>
       ) : (
         <div className="row">

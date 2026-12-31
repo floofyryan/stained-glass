@@ -3,11 +3,12 @@ import { useEffect, useRef, useState } from 'react'
 import { FittingShapes } from './fittingLayer'
 import { lineToSvgPath } from '../geometry/bezier'
 import { newProject, uid } from '../model/defaults'
-import { exportBackup, exportProject } from '../model/fileFormat'
-import { SAMPLES } from '../model/samples'
-import type { Project } from '../model/types'
+import { exportBackup, exportProject, mergeGlass } from '../model/fileFormat'
+import { SAMPLES, type Sample } from '../model/samples'
+import type { GlassSheet, Project } from '../model/types'
 import { formatFraction } from '../model/units'
-import { deleteProject, flush, listProjects, openProject, saveProject, showProject } from '../store/persist'
+import { stockGlass } from '../model/windowGlass'
+import { deleteProject, flush, listProjects, openProject, saveLibrary, saveProject, showProject } from '../store/persist'
 import { roomy, useStore } from '../store/store'
 import { InchInput, justCorrected } from './InchInput'
 import { Modal } from './Modal'
@@ -16,6 +17,7 @@ import { prepare } from './dropIn'
 import { openFile } from './openFile'
 import { sizeFor } from './PictureDialog'
 import { saveFileOrWarn } from './save'
+import { WindowDialog } from './WindowDialog'
 
 /** Common panel sizes: a suncatcher fits on one 6 × 4 sheet. */
 const PRESETS: [string, number, number][] = [
@@ -24,6 +26,10 @@ const PRESETS: [string, number, number][] = [
   ['Window', 12, 16],
   ['Large', 18, 24],
 ]
+
+/** The samples' pictures, drawn up once: a big design takes a moment. */
+let previews: { sample: Sample; p: Project }[] | null = null
+const samplePreviews = () => (previews ??= SAMPLES.map((sample) => ({ sample, p: sample.make() })))
 
 const safeName = (s: string) => s.replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-') || 'glass-project'
 
@@ -56,6 +62,7 @@ export function ProjectsDialog({ onClose }: { onClose: () => void }) {
   const library = useStore((s) => s.library)
   const { set } = useStore.getState()
   const [objOpen, setObjOpen] = useState(false)
+  const [fitOpen, setFitOpen] = useState(false)
   const [newKind, setNewKind] = useState<'flat' | null>(null)
   const [projects, setProjects] = useState<Project[] | null>(null)
   const [newW, setNewW] = useState(12)
@@ -88,6 +95,20 @@ export function ProjectsDialog({ onClose }: { onClose: () => void }) {
     await saveProject(p)
     await showProject(p)
     onClose()
+  }
+  /** open a new design with the glass it needs, leaving glass already in the library alone */
+  const startWithGlass = async (p: Project, glass: GlassSheet[]) => {
+    const { project, add } = stockGlass(p, glass, library)
+    if (add.length) {
+      const lib = mergeGlass(library, add)
+      useStore.getState().setLibrary(() => lib)
+      await saveLibrary(lib)
+    }
+    await start(project)
+  }
+  const startSample = ({ make, glass, resizable }: Sample) => {
+    if (resizable) setFitOpen(true)
+    else void startWithGlass(make(), glass?.() ?? [])
   }
   const duplicate = async (p: Project) => {
     const now = Date.now()
@@ -137,6 +158,7 @@ export function ProjectsDialog({ onClose }: { onClose: () => void }) {
         }}
       />
     )
+  if (fitOpen) return <WindowDialog onClose={() => setFitOpen(false)} onCreate={(p, glass) => void startWithGlass(p, glass)} />
   const shown = (projects ?? []).filter((p) => !query.trim() || p.name.toLowerCase().includes(query.trim().toLowerCase())).sort((a, b) => b.updatedAt - a.updatedAt)
   const yours = (
         <section>
@@ -261,26 +283,23 @@ export function ProjectsDialog({ onClose }: { onClose: () => void }) {
         <section>
           <h3>Or start from a sample</h3>
           <div className="home-samples">
-            {SAMPLES.map((s) => {
-              const p = s.make()
-              return (
-                <button key={p.name} className="home-sample" onClick={() => start(s.make())}>
-                  <Thumb p={p} size={84} />
-                  <span>
-                    <strong>{p.name.replace(/ \(.*\)$/, '')}</strong>
-                    <span className="level">{s.level}</span>
-                    <span className="muted">{s.blurb}</span>
-                  </span>
-                </button>
-              )
-            })}
+            {samplePreviews().map(({ sample, p }) => (
+              <button key={p.name} className="home-sample" onClick={() => startSample(sample)}>
+                <Thumb p={p} size={84} />
+                <span>
+                  <strong>{p.name.replace(/ \(.*\)$/, '')}</strong>
+                  <span className="level">{sample.level}</span>
+                  <span className="muted">{sample.blurb}</span>
+                </span>
+              </button>
+            ))}
           </div>
         </section>
 
         {!projects?.length && yours}
         <section className="home-backup">
           <span className="hint">Everything is saved in this browser automatically. Export a backup now and then, or to move to another computer.</span>
-          <button onClick={async () => downloadJson(`glass-studio-backup-${new Date().toISOString().slice(0, 10)}.json`, exportBackup(await listProjects(), library))}>Export backup</button>
+          <button onClick={async () => downloadJson(`glass-studio-backup-${new Date().toISOString().slice(0, 10)}.json`, exportBackup(await listProjects(), library, useStore.getState().motifs))}>Export backup</button>
         </section>
         <input
           ref={pictureRef}

@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
+import { defaultChecks, defaultLayout, defaultSeams } from '../../model/defaults'
 import { tulipGarden } from '../../model/samples'
 import type { LeadLine } from '../../model/types'
 import { hangingLines } from '../hanging'
 import { panelOf } from '../outline'
-import { changesOf, cutProblems, gapProblems, hangingProblems, symmetryProblems, type Design, type Problem } from '../problems'
+import { changesOf, cutProblems, gapProblems, hangingProblems, symmetryProblems, type Design, type Look, type Problem } from '../problems'
+import { inspect } from '../recheck'
 import { detectPieces } from '../regions'
 import type { Symmetry } from '../shapes'
 import { replaceLine, symmetryBreaks } from '../symmetryBreaks'
@@ -128,17 +130,21 @@ describe('pieces that can’t be cut', () => {
     expect(design(p.fixes()[0].apply(d.lines)).found.pieces).toHaveLength(3)
   })
 
-  it('joins a small piece to its neighbour, or takes out one that stands alone', () => {
+  it('merges a small piece with its neighbour, or with the piece all round it', () => {
+    const look = (d: Design): Look => () => {
+      const ctx = { width: 12, height: 12, checks: defaultChecks(), layout: defaultLayout(), seams: defaultSeams(), library: [], symmetry: null, id: d.id }
+      return { ctx, ins: inspect(ctx, { lines: d.lines, assignments: [] }) }
+    }
     const strip = design([line('m', 0, 6, 12, 6), line('n', 0, 6.2, 12, 6.2)])
     const thin = strip.found.pieces.reduce((a, b) => (a.area < b.area ? a : b))
-    const [join] = cutProblems(strip, [issue(strip, thin.number, {})])
-    expect(names(join)[0]).toMatch(/^Join it to piece \d$/)
+    const [join] = cutProblems(strip, [issue(strip, thin.number, {})], look(strip))
+    expect(names(join)[0]).toMatch(/^Merge with piece \d$/)
     expect(design(join.fixes()[0].apply(strip.lines)).found.pieces).toHaveLength(2)
 
     const box = design([line('m', 0, 6, 12, 6), line('1', 3, 3, 3.3, 3), line('2', 3.3, 3, 3.3, 3.3), line('3', 3.3, 3.3, 3, 3.3), line('4', 3, 3.3, 3, 3)])
     const small = box.found.pieces.reduce((a, b) => (a.area < b.area ? a : b))
-    const [out] = cutProblems(box, [issue(box, small.number, {})])
-    expect(names(out)).toEqual(['Take it out'])
+    const [out] = cutProblems(box, [issue(box, small.number, {})], look(box))
+    expect(names(out)[0]).toMatch(/^Merge with piece \d$/)
     expect(out.fixes()[0].apply(box.lines).map((l) => l.id)).toEqual(['m'])
   })
 

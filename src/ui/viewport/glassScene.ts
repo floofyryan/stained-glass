@@ -8,6 +8,7 @@ import {
   BufferGeometry, Color, DoubleSide, BackSide, FrontSide, Float32BufferAttribute, Group, Matrix4, Mesh as TMesh, MeshBasicMaterial, PerspectiveCamera, Scene, ShapeUtils, Vector2, WebGLRenderer,
 } from 'three'
 import type { Camera } from '../../geometry/camera3d'
+import type { Solids } from '../../hardware/shapes'
 import { faceTo3D } from '../../geometry/object3d'
 import type { FittingKind, Pt, V3 } from '../../model/types'
 import { newell, vcross, vdot, vnorm, vsub } from '../../mesh/v3'
@@ -16,14 +17,18 @@ export type ScenePiece = { outer: Pt[]; holes?: Pt[][]; color: string | null }
 /** One face: where it is (net and 3D corners), its pieces, and lead lines on it (net polylines). */
 /** Part of a hinge, ring or other hardware lying in a face's plane; feet, knobs and gems stand out from it. */
 export type FaceShape = { pts: Pt[]; closed: boolean; wire?: number; color: string; kind: FittingKind; /** the body of it, not a detail */ main: boolean }
-export type SceneFace = { net: Pt[]; xyz: V3[]; pieces: ScenePiece[]; lines: Pt[][]; /** copper on it, at its own width */ copper?: { pts: Pt[]; width: number }[]; hardware?: FaceShape[]; tint?: string | null }
-export type SceneData = { faces: SceneFace[]; lead: number; edge: number; clear?: string }
+export type SceneFace = { net: Pt[]; xyz: V3[]; pieces: ScenePiece[]; lines: Pt[][]; bands?: Pt[][]; /** copper on it, at its own width */ copper?: { pts: Pt[]; width: number }[]; hardware?: FaceShape[]; tint?: string | null }
+export type SceneData = { faces: SceneFace[]; lead: number; edge: number; clear?: string; /** width of the `bands`, closed rings round pieces in wider tape */ band?: number; /** colour of the lead or solder */ metal?: string }
 
-const CLEAR = '#dfe8ea'
+export const LEAD = '#2a2725'
+
+/** glass with no colour chosen yet: tinted enough to tell from a gap */
+export const CLEAR = '#a5d3de'
 const LIGHT = vnorm([-0.4, 0.7, 0.6])
 
 export type GlassScene = {
   setData: (d: SceneData) => void
+  setMetal: (s: Solids | null) => void
   render: (cam: Camera, W: number, H: number) => void
   dispose: () => void
 }
@@ -71,13 +76,30 @@ export function createGlassScene(canvas: HTMLCanvasElement): GlassScene | null {
   camera.matrixWorldAutoUpdate = false
   const front = new MeshBasicMaterial({ vertexColors: true, transparent: true, side: FrontSide, depthWrite: false })
   const back = new MeshBasicMaterial({ vertexColors: true, transparent: true, side: BackSide, depthWrite: false })
-  const leadMat = new MeshBasicMaterial({ color: new Color('#2a2725'), side: DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4 })
+  const leadMat = new MeshBasicMaterial({ color: new Color(LEAD), side: DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4 })
   const copperMat = new MeshBasicMaterial({ color: new Color('#b8642f'), side: DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8 })
   const hardMat = new MeshBasicMaterial({ vertexColors: true, side: DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -12 })
   const tintMat = new MeshBasicMaterial({ vertexColors: true, transparent: true, side: DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8 })
   let geoms: BufferGeometry[] = []
+  const metal = new Group()
+  scene.add(metal)
+  const metalMat = new MeshBasicMaterial({ vertexColors: true, side: DoubleSide })
+  let metalGeom: BufferGeometry | null = null
+  const setMetal = (s: Solids | null) => {
+    metal.clear()
+    metalGeom?.dispose()
+    metalGeom = null
+    if (!s) return
+    metalGeom = new BufferGeometry()
+    metalGeom.setAttribute('position', new Float32BufferAttribute(s.pos, 3))
+    metalGeom.setAttribute('color', new Float32BufferAttribute(s.col, 4))
+    const t = new TMesh(metalGeom, metalMat)
+    t.frustumCulled = false
+    metal.add(t)
+  }
 
   const setData = (d: SceneData) => {
+    leadMat.color.set(d.metal ?? LEAD)
     group.clear()
     geoms.forEach((g) => g.dispose())
     geoms = []
@@ -110,12 +132,12 @@ export function createGlassScene(canvas: HTMLCanvasElement): GlassScene | null {
           tris = []
         }
         const col = new Color(p.color ?? d.clear ?? CLEAR)
-        const alpha = p.color ? 0.86 : 0.36
+        const alpha = p.color ? 0.86 : 0.5
         for (const t of tris) {
           pushTri(fp, to3(all[t[0]]), to3(all[t[1]]), to3(all[t[2]]))
           for (let k = 0; k < 3; k++) {
             fc.push(col.r * lit, col.g * lit, col.b * lit, alpha)
-            bc.push(col.r * lit * 0.7, col.g * lit * 0.7, col.b * lit * 0.7, p.color ? 0.55 : 0.3)
+            bc.push(col.r * lit * 0.7, col.g * lit * 0.7, col.b * lit * 0.7, p.color ? 0.55 : 0.4)
           }
         }
       }
@@ -145,6 +167,7 @@ export function createGlassScene(canvas: HTMLCanvasElement): GlassScene | null {
         to.push(...q[0], ...q[1], ...q[2], ...q[0], ...q[2], ...q[3])
       }
       for (const line of f.lines) for (let i = 0; i < line.length - 1; i++) ribbon(line[i], line[i + 1], d.lead)
+      for (const ring of f.bands ?? []) ring.forEach((a, i) => ribbon(a, ring[(i + 1) % ring.length], d.band!))
       for (const c of f.copper ?? []) for (let i = 0; i < c.pts.length - 1; i++) ribbon(c.pts[i], c.pts[i + 1], Math.max(c.width, d.lead * 0.6), cp)
       // hardware: solid balls for feet, knobs and gems; the rest flat, each part a hair above the one before
       const nn = vnorm(n)
@@ -222,7 +245,9 @@ export function createGlassScene(canvas: HTMLCanvasElement): GlassScene | null {
     copperMat.dispose()
     hardMat.dispose()
     tintMat.dispose()
+    metalMat.dispose()
+    metalGeom?.dispose()
     renderer.dispose()
   }
-  return { setData, render, dispose }
+  return { setData, setMetal, render, dispose }
 }

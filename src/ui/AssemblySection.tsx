@@ -1,6 +1,8 @@
 import { angleGroups, jointTotals, objectJoints } from '../geometry/assembly'
 import type { Object3D } from '../model/types'
 import { fmtIn } from '../model/units'
+import { hasJig, jigAngle } from '../geometry/jigs'
+import { useModel } from '../store/model'
 import { useStore } from '../store/store'
 
 const kindOfAngle = (a: number) => (a > 180 ? 'inward corner' : Math.abs(a - 90) < 0.05 ? 'square' : a < 90 ? 'sharp' : 'open')
@@ -10,6 +12,7 @@ export function AssemblySection({ object }: { object: Object3D }) {
   const set = useStore((s) => s.set)
   const letters = useStore((s) => s.seamLetters)
   const picked = useStore((s) => s.pickedFace)
+  const jigs = useModel((s) => s.jigs)
   const groups = angleGroups(object)
   const tot = jointTotals(object)
   const seams = objectJoints(object).filter((j) => j.kind === 'seam')
@@ -32,6 +35,7 @@ export function AssemblySection({ object }: { object: Object3D }) {
             <tr key={g.angle}>
               <td>
                 {g.angle}° <span className="num">{kindOfAngle(g.angle)}</span>
+                {hasJig(jigs, g.angle) === false && <span className="no-jig"> no {jigAngle(g.angle)}° jig</span>}
               </td>
               <td>{g.count}</td>
             </tr>
@@ -69,7 +73,7 @@ export function AssemblySection({ object }: { object: Object3D }) {
                   {object.faces[j.a].name} ↔ {object.faces[j.b!].name}
                 </button>
                 <span className="num">
-                  {fmtIn(j.length, 16)} · {j.angle}°
+                  {fmtIn(j.length, 16)} · {j.angle}°{j.opens ? ' · opens' : ''}
                 </span>
               </li>
             ))}

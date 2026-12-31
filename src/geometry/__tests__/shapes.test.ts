@@ -234,6 +234,7 @@ describe('border', () => {
     it(`works on a real design (${design})`, () => {
       for (const s of SAMPLES) {
         const p = s.make()
+        if (p.shape) continue // shaped panels use addShapedBorder
         const before = pieces(p.width, p.height, p.lines)
         const out = addBorder(p.width, p.height, p.lines, 1, 'square', design, id)
         const r = pieces(p.width, p.height, out.lines)

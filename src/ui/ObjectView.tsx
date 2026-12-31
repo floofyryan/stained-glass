@@ -1,3 +1,5 @@
+import { seamPlan } from '../geometry/seams'
+import { DEFAULT_SOLDER } from '../model/solder'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { symmetryGuides } from '../geometry/shapes'
 import { objectJoints } from '../geometry/assembly'
@@ -7,7 +9,7 @@ import { usePieces } from '../store/analysis'
 import { useReview } from '../store/problems'
 import { useStore } from '../store/store'
 import { Viewer3D, viewPieces, type ViewJump, type ViewName } from './Viewer3D'
-import { DesignToolbar, designKey, useDesignTool, type DesignMode } from './viewport/useDesignTool'
+import { designHint, designModes, DesignOptions, DesignToolbar, designKey, useDesignTool, type DesignMode } from './viewport/useDesignTool'
 
 const VIEW_BUTTONS: { name: ViewName; label: string; key: string }[] = [
   { name: 'front', label: 'Front', key: '1' },
@@ -49,12 +51,16 @@ export function ObjectView() {
   const lines = useStore((s) => s.project.lines)
   const copper = useStore((s) => s.project.copper)
   const fittings = useStore((s) => s.project.fittings)
-  // in the Accessories step the drawing tools lay copper instead of lead
-  const what = useStore((s) => (s.mode === 'accessories' ? 'copper' : 'lead'))
+  const accessories = useStore((s) => s.mode === 'accessories')
+  const showSolder = useStore((s) => s.showSolder)
+  const solder = useStore((s) => s.project.solder ?? DEFAULT_SOLDER)
+  const seams = useStore((s) => s.project.seams)
+  const plan = useMemo(() => seamPlan(pieces, assigned, seams), [pieces, assigned, seams])
+  const metal = useMemo(() => (showSolder ? { color: solder, ...plan } : undefined), [showSolder, solder, plan])
   const vp = useMemo(() => {
     const lib = new Map(library.map((g) => [g.id, g]))
-    return viewPieces(pieces, (id) => lib.get(assigned.get(id)?.glassId ?? '')?.color ?? null)
-  }, [pieces, assigned, library])
+    return viewPieces(pieces, (id) => assigned.get(id)?.ready?.color ?? lib.get(assigned.get(id)?.glassId ?? '')?.color ?? null, plan.wider)
+  }, [pieces, assigned, library, plan])
 
   // the flat drawing's mirror lines, where they fall on the object
   const symmetry = useStore((s) => (s.mode === 'draw' || s.mode === 'accessories' ? s.symmetry : null))
@@ -78,7 +84,7 @@ export function ObjectView() {
   }, [problemFace, shownKey])
 
   // glass is painted in the other steps, hardware added in this one
-  useEffect(() => setMode((m) => (m === (what === 'copper' ? 'paint' : 'place') ? 'orbit' : m)), [what])
+  useEffect(() => setMode((m) => (designModes().includes(m) ? m : 'orbit')), [accessories])
 
   // play: lay it flat, then fold it up
   const raf = useRef(0)
@@ -136,6 +142,7 @@ export function ObjectView() {
         ))}
       </div>
       <DesignToolbar mode={mode} setMode={setMode} />
+      <DesignOptions mode={mode} />
       <div className="viewer-holder" ref={holder} onKeyDown={(e) => designKey(e, setMode)}>
       <Viewer3D
         object={object}
@@ -145,6 +152,7 @@ export function ObjectView() {
         fittings={fittings}
         mirrors={mirrors}
         marks={marks}
+        metal={metal}
         tool={tool}
         spin={mode === 'orbit'}
         size={docked ? paneSize : big ? 440 : 260}
@@ -212,13 +220,7 @@ export function ObjectView() {
         </div>
       ) : (
         <p className="hint">
-          {mode === 'draw'
-            ? `Drag on a face to draw ${what}, or click start and end · Shift for 15° · Esc to stop`
-            : mode === 'erase'
-              ? `Click a ${what} line to remove it`
-              : mode === 'paint'
-                ? 'Pick a glass, then click pieces on the object'
-                : 'Drag to turn · scroll to zoom · click a face to find it'}
+          {designHint(mode)}
         </p>
       )}
     </div>

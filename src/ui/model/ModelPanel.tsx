@@ -1,41 +1,56 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { buildObject } from '../../geometry/object3d'
-import { edgeEnds, edges, faceArea, faceBox, faceLabel, faceVerts, flatness, meshBounds, weld } from '../../mesh/mesh'
-import { moveVerts, noSel } from '../../mesh/ops'
+import { edgesWithoutJig, hasJig, jigAngle, jigsText, readJigs } from '../../geometry/jigs'
+import { edgeAngle, edgeCorner, edgeEnds, edges, faceArea, faceBox, faceLabel, faceVerts, flatness, meshBounds } from '../../mesh/mesh'
+import { moveVerts, noSel, resizeMesh, selFrom } from '../../mesh/ops'
 import { parseOBJ, parseSTL, prepareImport, toOBJ, toSTL } from '../../mesh/io'
 import { buildSurface, primitive, PRIMITIVES, PROFILE_NAMES, radiusForSide, type PrimitiveName, type ProfileName, type SurfaceSpec } from '../../mesh/shapes'
-import { vadd, vdist, vmean, vsub } from '../../mesh/v3'
+import { vadd, vdist, vmean } from '../../mesh/v3'
 import type { Mesh, V3 } from '../../model/types'
 import { fmtArea, fmtIn } from '../../model/units'
-import { adjustLast, applyModifiers, commitMesh, commitModifiers, currentMesh, runOp, useModel, type Pivot, type SnapMode } from '../../store/model'
+import { addShape } from '../../store/addShape'
+import { adjustLast, applyModifiers, commitMesh, commitModifiers, runOp, setJigs, useModel } from '../../store/model'
 import { evalModifiers, MODIFIER_NAMES } from '../../mesh/modifiers'
 import type { Modifier } from '../../model/types'
-import { biggestSheet, showMeshProblem, useMeshProblems, useMeshReview } from '../../store/meshReview'
+import { biggestSheet, sheetWaste, showMeshProblem, useMeshProblems, useMeshReview } from '../../store/meshReview'
 import { useStore } from '../../store/store'
 import { InchInput } from '../InchInput'
 import { NumInput } from '../NumInput'
 import { saveFileOrWarn } from '../save'
 import { NextStep } from '../NextStep'
 import { Section } from '../Section'
-import { OPERATORS, type OpGroup } from './operators'
+import { bodyId, bodyIds, bodyName } from '../../features/refs'
+import { make } from '../../store/session'
+import { doorsOf, HARDWARE, hardwareDetail, hardwareList, hardwareName, spotsOf } from '../../hardware/hardware'
+import { pickHardware, remove, selectBody, swingDoor } from './formOps'
+import { PIECE_COL } from './editTool'
+import { opById, OPERATORS, viewKey } from './operators'
 
 const r3 = (x: number) => Math.round(x * 1000) / 1000
 
 /** The Model step's side panel. */
-export function ModelPanel({ mesh, onFrame }: { mesh: Mesh; onFrame: (face: number) => void }) {
+export function ModelPanel({ mesh }: { mesh: Mesh }) {
   const md = useModel()
   const library = useStore((s) => s.library)
   const object = useStore((s) => s.project.shape?.object)
   const sheet = biggestSheet(library)
   const mods = object?.params.kind === 'mesh' ? object.params.modifiers : undefined
   // the glass is checked as it will be made: with the live copies
-  const full = useMemo(() => evalModifiers(mesh, mods), [mesh, mods])
+  const full = useMemo(() => {
+    const m = evalModifiers(mesh, mods)
+    return m.faces.some((f) => f.open) ? { ...m, faces: m.faces.filter((f) => !f.open) } : m
+  }, [mesh, mods])
   // until you change the shape itself, picking a starting shape is the first thing to do
   const untouched = useStore((s) => s.steps.slice(0, s.cursor).every((st) => st.label.startsWith('Shape') || st.label.startsWith('New')))
   const { all: found, left: undecided } = useMeshProblems()
   // what can't be made still counts when you leave it; the rest goes quiet
   const mustFix = found.filter((p) => p.severity === 'error').length
   const checkNote = mustFix ? undefined : undecided.length ? `${undecided.length} to consider` : found.length ? `${found.length} left as ${found.length === 1 ? 'it is' : 'they are'}` : 'all good'
+  const picked = md.sel.verts.length > 0
+  const waste = useStore((s) => sheetWaste(s.project))
+  const ids = useMemo(() => bodyIds(mesh), [mesh])
+  const jigs = md.jigs
+  const noJig = edgesWithoutJig(full, jigs).length
   const parts = useMemo(() => {
     if (object?.params.kind !== 'mesh') return null
     try {
@@ -48,50 +63,59 @@ export function ModelPanel({ mesh, onFrame }: { mesh: Mesh; onFrame: (face: numb
   return (
     <div className="side-panel model-panel">
       <h2>Model</h2>
-      {untouched && <p className="hint">Shape the object here, then design its glass in Draw. Every face is one flat piece of glass.</p>}
-      <Section id="model-add" title={untouched ? 'Start from a shape' : 'New shape'} openWhen={untouched && !md.edit} note={untouched ? undefined : 'replaces the model'}>
-        <AddShapes />
+      {untouched && <p className="hint">Make the shape here, then design its glass in Draw. Every face is one flat piece of glass.</p>}
+      <Section id="model-sel" title={md.edit && picked ? 'Selection' : 'Size'}>
+        {md.edit && picked ? <SelectionInfo mesh={mesh} sheet={sheet} waste={waste} /> : mesh.faces.length ? <SizeInfo mesh={full} /> : <p className="hint">Nothing here yet. Draw on the floor, or add a shape.</p>}
       </Section>
-      {md.edit && (
-        <Section id="model-tools2" title="All tools" defaultOpen={false} note="as in the menus">
-          <Tools />
+      {ids.length > 1 && (
+        <Section id="model-parts" title="Parts" note={String(ids.length)}>
+          <Parts mesh={mesh} ids={ids} />
         </Section>
       )}
-      <Section id="model-sel" title={md.edit ? 'Selection' : 'Size'}>
-        {md.edit ? <SelectionInfo mesh={mesh} sheet={sheet} onFrame={onFrame} /> : <SizeInfo mesh={full} />}
+      <Section id="model-add" title="Ready-made shapes" defaultOpen={false} openWhen={untouched && !!mesh.faces.length}>
+        <AddShapes start={untouched} />
       </Section>
-      {md.edit && (
-        <Section id="model-moving" title="Moving" defaultOpen={false} note={md.snap === 'off' ? 'free' : md.snap === 'vertex' ? 'snaps to corners' : 'snaps to 1/16"'}>
-          <div className="row">
-            <label htmlFor="model-snap">Snap to</label>
-            <select id="model-snap" value={md.snap} title="Hold Ctrl while moving to snap to 1/16&quot; steps any time" onChange={(e) => md.set({ snap: e.target.value as SnapMode })}>
-              <option value="off">Nothing</option>
-              <option value="increment">1/16" steps</option>
-              <option value="vertex">Other corners</option>
-            </select>
-          </div>
-          <div className="row">
-            <label htmlFor="model-pivot">Turn about</label>
-            <select id="model-pivot" value={md.pivot} title="The point things turn and scale about" onChange={(e) => md.set({ pivot: e.target.value as Pivot })}>
-              <option value="median">The middle</option>
-              <option value="active">The last one picked</option>
-              <option value="cursor">The 3D cursor</option>
-            </select>
-          </div>
-        </Section>
-      )}
-      <Section id="model-live" title="Live changes" openWhen={!!mods?.length} badge={mods?.some((x) => x.on) ? <span className="tab-badge">{mods.filter((x) => x.on).length}</span> : undefined}>
+      <Section id="model-live" title="Live mirror and repeats" defaultOpen={false} openWhen={!!mods?.length} badge={mods?.some((x) => x.on) ? <span className="tab-badge">{mods.filter((x) => x.on).length}</span> : undefined}>
         <LiveChanges mods={mods ?? []} />
       </Section>
+      {!!mesh.hardware?.length && (
+        <Section id="model-hardware" title="Hardware" note={String(hardwareList(mesh).reduce((n, x) => n + x.count, 0))}>
+          <ul className="hardware-list">
+            {mesh.hardware.map((h) => {
+              const n = spotsOf(mesh, h)?.length ?? 0
+              return (
+                <li key={h.id} className={md.hw === h.id ? 'on' : ''}>
+                  <button className="link" onClick={() => (md.set({ edit: true }), pickHardware(h.id))}>
+                    {h.kind === 'door' ? hardwareName(h) : n > 1 ? `${n} ${HARDWARE[h.kind].many.toLowerCase()}` : HARDWARE[h.kind].name}
+                  </button>
+                  <span className={n ? 'muted small' : 'warn-text small'}>{n ? hardwareDetail(h) : 'the glass it was on is gone'}</span>
+                  {h.kind === 'door' && n > 0 && (
+                    <button className="link" onClick={() => swingDoor(h.id)}>
+                      {(md.ajar[h.id] ?? 0) > 50 ? 'Close' : 'Open'}
+                    </button>
+                  )}
+                  <button className="link" aria-label={`Remove ${HARDWARE[h.kind].name.toLowerCase()}`} onClick={() => (pickHardware(h.id), remove())}>
+                    ✕
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+          <p className="hint">The assembly sheet in Print lists what to buy.</p>
+        </Section>
+      )}
       <Section id="model-check" title="Glass check" openWhen={mustFix > 0 || !!md.review} note={checkNote} badge={mustFix ? <span className="tab-badge todo">{mustFix}</span> : undefined}>
         <GlassCheck sheet={sheet} />
+      </Section>
+      <Section id="model-jigs" title="Jigs" defaultOpen={false} note={noJig ? undefined : jigs.list.length ? 'all covered' : 'list yours'} badge={noJig ? <span className="tab-badge todo">{noJig}</span> : undefined}>
+        <JigList mesh={mesh} full={full} />
       </Section>
       <Section id="model-pattern" title="Pattern" defaultOpen={false}>
         <p className="small">
           {full.faces.length} faces · {(mesh.seams ?? []).length} marked seam{(mesh.seams ?? []).length === 1 ? '' : 's'}
           {parts !== null && <> · the flat pattern is in {parts} part{parts === 1 ? '' : 's'}</>}
         </p>
-        <p className="hint">The flat pattern is unfolded for you, folding along the longest edges. Mark seams (Edit mode, select edges, Ctrl+E) where you want it cut apart.</p>
+        <p className="hint">The flat pattern is unfolded for you, folding along the longest edges. Mark seams (pick edges, then Ctrl E) where you want it cut apart.</p>
       </Section>
       <Section id="model-file" title="Import and export" defaultOpen={false}>
         <FileTools mesh={full} />
@@ -101,9 +125,9 @@ export function ModelPanel({ mesh, onFrame }: { mesh: Mesh; onFrame: (face: numb
   )
 }
 
-function AddShapes() {
+function AddShapes({ start }: { start: boolean }) {
   const [surface, setSurface] = useState(false)
-  const [join, setJoin] = useState(false)
+  const [swap, setSwap] = useState(start)
   // Add › Surface from a curve… (in the menus) opens the form here
   useEffect(() => {
     const on = () => setSurface(true)
@@ -111,21 +135,7 @@ function AddShapes() {
     return () => window.removeEventListener('gs-open-surface', on)
   }, [])
   const put = (m: Mesh, label: string) => {
-    const cur = useModel.getState()
-    let next = m
-    if (join) {
-      const old = currentMesh()
-      if (old) {
-        const off = old.verts.length
-        let k = old.faces.reduce((a, f) => Math.max(a, Number(f.id.replace(/\D/g, '')) || 0), 0)
-        // place the new part beside the old one
-        const b0 = meshBounds(old), b1 = meshBounds(m)
-        const dx = b0.max[0] - b1.min[0] + 1
-        next = weld({ verts: [...old.verts, ...m.verts.map((p) => [p[0] + dx, p[1], p[2]] as V3)], faces: [...old.faces, ...m.faces.map((f) => ({ ...f, id: `f${++k}`, loop: f.loop.map((v) => v + off) }))], seams: old.seams })
-      }
-    }
-    // a new shape starts without live copies or hidden faces
-    if (commitMesh(next, join ? `Add ${label.toLowerCase()}` : `Shape: ${label}`, join ? undefined : [])) cur.set({ sel: noSel(), lastOp: null, ...(join ? {} : { hidden: [] }) })
+    addShape(m, label, swap ? 'replace' : 'add')
   }
   return (
     <>
@@ -140,7 +150,7 @@ function AddShapes() {
         </button>
       </div>
       <label className="chk-row">
-        <input type="checkbox" checked={join} onChange={(e) => setJoin(e.target.checked)} /> Add to the model (instead of replacing it)
+        <input type="checkbox" checked={swap} onChange={(e) => setSwap(e.target.checked)} /> Start again from it (instead of adding it)
       </label>
       {surface && <SurfaceForm onMake={(m, label) => put(m, label)} />}
     </>
@@ -242,27 +252,41 @@ function SurfaceForm({ onMake }: { onMake: (m: Mesh, label: string) => void }) {
   )
 }
 
-const GROUPS: OpGroup[] = ['Faces', 'Edges', 'Corners', 'Mesh', 'Glass', 'Select']
-
-function Tools() {
-  const sm = useModel((s) => s.selectMode)
-  const order = sm === 'face' ? GROUPS : sm === 'edge' ? ['Edges', 'Faces', 'Corners', 'Mesh', 'Glass', 'Select'] : ['Corners', 'Edges', 'Faces', 'Mesh', 'Glass', 'Select']
+/** The separate solids: pick, name, hide, join. */
+function Parts({ mesh, ids }: { mesh: Mesh; ids: string[] }) {
+  const body = useModel((s) => s.body)
+  const hidden = useModel((s) => s.hidden)
+  const facesOf = (id: string) => mesh.faces.filter((f) => bodyId(f) === id).map((f) => f.id)
   return (
-    <div className="op-groups">
-      {(order as OpGroup[]).map((g) => (
-        <div key={g} className="op-group">
-          <h4>{g}</h4>
-          <div className="op-buttons">
-            {OPERATORS.filter((o) => o.group === g).map((o) => (
-              <button key={o.id} title={`${o.hint ?? o.label}${o.key ? ` (${o.key})` : ''}`} onClick={o.run}>
-                {o.label}
-                {o.key && <kbd>{o.key}</kbd>}
+    <>
+      <ul className="part-list">
+        {ids.map((id) => {
+          const name = bodyName(mesh, id)
+          const fs = facesOf(id)
+          const off = fs.every((f) => hidden.includes(f))
+          return (
+            <li key={id} className={body === id ? 'active' : ''}>
+              <input key={name} defaultValue={name} aria-label="Name of the part" onFocus={() => selectBody(id)} onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()} onBlur={(e) => {
+                const v = e.target.value.trim()
+                if (v && v !== name && make({ kind: 'rename', body: id, name: v })) useModel.getState().set({ session: null })
+              }} />
+              <span className="muted small">{fs.length} faces</span>
+              <button className="link" onClick={() => useModel.getState().set({ hidden: off ? hidden.filter((h) => !fs.includes(h)) : [...new Set([...hidden, ...fs])] })}>
+                {off ? 'Show' : 'Hide'}
               </button>
-            ))}
-          </div>
-        </div>
-      ))}
-    </div>
+            </li>
+          )
+        })}
+      </ul>
+      <div className="op-buttons">
+        {(['join', 'cut-away', 'overlap'] as const).map((id) => (
+          <button key={id} title={opById(id).hint} onClick={opById(id).run}>
+            {opById(id).label}
+          </button>
+        ))}
+      </div>
+      <p className="hint">Pick the part to keep first. With more than two, use Join on the toolbar and click both.</p>
+    </>
   )
 }
 
@@ -288,10 +312,11 @@ export function AdjustLast({ bare }: { bare?: boolean } = {}) {
 function SizeInfo({ mesh }: { mesh: Mesh }) {
   const b = meshBounds(mesh)
   const size = [b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]]
+  const [lock, setLock] = useState(false)
   const scaleTo = (axis: number, v: number) => {
     if (!(v > 0) || size[axis] <= 0) return
     const k = v / size[axis]
-    runOp('Resize', (m) => ({ mesh: moveVerts(m, m.verts.map((_, i) => i), (p) => [b.centre[0] + (p[0] - b.centre[0]) * k, b.min[1] + (p[1] - b.min[1]) * k, b.centre[2] + (p[2] - b.centre[2]) * k] as V3), sel: noSel() }))
+    runOp('Resize', (m) => resizeMesh(m, b, [0, 1, 2].map((i) => (lock || i === axis ? k : 1)) as V3), undefined, 'stretch')
   }
   return (
     <>
@@ -299,21 +324,22 @@ function SizeInfo({ mesh }: { mesh: Mesh }) {
         {['Width', 'Height', 'Depth'].map((l, i) => (
           <label key={l} className="field">
             <span>{l}</span>
-            <InchInput value={size[i]} min={0.25} max={120} onChange={(v) => scaleTo(i, v)} />
+            <InchInput value={size[i]} onChange={(v) => scaleTo(i, v)} />
           </label>
         ))}
       </div>
-      <p className="hint">Changing one size scales the whole object evenly. G, R and S in the view move, turn and scale it freely.</p>
+      <label className="chk-row">
+        <input type="checkbox" checked={lock} onChange={(e) => setLock(e.target.checked)} /> Keep proportions
+      </label>
     </>
   )
 }
 
-function SelectionInfo({ mesh, sheet, onFrame }: { mesh: Mesh; sheet: [number, number]; onFrame: (face: number) => void }) {
+function SelectionInfo({ mesh, sheet, waste }: { mesh: Mesh; sheet: [number, number]; waste: number }) {
   const md = useModel()
   const s = md.sel
   const sm = md.selectMode
   const verts = sm === 'face' ? [...new Set(mesh.faces.filter((f) => s.faces.includes(f.id)).flatMap((f) => f.loop))] : sm === 'edge' ? [...new Set(s.edges.flatMap(edgeEnds))] : s.verts
-  if (!verts.length) return <p className="hint">Nothing selected. Click a {sm === 'vert' ? 'corner' : sm === 'edge' ? 'edge' : 'face'}, or press A for everything.</p>
   const mid = vmean(verts.map((v) => mesh.verts[v]))
   const moveTo = (axis: number, val: number) => {
     const d: V3 = [0, 0, 0]
@@ -348,17 +374,17 @@ function SelectionInfo({ mesh, sheet, onFrame }: { mesh: Mesh; sheet: [number, n
           </p>
         )
       })()}
+      {sm === 'edge' && s.edges.length > 0 && <EdgeAngles mesh={mesh} keys={s.edges} />}
       {face && (() => {
         const ps = faceVerts(mesh, face)
         const [L, S] = faceBox(ps)
-        const fits = L <= sheet[0] + 1e-6 && S <= sheet[1] + 1e-6
+        const fits = L <= sheet[0] - waste + 1e-6 && S <= sheet[1] - waste + 1e-6
         const fl = flatness(ps)
-        const i = mesh.faces.indexOf(face)
         return (
           <div className="face-info">
             <div className="face-info-head">
               <strong>{faceLabel(face)}</strong>
-              <button className="link" onClick={() => onFrame(i)}>
+              <button className="link" onClick={() => viewKey('Period')}>
                 Face on
               </button>
             </div>
@@ -366,7 +392,7 @@ function SelectionInfo({ mesh, sheet, onFrame }: { mesh: Mesh; sheet: [number, n
               <li>
                 {ps.length} corners · about {fmtIn(L, 8)} × {fmtIn(S, 8)} · {fmtArea(faceArea(mesh, face))}
               </li>
-              <li className={fits ? '' : 'warn-text'}>{fits ? `Fits a ${sheet[0]}×${sheet[1]}" sheet` : `Bigger than your ${sheet[0]}×${sheet[1]}" sheets: cut it smaller`}</li>
+              <li className={fits ? '' : 'warn-text'}>{fits ? `Fits a ${sheet[0]}×${sheet[1]}" sheet` : `Too big to cut from your ${sheet[0]}×${sheet[1]}" sheets: cut it smaller, or use a bigger sheet`}</li>
               <li className={fl > 1 / 32 ? 'warn-text' : ''}>{fl > 1 / 32 ? `Not flat: ${fmtIn(fl, 32)} off` : 'Flat'}</li>
             </ul>
           </div>
@@ -423,7 +449,6 @@ function GlassCheck({ sheet }: { sheet: [number, number] }) {
     </>
   )
 }
-
 /** Export takes the whole object, live copies included; an import replaces it, so it starts without any. */
 function FileTools({ mesh }: { mesh: Mesh }) {
   const input = useRef<HTMLInputElement>(null)
@@ -435,7 +460,8 @@ function FileTools({ mesh }: { mesh: Mesh }) {
       const raw = /\.stl$/i.test(f.name) ? parseSTL(await f.arrayBuffer()) : parseOBJ(await f.text())
       const m = prepareImport(raw, units === 'fit' ? { unitsToInches: 1, fitTo: 8 } : { unitsToInches: units === 'mm' ? 1 / 25.4 : units === 'cm' ? 1 / 2.54 : 1 })
       if (m.faces.length > 2000) throw new Error(`That model has ${m.faces.length} faces after merging flat areas: too many pieces of glass. Simplify it first.`)
-      if (commitMesh(m, `Import ${f.name}`, [])) useModel.getState().set({ sel: noSel(), lastOp: null, hidden: [] })
+      commitMesh(m, `Import ${f.name}`, [], undefined, true)
+      useModel.getState().set({ sel: noSel(), lastOp: null, hidden: [] })
     } catch (e) {
       window.dispatchEvent(new CustomEvent('gs-toast', { detail: (e as Error).message }))
     }
@@ -465,8 +491,6 @@ function FileTools({ mesh }: { mesh: Mesh }) {
     </>
   )
 }
-
-export { vsub }
 
 const LIVE_HINT: Record<Modifier['kind'], string> = {
   mirror: 'Edit one side; the other side copies it, flipped across the pink sheet. Corners on it stay on it.',
@@ -537,5 +561,142 @@ function LiveChanges({ mods }: { mods: Modifier[] }) {
         )}
       </div>
     </div>
+  )
+}
+
+/** What angle the glass meets at along the edges picked: what to set a jig to. */
+function EdgeAngles({ mesh, keys }: { mesh: Mesh; keys: string[] }) {
+  const jigs = useModel((s) => s.jigs)
+  const counts = new Map<number, number>()
+  for (const k of keys) {
+    const a = edgeAngle(mesh, k)
+    if (a !== null) counts.set(a, (counts.get(a) ?? 0) + 1)
+  }
+  if (!counts.size) return <p className="small">No jig needed: {keys.length === 1 ? 'only one piece of glass has this edge' : 'no two pieces of glass meet at these edges'}.</p>
+  if (counts.size === 1 && jigAngle([...counts.keys()][0]) > 179.5) return <p className="small">No jig needed: these pieces lie flat against each other.</p>
+  const door = doorsOf(mesh).some((d) => keys.length === 1 && edges(mesh).get(keys[0])?.faces.some((i) => mesh.faces[i].id === d.face))
+  return (
+    <>
+      {keys.length === 1 && <JointDrawing mesh={mesh} edge={keys[0]} />}
+      <ul className="edge-angles">
+        {[...counts].sort((a, b) => b[1] - a[1]).map(([a, n]) => {
+          const ok = hasJig(jigs, a)
+          return (
+            <li key={a}>
+              <span>
+                {jigAngle(a) > 179.5 ? 'Flat, no jig needed' : 'Set the jig to'}
+                {keys.length > 1 && ` (${n} edge${n === 1 ? '' : 's'})`}
+              </span>
+              <strong>{jigAngle(a)}°</strong>
+              {jigAngle(a) <= 179.5 && !door && ok !== null && <em className={ok ? 'have' : 'none'}>{ok ? 'You have it' : 'No jig'}</em>}
+            </li>
+          )
+        })}
+      </ul>
+      {door && <p className="hint">This edge is round a door or lid, so it isn’t soldered.</p>}
+      {[...counts.keys()].some((x) => x > 180) && <p className="hint">{keys.length === 1 ? 'This corner turns' : 'Some of these corners turn'} inwards, so the angle is the one outside the object, where the jig goes.</p>}
+      {!jigs.list.length && <p className="hint">List the jigs you own under Jigs, below, and edges you have none for are marked.</p>}
+    </>
+  )
+}
+
+/** The joint seen straight along its edge: the two pieces of glass, and the angle between them. */
+function JointDrawing({ mesh, edge }: { mesh: Mesh; edge: string }) {
+  const c = edgeCorner(mesh, edge)
+  if (!c) return null
+  const a = jigAngle(c.angle), inward = c.angle > 180
+  const half = (a * Math.PI) / 360
+  // opening downwards, as if standing on the bench
+  const O = { x: 120, y: a > 120 ? 46 : 26 }
+  const at = (side: number, r: number) => ({ x: O.x + side * Math.sin(half) * r, y: O.y + Math.cos(half) * r })
+  const L = 84, R = 40
+  const [p, q] = [at(-1, R), at(1, R)]
+  const H = Math.max(O.y + Math.cos(half) * L, O.y + R + 28) + 24
+  return (
+    <figure className="joint-drawing">
+      <svg viewBox={`0 0 240 ${H}`} role="img" aria-label={`Seen along the edge, the two pieces of glass meet at ${a} degrees`}>
+        <path d={`M${O.x} ${O.y}L${p.x} ${p.y}A${R} ${R} 0 0 0 ${q.x} ${q.y}Z`} className="wedge" />
+        <path d={`M${p.x} ${p.y}A${R} ${R} 0 0 0 ${q.x} ${q.y}`} className="arc" />
+        {[-1, 1].map((side, i) => {
+          const e = at(side, L)
+          return (
+            <g key={side}>
+              <line x1={O.x} y1={O.y} x2={e.x} y2={e.y} stroke={PIECE_COL[i]} strokeWidth={7} strokeLinecap="round" />
+              <text x={Math.max(4, Math.min(236, e.x))} y={e.y + 18} fill={PIECE_COL[i]} textAnchor={e.x < 60 ? 'start' : e.x > 180 ? 'end' : side < 0 ? 'end' : 'start'}>
+                {faceLabel(mesh.faces[c.faces[i]])}
+              </text>
+            </g>
+          )
+        })}
+        <circle cx={O.x} cy={O.y} r={5} className="lead" />
+        <text x={O.x} y={O.y + R + 20} textAnchor="middle" className="deg">
+          {a}°
+        </text>
+      </svg>
+      <figcaption>Looking straight along the edge. The arc is {inward ? 'outside' : 'inside'} the object.</figcaption>
+    </figure>
+  )
+}
+
+/** The jigs you own, and the edges you have none for. */
+function JigList({ mesh, full }: { mesh: Mesh; full: Mesh }) {
+  const jigs = useModel((s) => s.jigs)
+  const mark = useModel((s) => s.markJigs)
+  const [text, setText] = useState(() => jigsText(jigs.list))
+  const [bad, setBad] = useState(false)
+  const save = () => {
+    const list = readJigs(text)
+    setBad(!list)
+    if (!list) return
+    setText(jigsText(list))
+    if (jigsText(list) !== jigsText(jigs.list)) setJigs({ ...jigs, list })
+  }
+  const counts = new Map<number, number>()
+  for (const x of edgesWithoutJig(full, jigs)) counts.set(x.angle, (counts.get(x.angle) ?? 0) + 1)
+  const pick = (angle: number) => {
+    const ks = edgesWithoutJig(mesh, jigs).filter((x) => x.angle === angle).map((x) => x.edge)
+    useModel.getState().set({ edit: true, tool: 'select', selectMode: 'edge', sel: selFrom(mesh, 'edge', { edges: ks }) })
+  }
+  return (
+    <>
+      <label className="field jig-field">
+        <span>Angles you have</span>
+        <input type="text" inputMode="text" value={text} placeholder="90, 135, 60-120" aria-invalid={bad} onChange={(e) => setText(e.target.value)} onBlur={save} onKeyDown={(e) => e.key === 'Enter' && save()} />
+      </label>
+      {bad ? <p className="warn-text">Type angles under 180, with commas between: 90, 135. For a jig that adjusts, type its range: 60-120.</p> : <p className="hint">Put commas between them. For a jig that adjusts, type its range, such as 60-120. Kept for all your projects.</p>}
+      <label className="field">
+        <span>Close enough within</span>
+        <select value={jigs.slack} onChange={(e) => setJigs({ ...jigs, slack: +e.target.value })}>
+          {[0, 0.5, 1, 2, 3, 5].map((d) => (
+            <option key={d} value={d}>
+              {d === 0 ? 'exact' : `${d}°`}
+            </option>
+          ))}
+        </select>
+      </label>
+      {!!jigs.list.length && (counts.size ? (
+        <>
+          <p className="small">No jig for:</p>
+          <ul className="edge-angles">
+            {[...counts].sort((a, b) => b[1] - a[1]).map(([a, n]) => (
+              <li key={a}>
+                <strong>{a}°</strong>
+                <span>
+                  {n} edge{n === 1 ? '' : 's'}
+                </span>
+                <button className="link" onClick={() => pick(a)} aria-label={`Show the edges at ${a}°`}>
+                  Show
+                </button>
+              </li>
+            ))}
+          </ul>
+          <label className="chk-row">
+            <input type="checkbox" checked={mark} onChange={(e) => useModel.getState().set({ markJigs: e.target.checked })} /> Mark them in pink on the model
+          </label>
+        </>
+      ) : (
+        <p className="small ok-text">You have a jig for every edge.</p>
+      ))}
+    </>
   )
 }

@@ -16,7 +16,7 @@ export function libraryAfterCut(library: GlassSheet[], plans: GlassPlan[], minSc
       if (!entry || entry.quantity <= 0) continue
       entry.quantity -= 1
       usedSheets++
-      const parent = byId.get(plan.family) ?? entry
+      const { price: _price, ...parent } = byId.get(plan.family) ?? entry // a scrap isn't bought
       for (const r of lay.scraps) {
         if (Math.min(r.w, r.h) < minScrap) continue
         const w = Math.floor(r.w * 16) / 16

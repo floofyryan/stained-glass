@@ -131,7 +131,7 @@ export function ReviewCard() {
       text={problem.text}
       fixes={fixes}
       pick={pick}
-      byHand="This one needs changing by hand in Draw."
+      byHand={problem.tip ? `Redesign it: ${problem.tip}` : 'This one needs changing by hand in Draw.'}
       onPick={(i) => set({ review: { ...review, key: problem.key, pick: i } })}
       onAccept={() => fix && acceptFix(problem, fix, left)}
       onDecline={() => declineFix(problem, left)}

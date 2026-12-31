@@ -1,6 +1,6 @@
 /** Where the design stands, step by step, for the tab badges and the Next step footer. */
 import { usePieces } from '../store/analysis'
-import { problemsOf } from '../store/problems'
+import { problemsOf, redesignsOf } from '../store/problems'
 import { useStore, type Mode } from '../store/store'
 
 export type StepStatus = { count: number; tone: 'todo' | 'warn' | 'ok'; text: string }
@@ -11,8 +11,8 @@ export function useQuickStatus() {
   const library = useStore((s) => s.library)
   const open = gaps.length + hanging.length
   const have = new Set(library.map((g) => g.id))
-  // glass that has been deleted from the library no longer counts
-  const unassigned = pieces.filter((p) => !have.has(assigned.get(p.id)?.glassId ?? '')).length
+  // glass that has been deleted from the library no longer counts, and bought pieces need none
+  const unassigned = pieces.filter((p) => !assigned.get(p.id)?.ready && !have.has(assigned.get(p.id)?.glassId ?? '')).length
   return { pieces: pieces.length, open, gaps: gaps.length, hanging: hanging.length, unassigned }
 }
 
@@ -36,10 +36,10 @@ export function useCheckSummary() {
   const { all, left } = problemsOf({ project, symmetry, library }, 'check')
   const count = (ps: typeof all, severity: 'error' | 'warning') => ps.filter((p) => p.group === 'cut' && p.severity === severity).length
   // what can't be cut stays on the list; a warning you've chosen to live with doesn't
-  return { errors: count(all, 'error'), warnings: count(left, 'warning') }
+  return { errors: count(all, 'error'), warnings: count(left, 'warning'), redesign: redesignsOf(all, left) }
 }
 
-export const STEP_ORDER: Mode[] = ['model', 'draw', 'glass', 'accessories', 'check', 'seams', 'layout', 'print']
+export const STEP_ORDER: Mode[] = ['model', 'draw', 'glass', 'accessories', 'check', 'seams', 'layout', 'print', 'build']
 /** The steps for a project: Model comes first for 3D objects and isn't there for flat panels. */
 export const stepsFor = (is3d: boolean): Mode[] => (is3d ? STEP_ORDER : STEP_ORDER.slice(1))
-export const STEP_LABELS: Record<Mode, string> = { model: 'Model', draw: 'Draw', glass: 'Glass', accessories: 'Accessories', check: 'Check', seams: 'Seams', layout: 'Sheets', print: 'Print' }
+export const STEP_LABELS: Record<Mode, string> = { model: 'Model', draw: 'Draw', glass: 'Glass', accessories: 'Accessories', check: 'Check', seams: 'Seams', layout: 'Sheets', print: 'Print', build: 'Build' }

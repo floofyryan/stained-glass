@@ -3,21 +3,27 @@
  * preview of an operation in progress, and the last operation (so its numbers
  * can be changed afterwards, as Blender's "Adjust last operation").
  */
+import { NO_JIGS, type Jigs } from '../geometry/jigs'
 import { create } from 'zustand'
-import { defaultParams } from '../geometry/object3d'
-import { meshFromObject } from '../mesh/mesh'
 import { noSel, type OpResult, type Sel } from '../mesh/ops'
-import type { Mesh, Modifier, Object3D, V3 } from '../model/types'
+import type { HardwareKind, Mesh, Modifier, Project, V3 } from '../model/types'
 import { evalModifiers } from '../mesh/modifiers'
-import { applyObject } from './features'
+import { featureName } from '../features/describe'
+import type { Feature, RegionRef, RunResult } from '../features/types'
+import { uid } from '../model/defaults'
+import { keepHardware } from '../hardware/hardware'
+import { applyFeature, applyObject, meshOf, meshParams } from './features'
+import { sourceIn } from './replay'
+import type { StepMeta } from './timeline'
+import type { CarryMode } from '../geometry/carry'
 import { useStore } from './store'
 
 export type SelectMode = 'vert' | 'edge' | 'face'
 /** The tool shelf, as Blender's toolbar: what a left-drag in the view does. */
-export type EditTool = 'select' | 'cursor' | 'move' | 'rotate' | 'scale' | 'extrude' | 'inset' | 'bevel' | 'loopcut' | 'knife'
+export type EditTool = 'sketch' | 'hardware' | 'arc' | 'curve' | 'slot' | 'trim' | 'pull' | 'line' | 'rect' | 'circle' | 'slice' | 'combine' | 'measure' | 'select' | 'cursor' | 'move' | 'rotate' | 'scale' | 'extrude' | 'inset' | 'bevel' | 'loopcut' | 'knife'
 /** Menus that open over the view: right-click, Shift+A, and the pie menus. */
-export type PopupKind = 'context' | 'add' | 'pie-view' | 'pie-snap' | 'pie-select' | 'pie-shade'
-export type Popup = { kind: PopupKind; x: number; y: number }
+export type PopupKind = 'context' | 'add' | 'pie-view' | 'pie-snap' | 'pie-select' | 'pie-shade' | 'length' | 'size'
+export type Popup = { kind: PopupKind; x: number; y: number; edge?: string; axis?: number }
 export type Pivot = 'median' | 'cursor' | 'active'
 export type SnapMode = 'off' | 'increment' | 'vertex'
 
@@ -32,8 +38,49 @@ export type LastOp = {
   stepId: string | null
 }
 
+/** What a click may pick: whatever is under the pointer, or only one kind. */
+export type Filter = 'auto' | SelectMode | 'body'
+export type NavPreset = 'mouse' | 'trackpad'
+
+/** A step being made or changed: the card by the pointer. */
+export type Session = {
+  feature: Feature
+  /** not saved yet; the preview shows what it will do */
+  live: boolean
+  /** the timeline step, once saved */
+  stepId: string | null
+  base: Mesh
+  out: RunResult | null
+  error: string | null
+  /** which setting is being typed, and what so far */
+  typed: { field: number; text: string } | null
+  /** something the pointer is lined up with */
+  note?: string
+}
+
 type ModelState = {
+  /** shaping (true), or designing the glass on it */
   edit: boolean
+  filter: Filter
+  /** drawn areas and lines that are selected */
+  regions: RegionRef[]
+  curves: string[]
+  /** a whole part is selected */
+  body: string | null
+  session: Session | null
+  /** the face being drawn on, seen square on, until Finish */
+  sketch: string | null
+  /** places with no glass are marked */
+  gaps: boolean
+  /** the piece of hardware picked, and the kind being placed */
+  hw: string | null
+  hwKind: HardwareKind
+  /** how far each lid or door stands open in the view (degrees) */
+  ajar: Record<string, number>
+  /** the corner-by-corner tools are showing */
+  points: boolean
+  nav: NavPreset
+  lastPull: number | null
   selectMode: SelectMode
   sel: Sel
   /** the mesh while an operation is in progress (shown instead of the saved one) */
@@ -56,6 +103,9 @@ type ModelState = {
   statsOn: boolean
   /** edge lengths drawn on the selection */
   measure: boolean
+  /** the jigs you own, and whether edges with none are marked on the model */
+  jigs: Jigs
+  markJigs: boolean
   /** faces hidden while editing (H), by id; Alt+H shows them again */
   hidden: string[]
   /** the last command run on the selection, for Shift+R */
@@ -74,8 +124,58 @@ type ModelState = {
   set: (p: Partial<ModelState>) => void
 }
 
+const NAV_KEY = 'gs-nav'
+function readNav(): NavPreset {
+  try {
+    return localStorage.getItem(NAV_KEY) === 'trackpad' ? 'trackpad' : 'mouse'
+  } catch {
+    return 'mouse'
+  }
+}
+export function setNav(nav: NavPreset) {
+  useModel.getState().set({ nav })
+  try {
+    localStorage.setItem(NAV_KEY, nav)
+  } catch {
+    /* only for this visit */
+  }
+}
+
+const JIG_KEY = 'gs-jigs'
+function readSavedJigs(): Jigs {
+  try {
+    const v = JSON.parse(localStorage.getItem(JIG_KEY) ?? 'null')
+    const ok = v && Array.isArray(v.list) && v.list.every((x: unknown) => Array.isArray(x) && x.length === 2 && x.every((n) => Number.isFinite(n))) && Number.isFinite(v.slack)
+    return ok ? { list: v.list, slack: v.slack } : NO_JIGS
+  } catch {
+    return NO_JIGS
+  }
+}
+/** Remember the jigs you own, for every project. */
+export function setJigs(jigs: Jigs) {
+  useModel.getState().set({ jigs })
+  try {
+    localStorage.setItem(JIG_KEY, JSON.stringify(jigs))
+  } catch {
+    /* only for this visit */
+  }
+}
+
 export const useModel = create<ModelState>((set) => ({
-  edit: false,
+  edit: true,
+  filter: 'auto',
+  regions: [],
+  curves: [],
+  body: null,
+  session: null,
+  sketch: null,
+  gaps: true,
+  hw: null,
+  hwKind: 'hanger',
+  ajar: {},
+  points: false,
+  nav: readNav(),
+  lastPull: null,
   selectMode: 'face',
   sel: noSel(),
   preview: null,
@@ -92,74 +192,94 @@ export const useModel = create<ModelState>((set) => ({
   redoPing: 0,
   statsOn: true,
   measure: true,
+  jigs: readSavedJigs(),
+  markJigs: true,
   hidden: [],
   lastRun: null,
   hints: [],
   xMirror: false,
-  snap: 'off',
+  snap: 'increment',
   pivot: 'median',
   cursor3d: [0, 0, 0],
   lastOp: null,
   status: '',
   helpOpen: false,
   searchOpen: false,
-  set: (p) => set(p),
+  // choosing corners, edges or faces lets go of anything else that was chosen
+  set: (p) => set('sel' in p ? { ...('body' in p ? {} : { body: null }), ...('hw' in p ? {} : { hw: null }), ...('regions' in p ? {} : { regions: [] }), ...('curves' in p ? {} : { curves: [] }), ...p } : p),
 }))
 
-const fromObject = new WeakMap<Object3D, Mesh>()
-
 /** The mesh being modelled: the saved model, or the current object turned into one. */
-export function currentMesh(): Mesh | null {
-  const o = useStore.getState().project.shape?.object
-  if (!o) return null
-  if (o.params.kind === 'mesh' && o.params.mesh) return o.params.mesh
-  let m = fromObject.get(o)
-  if (!m) {
-    m = meshFromObject(o)
-    fromObject.set(o, m)
-  }
-  return m
-}
+export const currentMesh = (): Mesh | null => meshOf(useStore.getState().project)
 
 const toast = (msg: string) => window.dispatchEvent(new CustomEvent('gs-toast', { detail: msg }))
 
-/** Save a new mesh as a timeline step; the design follows faces that keep their name and shape. Returns the step id, or null. */
-export function commitMesh(mesh: Mesh, label: string, modifiers?: Modifier[]): string | null {
+/** Save a new mesh as a timeline step; the design follows its faces. fresh: a whole new shape. Returns the step id, or null. */
+export function commitMesh(mesh: Mesh, label: string, modifiers?: Modifier[], carry?: CarryMode, fresh?: boolean): string | null {
+  const p0 = useStore.getState().project
+  // drawings and hardware stay on when the shape under them is worked on
+  const was = fresh ? null : meshOf(p0)
+  if (was?.sketches && !mesh.sketches) mesh = { ...mesh, sketches: was.sketches }
+  if (was?.hardware && !mesh.hardware) mesh = keepHardware(was, { ...mesh, hardware: was.hardware })
+  const base = meshParams(p0, mesh)
+  const params = { ...base, modifiers: modifiers ?? base.modifiers }
+  return save((p) => applyObject(p, params, carry), { label, kind: 'object', edit: { kind: 'object', params, ...(carry ? { carry } : {}), ...(fresh ? { fresh } : {}) } })
+}
+
+/**
+ * One modelling step at the marker. After an undo it replaces what was undone;
+ * after choosing an earlier step on the timeline it goes in there, and the
+ * later steps are run again on top.
+ */
+function save(fn: (p: Project) => Project | { error: string }, meta: StepMeta): string | null {
+  const s0 = useStore.getState()
+  s0.commitPending()
+  if (useStore.getState().undone && useStore.getState().cursor < useStore.getState().steps.length) useStore.getState().discardAfterMarker()
   const st = useStore.getState()
-  const o = st.project.shape?.object
-  const base = o?.params.kind === 'mesh' ? o.params : { ...defaultParams('mesh'), top: o?.params.top ?? true, bottom: o?.params.bottom ?? true }
-  const params = { ...base, kind: 'mesh' as const, mesh, modifiers: modifiers ?? base.modifiers }
-  let failed: string | null = null
-  const prevId = st.steps[st.cursor - 1]?.id ?? null
-  st.update(
-    (p) => {
-      const r = applyObject(p, params)
-      if ('error' in r) {
-        failed = r.error
-        return p
-      }
-      return r
-    },
-    { label, kind: 'object', edit: { kind: 'object', params } },
-  )
-  if (failed) {
-    toast(failed)
+  const r = fn(st.project)
+  if ('error' in r) {
+    toast(r.error)
     return null
   }
+  const prevId = st.steps[st.cursor - 1]?.id ?? null
+  st.update(() => r, meta)
   const after = useStore.getState()
   const id = after.steps[after.cursor - 1]?.id ?? null
+  const stuck = after.steps.filter((x) => x.problem).length - st.steps.filter((x) => x.problem).length
+  if (stuck > 0) toast(`${stuck} later step${stuck === 1 ? ' doesn’t' : 's don’t'} fit any more. ${stuck === 1 ? 'It is' : 'They are'} marked on the timeline.`)
   return id !== prevId ? id : null
 }
 
+/** Run a modelling step on the current shape and save it with its settings. */
+export function commitFeature(feature: Feature): { id: string; result: RunResult } | null {
+  let result: RunResult | null = null
+  const meta: StepMeta = { label: featureName(feature), kind: 'object', edit: { kind: 'feature', feature } }
+  const id = save((p) => {
+    const st = useStore.getState()
+    const r = applyFeature(p, feature, { source: sourceIn(st.start, st.steps.slice(0, st.cursor)) })
+    if ('error' in r) return r
+    result = r.result
+    meta.label = featureName(r.result.feature ?? feature, r.result.op)
+    if (r.result.feature) meta.edit = { kind: 'feature', feature: r.result.feature }
+    return r.project
+  }, meta)
+  if (!id || !result) return null
+  const got = result as RunResult
+  if (got.note) toast(got.note)
+  return { id, result: got }
+}
+
+export const newKey = () => uid('x').replace(/[^a-z0-9]/gi, '')
+
 /** Run an operation on the current mesh and save it. */
-export function runOp(label: string, fn: (m: Mesh, sel: Sel) => OpResult, adjust?: { params: Record<string, number>; fields: OpField[]; run: LastOp['run'] }): boolean {
+export function runOp(label: string, fn: (m: Mesh, sel: Sel) => OpResult, adjust?: { params: Record<string, number>; fields: OpField[]; run: LastOp['run'] }, carry?: CarryMode): boolean {
   const m = currentMesh()
   if (!m) return false
   const md = useModel.getState()
   const r = fn(m, md.sel)
   if (r.note) toast(r.note)
   if (r.mesh === m) return false
-  const id = commitMesh(r.mesh, label)
+  const id = commitMesh(r.mesh, label, undefined, carry)
   if (!id) return false
   md.set({ lastRun: { label, fn } })
   md.set({ sel: r.sel, preview: null, lastOp: adjust ? { label, before: m, params: adjust.params, fields: adjust.fields, run: adjust.run, stepId: id } : null })

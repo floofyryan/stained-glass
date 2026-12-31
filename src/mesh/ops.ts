@@ -11,7 +11,7 @@ export type Sel = { verts: number[]; edges: EdgeKey[]; faces: string[] }
 export const noSel = (): Sel => ({ verts: [], edges: [], faces: [] })
 export type OpResult = { mesh: Mesh; sel: Sel; note?: string }
 
-const copy = (m: Mesh): Mesh => ({ verts: m.verts.map((p) => [...p] as V3), faces: m.faces.map((f) => ({ ...f, loop: [...f.loop] })), seams: [...(m.seams ?? [])] })
+const copy = (m: Mesh): Mesh => ({ verts: m.verts.map((p) => [...p] as V3), faces: m.faces.map((f) => ({ ...f, loop: [...f.loop] })), seams: [...(m.seams ?? [])], ...(m.bodies ? { bodies: m.bodies } : {}) })
 const byId = (m: Mesh, ids: string[]) => {
   const s = new Set(ids)
   return m.faces.map((f, i) => (s.has(f.id) ? i : -1)).filter((i) => i >= 0)
@@ -196,6 +196,12 @@ export function crossSection(xyz: V3[], axis: 0 | 1 | 2, at: number): [V3, V3][]
   hits.sort((p, q) => p.reduce((s, v, k) => s + (v - q[k]) * u[k], 0))
   for (let i = 0; i + 1 < hits.length; i += 2) out.push([hits[i], hits[i + 1]])
   return out
+}
+
+/** The whole mesh made wider, taller or deeper: standing where it stood, about its middle. */
+export function resizeMesh(m: Mesh, b: { min: V3; centre: V3 }, k: V3): OpResult {
+  const at: V3 = [b.centre[0], b.min[1], b.centre[2]]
+  return { mesh: { ...m, verts: m.verts.map((p) => [0, 1, 2].map((i) => at[i] + (p[i] - at[i]) * k[i]) as V3) }, sel: noSel() }
 }
 
 /** For X-mirror editing: the vertex across the mirror plane x = cx from each vertex (or -1). */

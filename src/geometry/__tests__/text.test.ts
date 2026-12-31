@@ -95,7 +95,7 @@ describe('wire letters', () => {
 describe('the text tool', () => {
   beforeEach(() => {
     useStore.getState().loadProject(panel(16, 10))
-    useStore.getState().set({ mode: 'draw', tool: 'text', text: { value: 'ROSE', turn: 0, lead: { height: 3, around: 'box', glassId: '' }, copper: { height: 1, style: 'script' } } })
+    useStore.getState().set({ mode: 'draw', tool: 'text', text: { value: 'ROSE', turn: 0, lead: { height: 3, around: 'box', glassId: '', behindId: '' }, copper: { height: 1, style: 'script' } } })
   })
   it('is one step, whose words can be changed later', () => {
     const st = useStore.getState

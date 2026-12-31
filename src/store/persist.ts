@@ -1,16 +1,16 @@
 /** Autosave the open project and the glass library to IndexedDB, and restore them on start. */
 import { newProject } from '../model/defaults'
-import { readGlass, readProject } from '../model/fileFormat'
+import { readGlass, readMotifs, readProject, type Motif } from '../model/fileFormat'
 import type { GlassSheet, Project } from '../model/types'
 import { dbAll, dbDelete, dbGet, dbPut } from './db'
 import { useStore, type Mode } from './store'
-import { rebase, type Step } from './timeline'
+import { readDiff, rebase, type Step } from './timeline'
 
 const SAVE_DELAY = 500
 
 /** ids known to be in the database, so an untouched blank panel isn't saved as clutter */
 const stored = new Set<string>()
-const worthSaving = (p: Project) => stored.has(p.id) || p.lines.length > 0 || !!p.copper?.length || !!p.fittings?.length || !!p.traces?.length || !!p.shape?.object || touched(p)
+const worthSaving = (p: Project) => stored.has(p.id) || p.lines.length > 0 || !!p.copper?.length || !!p.fittings?.length || !!p.paint?.length || !!p.traces?.length || !!p.shape?.object || touched(p)
 /** anything done to the open project (a new size, a shape, a name) counts, even with no lines yet */
 const touched = (p: Project) => {
   const s = useStore.getState()
@@ -64,13 +64,14 @@ export async function loadTimeline() {
     const t = await dbGet<SavedTimeline>('meta', timelineKey(project.id))
     if (!t || t.v !== 1 || t.projectId !== project.id || !Array.isArray(t.steps)) return
     const start = readProject(t.start)
-    const steps = rebase(t.steps.map((s) => ({ ...s, after: start })), start)
+    const steps = rebase(t.steps.map((s) => ({ ...s, diff: readDiff(s.diff), after: start })), start)
     const cursor = Math.max(0, Math.min(steps.length, Math.round(Number(t.cursor) || 0)))
     const at = cursor ? steps[cursor - 1].after : start
     // a project changed elsewhere (an import over it, an older version) no longer matches its timeline
-    // (read the same way as the project, so only real differences count)
+    // (compared as they'd be read from a save, since replayed steps can list a line's points in another order)
     const was = readProject(at)
-    if (JSON.stringify(was.lines) !== JSON.stringify(project.lines) || JSON.stringify(was.assignments) !== JSON.stringify(project.assignments) || JSON.stringify(was.copper ?? []) !== JSON.stringify(project.copper ?? []) || JSON.stringify(was.fittings ?? []) !== JSON.stringify(project.fittings ?? [])) return
+    const same = (p: Project) => JSON.stringify([p.lines, p.assignments, p.bars, p.breaks, p.sectionNames, p.copper ?? [], p.fittings ?? []])
+    if (same(was) !== same(readProject(project))) return
     if (useStore.getState().project.id === project.id) useStore.setState({ start, steps, cursor, project: withObject(project, was) })
   } catch {
     /* an unreadable timeline is simply not restored */
@@ -112,10 +113,20 @@ export async function saveLibrary(lib: GlassSheet[]) {
   await dbPut('library', 'all', lib)
 }
 
+/** The user's own shapes. */
+export const saveShapes = (shapes: Motif[]) => dbPut('meta', 'shapes', shapes)
+
+/** A second window never saves: the design it shows is the main window's to keep. */
+let second = false
+export const setSecond = (v: boolean) => (second = v)
+
 /** Save the open project right now (e.g. before switching to another). */
 export async function flush() {
-  const { project, library } = useStore.getState()
+  if (second) return
+  const { project, library, motifs, loaded } = useStore.getState()
   const jobs: Promise<unknown>[] = [saveLibrary(library)]
+  // never before the saved ones have been read
+  if (loaded) jobs.push(saveShapes(motifs))
   if (worthSaving(project)) jobs.push(saveProject(project), dbPut('meta', 'current', project.id), saveTimeline())
   await Promise.all(jobs)
 }
@@ -127,7 +138,8 @@ export async function initPersistence() {
   started = true
   const { set, loadProject } = useStore.getState()
   try {
-    const [lib, currentId] = await Promise.all([dbGet<unknown[]>('library', 'all'), dbGet<string>('meta', 'current')])
+    const [lib, currentId, shapes] = await Promise.all([dbGet<unknown[]>('library', 'all'), dbGet<string>('meta', 'current'), dbGet<unknown>('meta', 'shapes')])
+    set({ motifs: readMotifs(shapes) })
     if (Array.isArray(lib)) {
       const glass = lib.map(readGlass).filter((g): g is GlassSheet => !!g)
       set({ library: glass })
@@ -166,14 +178,16 @@ export async function initPersistence() {
 
   // autosave
   let timer: ReturnType<typeof setTimeout> | null = null
-  let last = { project: useStore.getState().project, library: useStore.getState().library }
+  let last = { project: useStore.getState().project, library: useStore.getState().library, motifs: useStore.getState().motifs }
   const run = async () => {
     timer = null
-    const { project, library } = useStore.getState()
+    if (second) return
+    const { project, library, motifs } = useStore.getState()
     const jobs: Promise<unknown>[] = []
+    if (motifs !== last.motifs) jobs.push(saveShapes(motifs))
     if (project !== last.project && worthSaving(project)) jobs.push(saveProject(project), dbPut('meta', 'current', project.id), saveTimeline())
     if (library !== last.library) jobs.push(saveLibrary(library))
-    last = { project, library }
+    last = { project, library, motifs }
     if (!jobs.length) {
       useStore.setState({ saveState: 'idle' })
       return
@@ -187,6 +201,7 @@ export async function initPersistence() {
     }
   }
   useStore.subscribe((s, prev) => {
+    if (second) return
     if (s.mode !== prev.mode || s.project.id !== prev.project.id) {
       try {
         sessionStorage.setItem(MODE_KEY, `${s.project.id}|${s.mode}`)
@@ -194,7 +209,7 @@ export async function initPersistence() {
         /* not remembered */
       }
     }
-    if (s.project === prev.project && s.library === prev.library) return
+    if (s.project === prev.project && s.library === prev.library && s.motifs === prev.motifs) return
     if (s.saveState !== 'saving') useStore.setState({ saveState: 'saving' })
     if (timer) clearTimeout(timer)
     timer = setTimeout(run, SAVE_DELAY)
@@ -217,7 +232,7 @@ function lastMode(p: Project): Mode {
   try {
     const [id, was] = (sessionStorage.getItem(MODE_KEY) ?? '').split('|')
     const mode = was === 'copper' ? 'accessories' : was // its name before
-    if (id === p.id && ['draw', 'glass', 'accessories', 'check', 'seams', 'layout', 'print', ...(is3d ? ['model'] : [])].includes(mode)) return mode as Mode
+    if (id === p.id && ['draw', 'glass', 'accessories', 'check', 'seams', 'layout', 'print', 'build', ...(is3d ? ['model'] : [])].includes(mode)) return mode as Mode
   } catch {
     /* not remembered */
   }

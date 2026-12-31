@@ -105,19 +105,20 @@ export function TextOptions() {
         <NumInput value={text.turn} min={-180} max={180} step={15} onChange={(turn) => edit({ turn })} />
         <span>°</span>
       </div>
-      {!copper && (
-        <div className="row">
-          <label htmlFor="text-glass">Letter glass</label>
-          <select id="text-glass" value={library.some((g) => g.id === text.lead.glassId) ? text.lead.glassId : ''} onChange={(e) => lead({ glassId: e.target.value })}>
-            <option value="">Choose later</option>
-            {library.map((g) => (
-              <option key={g.id} value={g.id}>
-                {g.name}
-              </option>
-            ))}
-          </select>
-        </div>
-      )}
+      {!copper &&
+        ([['glassId', 'Letter glass'], ['behindId', 'Glass behind']] as const).map(([k, label]) => (
+          <div className="row" key={k}>
+            <label htmlFor={`text-${k}`}>{label}</label>
+            <select id={`text-${k}`} value={library.some((g) => g.id === text.lead[k]) ? text.lead[k] : ''} onChange={(e) => lead({ [k]: e.target.value })}>
+              <option value="">Choose later</option>
+              {library.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        ))}
       {place?.shrunk && <p className="hint">Made {fmtIn(made)} tall to fit.</p>}
       {!copper && made < TEXT_SIZES.lead.easy - 1e-6 && <p className="warn-text">Letters under {TEXT_SIZES.lead.easy}" have small pieces and tight curves that are hard to cut.{place?.shrunk ? ' Fewer letters would fit bigger.' : ''}</p>}
       <button className="primary" disabled={!place} onClick={put}>

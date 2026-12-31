@@ -3,17 +3,52 @@
  * made by one of them can be re-run later on a different starting point with
  * different settings.
  */
-import { buildObject, carryFaceDesign } from '../geometry/object3d'
+import { carryDesign, carryStrokes, designMap, type CarryMode } from '../geometry/carry'
+import { buildObject } from '../geometry/object3d'
 import { eachCopper, mapCopper, onGlass } from '../geometry/copper'
 import { carryFittings, refitFittings, shiftFittings } from '../geometry/fittings'
 import { addShapedBorder, insidePanel, panelOf } from '../geometry/outline'
-import { addBorder, clipLinesToPanel, dedupeLines, refitLines, transformLine, type BorderDesign } from '../geometry/shapes'
+import { addBorder, applyAffine, clipLinesToPanel, dedupeLines, refitLines, transformLine, type BorderDesign } from '../geometry/shapes'
 import { pointInShape } from '../geometry/polygon'
 import { assignmentsByPiece, detectPieces } from '../geometry/regions'
-import { glassText, placeText, setInLead, wireText, type TextAround, type TextPlace, type WireStyle } from '../geometry/text'
+import { moveStructure } from '../geometry/structure'
+import { glassText, placeText, setInLead, undo, wireText, type TextAround, type TextPlace, type WireStyle } from '../geometry/text'
 import type { CopperKind, CopperLine, Fitting, LeadLine, ObjectParams, PanelShape, PieceAssignment, Project, Pt } from '../model/types'
 import { uid } from '../model/defaults'
+import { meshFromObject } from '../mesh/mesh'
+import type { Mesh, Object3D } from '../model/types'
+import { runFeature } from '../features/run'
+import type { Feature, RunContext, RunResult } from '../features/types'
+import { defaultParams } from '../geometry/object3d'
 import type { StepEdit } from './timeline'
+
+const fromObject = new WeakMap<Object3D, Mesh>()
+/** A project's shape as a mesh: the saved model, or its 3D object turned into one. */
+export function meshOf(p: Project): Mesh | null {
+  const o = p.shape?.object
+  if (!o) return null
+  if (o.params.kind === 'mesh' && o.params.mesh) return o.params.mesh
+  let m = fromObject.get(o)
+  if (!m) fromObject.set(o, (m = meshFromObject(o)))
+  return m
+}
+
+/** The settings for a project's object once it is a modelled mesh. */
+export function meshParams(p: Project, mesh: Mesh): ObjectParams {
+  const o = p.shape?.object
+  const base = o?.params.kind === 'mesh' ? o.params : { ...defaultParams('mesh'), top: o?.params.top ?? true, bottom: o?.params.bottom ?? true }
+  return { ...base, kind: 'mesh', mesh }
+}
+
+/** Run a modelling step on a project. */
+export function applyFeature(p: Project, f: Feature, ctx: RunContext = {}): { project: Project; result: RunResult } | { error: string } {
+  const m = meshOf(p)
+  if (!m) return { error: 'This project isn’t a 3D object.' }
+  const result = runFeature(m, f, ctx)
+  if ('error' in result) return result
+  const project = applyObject(p, meshParams(p, result.mesh), 'stay')
+  return 'error' in project ? project : { project, result }
+}
 
 const newLineId = () => uid('ln_')
 
@@ -49,22 +84,21 @@ export function applyBorder(p: Project, b: BorderSettings): Project | { error: s
     let assignments = p.assignments
     if (r.map) assignments = assignments.map((a) => ({ ...a, seed: r.map!(a.seed) }))
     else if (b.design === 'clip') assignments = assignments.filter((a) => r.inside(a.seed))
-    return { ...p, ...laid(r.map), lines: r.lines, assignments }
+    return { ...p, ...laid(r.map), lines: r.lines, assignments, ...(r.map ? moveStructure(p, r.map) : {}) }
   }
   const r = addBorder(p.width, p.height, p.lines, b.width, b.corners, b.design, newLineId)
   let assignments = p.assignments
   // glass stays with its pieces: shrink seeds with the design, or drop seeds now in the band
   if (r.map) assignments = assignments.map((a) => ({ ...a, seed: r.map!(a.seed) }))
   else if (b.design === 'clip') assignments = assignments.filter((a) => a.seed.x > r.inner.x0 && a.seed.x < r.inner.x1 && a.seed.y > r.inner.y0 && a.seed.y < r.inner.y1)
-  return { ...p, ...laid(r.map), lines: r.lines, assignments }
+  return { ...p, ...laid(r.map), lines: r.lines, assignments, ...(r.map ? moveStructure(p, r.map) : {}) }
 }
 
 /**
- * A 3D object with new sizes. Lines and glass are kept face by face where the
- * new net has the same faces (each face's design is carried over by mapping
- * between the old and new face), otherwise dropped.
+ * A 3D object with new sizes or a new shape. Lines and glass follow the faces
+ * they are on (see geometry/carry); what no face covers any more is dropped.
  */
-export function applyObject(p: Project, params: ObjectParams): Project | { error: string } {
+export function applyObject(p: Project, params: ObjectParams, mode: CarryMode = params.kind === 'mesh' ? 'stay' : 'stretch'): Project | { error: string } {
   let b
   try {
     b = buildObject(params)
@@ -74,10 +108,15 @@ export function applyObject(p: Project, params: ObjectParams): Project | { error
   if (b.overlaps) return { error: 'Some faces would overlap when laid flat.' }
   const old = p.shape?.object
   const next: Project = { ...p, width: b.width, height: b.height, shape: b.shape, lines: [], assignments: [], ...(p.copper ? { copper: [] } : {}), ...(p.fittings ? { fittings: [] } : {}) }
-  if (!old) return next
+  if (!old || !old.faces.length) return next
   const nu = b.shape.object!
-  const carry = (lines: LeadLine[]) => carryFaceDesign({ lines, assignments: [] }, { lines: [], assignments: [] }, old, nu, newLineId).lines
-  return { ...carryFaceDesign(p, next, old, nu, newLineId), ...copperPatch(p, (cu) => eachCopper(cu, carry)), ...fittingPatch(p, (fs) => carryFittings(fs, old, nu)) }
+  const out = carryDesign(p, next, old, nu, newLineId, mode)
+  if (!p.paint?.length && !p.copper?.length && !p.fittings?.length) return out
+  // what lies on the glass goes with the faces it is on
+  const { paint: _, ...rest } = out
+  const { line, point } = designMap(old, nu, mode, newLineId)
+  const paint = carryStrokes(p.paint ?? [], point)
+  return { ...rest, ...(paint.length ? { paint } : {}), ...copperPatch(p, (cu) => eachCopper(cu, (ls) => ls.flatMap(line))), ...fittingPatch(p, (fs) => carryFittings(fs, point)) }
 }
 
 // ---------------------------------------------------------------------------
@@ -95,6 +134,8 @@ export type TextSettings = {
   /** lead: what joins the letters to the design, and the glass they are cut from */
   around: TextAround
   glassId?: string
+  /** … and what is behind them */
+  behindId?: string
   /** copper: the lettering, and what it is made of */
   style: WireStyle
   kind: CopperKind
@@ -126,6 +167,13 @@ export function applyText(p: Project, t: TextSettings): Project | { error: strin
     const group = uid('tx_')
     return { ...p, copper: [...(p.copper ?? []), ...lines.map((l): CopperLine => ({ ...l, kind: t.kind, width: t.width, group }))] }
   }
+  const { box } = place
+  const back = undo(place.m)
+  /** in the box the letters stand in */
+  const behind = (q: Pt) => {
+    const l = applyAffine(back, q)
+    return l.x > box.x0 && l.x < box.x1 && l.y > box.y0 && l.y < box.y1
+  }
   const r = setInLead(place, t.around, p.lines, panel, newLineId)
   // pieces the letters divide keep their glass, and the letters get their own
   const find = (lines: LeadLine[]) => detectPieces(p.width, p.height, [...panel.folds, ...lines], panel.rect ? {} : { outline: panel.lines }).pieces
@@ -136,6 +184,10 @@ export function applyText(p: Project, t: TextSettings): Project | { error: strin
     const inside = (q: Pt) => pointInShape(q, piece.outer, piece.holes)
     if (r.seeds.some(inside)) {
       if (t.glassId) assignments.push({ id: uid('as_'), seed: piece.label, glassId: t.glassId })
+      continue
+    }
+    if (t.behindId && behind(piece.label)) {
+      assignments.push({ id: uid('as_'), seed: piece.label, glassId: t.behindId })
       continue
     }
     const own = [...p.assignments].reverse().find((a) => inside(a.seed))
@@ -152,5 +204,9 @@ export function runEdit(p: Project, e: StepEdit): Project | { error: string } {
   if (e.kind === 'shape') return applyShape(p, e.shape ?? { kind: 'rect' })
   if (e.kind === 'border') return applyBorder(p, e)
   if (e.kind === 'text') return applyText(p, e.text)
-  return applyObject(p, e.params)
+  if (e.kind === 'feature') {
+    const r = applyFeature(p, e.feature)
+    return 'error' in r ? r : r.project
+  }
+  return applyObject(p, e.params, e.carry)
 }

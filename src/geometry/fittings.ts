@@ -6,7 +6,7 @@
 import type { Fitting, FittingKind, LeadLine, Object3D, Pt } from '../model/types'
 import { objectJoints } from './assembly'
 import { isCurve, nearestOnLine } from './bezier'
-import { faceAt, faceRemap, matchingFaceMaps } from './object3d'
+import { faceAt, matchingFaceMaps } from './object3d'
 import { insidePanel, nearestOnEdge, type Panel } from './outline'
 import { pointInPolygon } from './polygon'
 import { applyAffine, pointAt, symmetryTransforms, type Affine, type Symmetry } from './shapes'
@@ -83,6 +83,9 @@ const matrix = (f: { at: Pt; angle: number }): Affine => {
   const s = Math.sin(f.angle * rad)
   return [c, s, -s, c, f.at.x, f.at.y]
 }
+/** Fittings carried by a map, turning with it. */
+export const movedFittings = (fs: Fitting[], m: Affine): Fitting[] => fs.map((f) => moved(f, m))
+
 const moved = (f: Fitting, m: Affine): Fitting => {
   const u = upOf(f)
   const o = applyAffine(m, P(0, 0))
@@ -92,21 +95,39 @@ const moved = (f: Fitting, m: Affine): Fitting => {
 
 /** The symmetric copies of some fittings, leaving out any that would land on one already there. */
 export function repeatFittings(fs: Fitting[], s: Symmetry, panel: Panel, object: Object3D | undefined, existing: Fitting[], id: () => string): Fitting[] {
-  if (s.mode === 'off') return []
   const out: Fitting[] = []
   const add = (f: Fitting) => {
     const u = upOf(f)
     if (!insidePanel(panel, f.at) && !insidePanel(panel, P(f.at.x - u.x * 0.02, f.at.y - u.y * 0.02))) return
     if (![...existing, ...fs, ...out].some((o) => o.kind === f.kind && dist(o.at, f.at) < 0.05)) out.push({ ...f, id: id() })
   }
-  for (const f of fs) {
-    if (s.mode === 'faces') {
-      const face = object ? faceOf(object, f) : -1
-      if (face >= 0) for (const { m } of matchingFaceMaps(object!, face)) add(moved(f, m))
-    } else for (const m of symmetryTransforms(s, P(panel.width / 2, panel.height / 2)).slice(1)) add(moved(f, m))
-  }
+  for (const f of fs) for (const m of copyMaps(f, s, panel, object)) add(moved(f, m))
   return out
 }
+
+/** Where symmetry puts the copies of a fitting. */
+function copyMaps(f: Fitting, s: Symmetry, panel: Panel, object?: Object3D): Affine[] {
+  if (s.mode === 'off') return []
+  if (s.mode !== 'faces') return symmetryTransforms(s, P(panel.width / 2, panel.height / 2)).slice(1)
+  const face = object ? faceOf(object, f) : -1
+  return face >= 0 ? matchingFaceMaps(object!, face).map((x) => x.m) : []
+}
+
+/** Fitting `id` is where symmetry puts fitting `from`; `follow` is where it goes when that one has moved. */
+export type FittingTwin = { from: string; id: string; follow: (now: Fitting) => Fitting }
+
+/** The fittings that match these by symmetry. Ones picked together with their own twins have none: they just move as asked. */
+export function twinFittings(own: Fitting[], all: Fitting[], s: Symmetry, panel: Panel, object?: Object3D): FittingTwin[] {
+  const twins = own.flatMap((f) =>
+    copyMaps(f, s, panel, object).flatMap((m) => {
+      const c = moved(f, m)
+      const t = all.find((o) => o.id !== f.id && o.kind === f.kind && Math.abs(o.size - f.size) < 1e-6 && dist(o.at, c.at) < 0.05)
+      return t ? [{ from: f.id, id: t.id, follow: (now: Fitting): Fitting => ({ ...t, ...pick(moved(now, m)) }) }] : []
+    }),
+  )
+  return twins.some((t) => own.some((f) => f.id === t.id)) ? [] : twins
+}
+const pick = ({ at, angle }: Fitting) => ({ at, angle })
 
 /** The face a fitting is on: the one behind it, when it sits on an edge. */
 function faceOf(o: Object3D, f: Fitting): number {
@@ -129,9 +150,8 @@ export function refitFittings(fs: Fitting[], from: Panel, to: Panel): Fitting[] 
 /** Fittings carried with a design that moves by `map`; ones on the panel's edge stay there. */
 export const shiftFittings = (fs: Fitting[], map: (p: Pt) => Pt, stay?: Panel): Fitting[] => fs.map((f) => (stay && nearestOnEdge(stay, f.at).d < 0.02 ? f : { ...f, at: map(f.at) }))
 
-/** Fittings on a 3D object, on the same faces and edges after its sizes change. */
-export function carryFittings(fs: Fitting[], old: Object3D, nu: Object3D): Fitting[] {
-  const { point } = faceRemap(old, nu)
+/** Fittings on a 3D object that has changed, on the same faces and edges: `point` is where a spot on the old pattern has gone (see carry.ts). */
+export function carryFittings(fs: Fitting[], point: (q: Pt) => Pt | null): Fitting[] {
   return fs.flatMap((f) => {
     const u = upOf(f)
     // two points on the face behind it give its new place and the way it faces

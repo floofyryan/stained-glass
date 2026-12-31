@@ -1,5 +1,6 @@
 import type { jsPDF } from 'jspdf'
-import type { Drawing, Page, Prim } from './layout'
+import { MAX_PDF_SIDE, type Drawing, type Page, type Prim } from './layout'
+import { turn } from './pack'
 
 const n = (v: number) => +v.toFixed(4)
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
@@ -12,7 +13,7 @@ function primSvg(p: Prim): string {
   }
   if (p.kind === 'circle') return `<circle cx="${n(p.x)}" cy="${n(p.y)}" r="${n(p.r)}" fill="${p.fill ?? 'none'}" stroke="${p.stroke ?? 'none'}" stroke-width="${n(p.width ?? 0.01)}"/>`
   const anchor = p.anchor ?? 'start'
-  return `<text x="${n(p.x)}" y="${n(p.y)}" font-size="${n(p.size)}" font-family="Helvetica, Arial, sans-serif"${p.bold ? ' font-weight="bold"' : ''} text-anchor="${anchor}" fill="${p.color ?? '#000'}">${esc(p.text)}</text>`
+  return `<text x="${n(p.x)}" y="${n(p.y)}" font-size="${n(p.size)}" font-family="Helvetica, Arial, sans-serif"${p.bold ? ' font-weight="bold"' : ''} text-anchor="${anchor}" fill="${p.color ?? '#000'}"${p.angle ? ` transform="rotate(${n(p.angle)} ${n(p.x)} ${n(p.y)})"` : ''}>${esc(p.text)}</text>`
 }
 
 /** An SVG whose user units are inches and whose width/height are given in inches, so it prints and imports at true size. */
@@ -60,18 +61,26 @@ export function drawPdf(doc: jsPDF, pages: Page[]) {
       } else if (p.kind === 'circle') {
         doc.setDrawColor(...rgb(p.stroke))
         doc.setLineWidth(p.width ?? 0.01)
+        if (p.fill) doc.setFillColor(...rgb(p.fill))
         doc.circle(p.x, p.y, p.r, p.fill ? 'FD' : 'S')
       } else {
         doc.setFont('helvetica', p.bold ? 'bold' : 'normal')
         doc.setFontSize(p.size * 72)
         doc.setTextColor(...rgb(p.color))
-        doc.text(p.text, p.x, p.y, { align: (p.anchor === 'middle' ? 'center' : p.anchor === 'end' ? 'right' : 'left') as 'left' })
+        if (p.angle) {
+          // jsPDF lines text up before turning it, so find the start of the words ourselves
+          const back = p.anchor === 'middle' ? doc.getTextWidth(p.text) / 2 : p.anchor === 'end' ? doc.getTextWidth(p.text) : 0
+          const s = turn({ x: -back, y: 0 }, p.angle)
+          doc.text(p.text, p.x + s.x, p.y + s.y, { angle: -p.angle })
+        } else doc.text(p.text, p.x, p.y, { align: (p.anchor === 'middle' ? 'center' : p.anchor === 'end' ? 'right' : 'left') as 'left' })
       }
     }
   })
 }
 
 export async function makePdf(pages: Page[]): Promise<jsPDF> {
+  // jsPDF would quietly cut a longer page short
+  if (pages.some((p) => Math.max(p.width, p.height) > MAX_PDF_SIDE + 1e-6)) throw new Error(`A PDF page can be at most ${MAX_PDF_SIDE} in on a side. Choose a smaller paper size.`)
   const { jsPDF } = await import('jspdf')
   const first = pages[0] ?? { width: 8.5, height: 11 }
   const doc = new jsPDF({ unit: 'in', format: [first.width, first.height], orientation: first.width > first.height ? 'landscape' : 'portrait' })
