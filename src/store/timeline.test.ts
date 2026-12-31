@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { newProject } from '../model/defaults'
 import type { LeadLine, Project } from '../model/types'
-import { applyDiff, describe as describeDiff, diffProjects, rebase, type Step } from './timeline'
+import { readProject } from '../model/fileFormat'
+import { tulipGarden } from '../model/samples'
+import { piecesOf } from './analysis'
+import { applyBorder } from './features'
+import { useStore } from './store'
+import { applyDiff, describe as describeDiff, diffProjects, readDiff, rebase, sameDesign, type Step } from './timeline'
 
 const L = (id: string, x: number): LeadLine => ({ id, p0: { x, y: 0 }, p1: { x, y: 10 } })
 const base = (): Project => ({ ...newProject('t', 12, 12), lines: [L('a', 1)] })
@@ -52,5 +57,41 @@ describe('timeline diffs', () => {
     expect(describeDiff(diffProjects(a, { ...a, lines: [] })).label).toBe('Deleted 1 line')
     expect(describeDiff(diffProjects(a, { ...a, lines: [L('a', 4)] })).label).toBe('Moved 1 line')
     expect(describeDiff(diffProjects(a, { ...a, assignments: [{ id: 'x', seed: { x: 1, y: 1 }, glassId: 'g' }] })).label).toBe('Glass on 1 piece')
+  })
+})
+
+describe('reading a saved history back', () => {
+  const st = () => useStore.getState()
+  /** as it comes back after a reload */
+  const back = () => {
+    const saved = JSON.parse(JSON.stringify({ start: st().start, steps: st().steps.map(({ after: _a, ...s }) => s), project: st().project }))
+    const start = readProject(saved.start)
+    const steps = rebase(saved.steps.map((s: Step) => ({ ...s, diff: readDiff(s.diff), after: start })), start)
+    return { was: readProject(steps[steps.length - 1].after), now: readProject(saved.project) }
+  }
+  it('knows it is the same design after lettering, which puts its lines first', () => {
+    st().loadProject(tulipGarden())
+    const text = st().text
+    st().set({ symmetry: { mode: 'off', count: 8, mirror: false }, mode: 'draw', text: { ...text, value: 'HI', lead: { ...text.lead, glassId: 'g_ruby' } } })
+    expect(st().addText({ x: 6, y: 8 })).toBeNull()
+    const { was, now } = back()
+    expect(sameDesign(was, now)).toBe(true)
+    expect(sameDesign(was, { ...now, lines: now.lines.slice(1) })).toBe(false)
+    expect(sameDesign(was, { ...now, copper: [{ id: 'c', kind: 'wire', width: 0.04, p0: { x: 1, y: 1 }, p1: { x: 2, y: 2 } }] })).toBe(false)
+  })
+  it('works a later border out again when an earlier one is changed', () => {
+    st().loadProject(tulipGarden())
+    const add = (width: number) => {
+      const b = { width, corners: 'mitre' as const, design: 'fit' as const, pieces: null }
+      const r = applyBorder(st().project, b)
+      if ('error' in r) throw new Error(r.error)
+      st().update(() => r, { label: 'Border', kind: 'border', edit: { kind: 'border', ...b } })
+    }
+    add(1)
+    add(0.75)
+    const look = () => piecesOf(st().project).result
+    const had = look().pieces.length
+    expect(st().editStep(st().steps[0].id, { kind: 'border', width: 1.5, corners: 'mitre', design: 'fit', pieces: null })).toBeNull()
+    expect([look().pieces.length, look().gaps.length]).toEqual([had, 0])
   })
 })

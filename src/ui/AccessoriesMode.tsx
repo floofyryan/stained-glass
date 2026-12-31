@@ -13,6 +13,7 @@ import { useStore } from '../store/store'
 import { Canvas } from './Canvas'
 import { ShapeOptions, SnapSection, SymmetrySection } from './DrawPanel'
 import { GlassFills } from './glassLayers'
+import { hardwareList } from '../hardware/hardware'
 import { hangersText } from '../hardware/panel'
 import { HangersSection } from './HangersSection'
 import { NextStep } from './NextStep'
@@ -44,6 +45,9 @@ function AccessoriesPanel() {
   const totals = copperTotals(copper, panelOf(project.width, project.height, project.shape))
   const counts = fittingTotals(fittings)
   const hangers = project.shape?.object ? undefined : project.hangers
+  // a 3D object's lids, doors and chains are put on in Model, as they are part of its shape
+  const mesh = project.shape?.object?.params.mesh
+  const onShape = mesh?.hardware?.length ? hardwareList(mesh) : []
   // what the panel is about: what is picked, or else the tool in hand
   const hardware = parts.length ? !lines.length : !lines.length && tool === 'fitting'
   const both = lines.length > 0 && parts.length > 0
@@ -74,7 +78,7 @@ function AccessoriesPanel() {
 
       {tool === 'text' && <TextOptions />}
       {tool === 'shape' && <ShapeOptions />}
-      {(totals.length + counts.length > 0 || hangers) && (
+      {(totals.length + counts.length + onShape.length > 0 || hangers) && (
         <section>
           <h3>What you need</h3>
           {totals.map((t) => (
@@ -88,10 +92,20 @@ function AccessoriesPanel() {
             </p>
           ))}
           {hangers && <p className="stat">{hangersText(hangers)}</p>}
+          {onShape.map((h) => (
+            <p className="stat" key={h.name + h.detail}>
+              {h.count > 1 ? `${h.count} ${h.name.toLowerCase()}` : h.name} <span className="muted">{h.detail}</span>
+            </p>
+          ))}
+          {onShape.length > 0 && (
+            <button className="link" onClick={() => set({ mode: 'model' })}>
+              Change the shape’s hinges and hangers in Model
+            </button>
+          )}
           {totals.length > 0 && <p className="hint">Allow a little extra copper for bends and joins.</p>}
           {totals.length + counts.length > 0 && (
             <div className="row small">
-              <button onClick={() => removeAll([...copper, ...fittings].map((c) => c.id))}>{hangers ? 'Remove all but the hangers' : 'Remove all accessories'}</button>
+              <button onClick={() => removeAll([...copper, ...fittings].map((c) => c.id))}>{hangers || onShape.length ? 'Remove what was added here' : 'Remove all accessories'}</button>
             </div>
           )}
         </section>

@@ -9,8 +9,10 @@ import { newell, vadd, vcross, vdot, vnorm, vscale } from './v3'
 const EPS = 1e-4
 /** Overlaps smaller than this (in) are touching, not overlapping. */
 const TOUCH = 1 / 128
+/** Bend that two faces apart from each other may have between them (in). */
+const FLAT = 1 / 16
 
-type F = { ps: V3[]; n: V3; d: number; lo: V3; hi: V3; u: V3; w: V3; q: Pt[] }
+type F = { loop: number[]; /** how far its corners are off its plane */ bend: number; ps: V3[]; n: V3; d: number; lo: V3; hi: V3; u: V3; w: V3; q: Pt[] }
 
 const inside = (p: Pt, poly: Pt[]) => {
   let c = false
@@ -62,7 +64,9 @@ export function faceClashes(m: Mesh): { crossing: string[]; doubled: string[] } 
     const u = vnorm(vcross(Math.abs(n[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0], n))
     const w = vcross(n, u)
     const at = (k: number, fn: (...x: number[]) => number) => fn(...ps.map((p) => p[k]))
-    return { ps, n, d: vdot(n, ps[0]), lo: [at(0, Math.min), at(1, Math.min), at(2, Math.min)], hi: [at(0, Math.max), at(1, Math.max), at(2, Math.max)], u, w, q: ps.map((p) => ({ x: vdot(p, u), y: vdot(p, w) })) }
+    // the plane through its middle, so a slightly bent face is as near it as can be on every side
+    const d = ps.reduce((t, p) => t + vdot(n, p), 0) / ps.length
+    return { loop: f.loop, bend: Math.max(...ps.map((p) => Math.abs(vdot(n, p) - d))), ps, n, d, lo: [at(0, Math.min), at(1, Math.min), at(2, Math.min)], hi: [at(0, Math.max), at(1, Math.max), at(2, Math.max)], u, w, q: ps.map((p) => ({ x: vdot(p, u), y: vdot(p, w) })) }
   })
   const crossing = new Set<string>(), doubled = new Set<string>()
   const order = fs.map((_, i) => i).sort((a, b) => fs[a].lo[0] - fs[b].lo[0])
@@ -72,6 +76,10 @@ export function faceClashes(m: Mesh): { crossing: string[]; doubled: string[] } 
       const j = order[y], B = fs[j]
       if (B.lo[0] > A.hi[0] + EPS) break
       if (B.lo[1] > A.hi[1] + EPS || B.hi[1] < A.lo[1] - EPS || B.lo[2] > A.hi[2] + EPS || B.hi[2] < A.lo[2] - EPS) continue
+      // faces are allowed a little bend, so only what goes deeper than that is a cut; faces joined
+      // at a corner can be bent by more, which is a problem of its own
+      const bend = A.bend + B.bend
+      const slack = Math.max(EPS, A.loop.some((v) => B.loop.includes(v)) ? bend : Math.min(bend, FLAT))
       const db = B.ps.map((p) => vdot(p, A.n) - A.d)
       if (db.every((d) => Math.abs(d) < EPS)) {
         // the same plane: do they share ground?
@@ -79,9 +87,9 @@ export function faceClashes(m: Mesh): { crossing: string[]; doubled: string[] } 
         if (shareGround(A.q, q)) doubled.add(m.faces[i].id), doubled.add(m.faces[j].id)
         continue
       }
-      if (db.every((d) => d > -EPS) || db.every((d) => d < EPS)) continue
+      if (db.every((d) => d > -slack) || db.every((d) => d < slack)) continue
       const da = A.ps.map((p) => vdot(p, B.n) - B.d)
-      if (da.every((d) => d > -EPS) || da.every((d) => d < EPS)) continue
+      if (da.every((d) => d > -slack) || da.every((d) => d < slack)) continue
       // where their planes meet: do both cover the same stretch of it?
       const dir = vnorm(vcross(A.n, B.n))
       const c = vdot(A.n, B.n)
@@ -97,7 +105,7 @@ export function faceClashes(m: Mesh): { crossing: string[]; doubled: string[] } 
           if (e - s < TOUCH) return false
           const t = (s + e) / 2
           // running along an edge of either is touching (a T-joint), not crossing
-          return rim({ x: oa.x + ua.x * t, y: oa.y + ua.y * t }, A.q) > EPS * 10 && rim({ x: ob.x + ub.x * t, y: ob.y + ub.y * t }, B.q) > EPS * 10
+          return rim({ x: oa.x + ua.x * t, y: oa.y + ua.y * t }, A.q) > Math.max(EPS * 10, slack) && rim({ x: ob.x + ub.x * t, y: ob.y + ub.y * t }, B.q) > Math.max(EPS * 10, slack)
         }),
       )
       if (hit) crossing.add(m.faces[i].id), crossing.add(m.faces[j].id)

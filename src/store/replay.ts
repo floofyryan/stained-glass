@@ -44,6 +44,11 @@ function knowEdges(f: Feature, m: Mesh | null | undefined): Feature {
   }) }
 }
 
+const newLines = (was: Project, now: Project) => {
+  const known = new Set(was.lines.map((l) => l.id))
+  return now.lines.some((l) => !known.has(l.id))
+}
+
 /** Finds an earlier modelling step among steps already run. */
 export const sourceIn = (start: Project, steps: Step[]) => (key: string): { mesh: Mesh; feature: Feature } | null => {
   const i = steps.findIndex((s) => s.edit?.kind === 'feature' && s.edit.feature.key === key)
@@ -94,7 +99,9 @@ export function replay(steps: Step[], was: Project, now: Project, done: { start:
         maps.set(a, { b, m })
         diff = mapDiff(diff, m.line, m.point)
       }
-      next = applyDiff(prev, diff)
+      // a border or lettering is worked out from the lines under it: with new lines there, work it out again
+      const again = (e?.kind === 'border' || e?.kind === 'text') && !b && newLines(oldBefore, prev) ? runEdit(prev, e) : null
+      next = again && !('error' in again) ? again : applyDiff(prev, diff)
     }
     const { problem: _p, ...clean } = step
     if ('error' in next) {

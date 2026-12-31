@@ -148,6 +148,13 @@ describe('pieces that can’t be cut', () => {
     expect(out.fixes()[0].apply(box.lines).map((l) => l.id)).toEqual(['m'])
   })
 
+  it('tells apart the same thing wrong with two pieces at one spot', () => {
+    const d = design([line('m', 0, 6, 12, 6)])
+    const at = { x: 0, y: 6 }
+    const [a, b] = cutProblems(d, [issue(d, 1, { kind: 'sharp', at }), issue(d, 2, { kind: 'sharp', at })])
+    expect(a.key).not.toBe(b.key)
+  })
+
   it('tells crossing hinge lines apart', () => {
     const d = design([line('v', 6, 0, 6, 12), line('h', 0, 6, 12, 6)])
     const hinge = (l: LeadLine) => ({ id: l.id, pieceId: 'panel', number: 0, kind: 'hinge-line', severity: 'warning', message: '', at: { x: 6, y: 6 }, show: { lines: [l], note: '' } }) as unknown as Issue

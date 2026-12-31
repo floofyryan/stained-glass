@@ -262,12 +262,19 @@ const tried = (f: PieceFix): Fix => ({
 })
 
 export function cutProblems(d: Design, issues: Issue[], look?: Look): Problem[] {
+  // two pieces can have the same thing wrong at the same spot, such as a sharp point each side of a line
+  const seen = new Map<string, number>()
+  const keys = new Map(issues.map((i) => {
+    const k = cutKey(i), n = (seen.get(k) ?? 0) + 1
+    seen.set(k, n)
+    return [i, n > 1 ? `${k}#${n}` : k]
+  }))
   return issues.map((i): Problem => {
     const mates = on(d.symmetry)
-      ? issues.filter((x) => x !== i && x.kind === i.kind && symmetricPoints(i.at, d.symmetry, d.panel).some((q) => dist(q, x.at) < 0.02)).map(cutKey)
+      ? issues.filter((x) => x !== i && x.kind === i.kind && symmetricPoints(i.at, d.symmetry, d.panel).some((q) => dist(q, x.at) < 0.02)).map((x) => keys.get(x)!)
       : []
     return {
-      key: cutKey(i),
+      key: keys.get(i)!,
       group: 'cut',
       kind: i.kind,
       severity: i.severity,

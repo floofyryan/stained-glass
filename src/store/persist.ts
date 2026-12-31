@@ -4,7 +4,7 @@ import { readGlass, readMotifs, readProject, type Motif } from '../model/fileFor
 import type { GlassSheet, Project } from '../model/types'
 import { dbAll, dbDelete, dbGet, dbPut } from './db'
 import { useStore, type Mode } from './store'
-import { readDiff, rebase, type Step } from './timeline'
+import { readDiff, rebase, sameDesign, type Step } from './timeline'
 
 const SAVE_DELAY = 500
 
@@ -70,9 +70,10 @@ export async function loadTimeline() {
     // a project changed elsewhere (an import over it, an older version) no longer matches its timeline
     // (compared as they'd be read from a save, since replayed steps can list a line's points in another order)
     const was = readProject(at)
-    const same = (p: Project) => JSON.stringify([p.lines, p.assignments, p.bars, p.breaks, p.sectionNames, p.copper ?? [], p.fittings ?? []])
-    if (same(was) !== same(readProject(project))) return
-    if (useStore.getState().project.id === project.id) useStore.setState({ start, steps, cursor, project: withObject(project, was) })
+    if (!sameDesign(was, readProject(project))) return
+    const now = withObject(project, was)
+    if (cursor) steps[cursor - 1] = { ...steps[cursor - 1], after: now }
+    if (useStore.getState().project.id === project.id) useStore.setState({ start, steps, cursor, project: now })
   } catch {
     /* an unreadable timeline is simply not restored */
   }

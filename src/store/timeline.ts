@@ -134,6 +134,17 @@ export function readDiff(d: Diff & Partial<Record<'copper' | 'fittings', ById<{ 
   return { ...rest, lists: { ...d.lists, ...(copper ? { copper } : {}), ...(fittings ? { fittings } : {}) } }
 }
 
+/**
+ * Whether two projects hold the same design. Their lists may be in another
+ * order: replayed steps put what they add last, while drawing and lettering
+ * can put it anywhere.
+ */
+export const sameDesign = (a: Project, b: Project): boolean => {
+  const sorted = (xs: { id: string }[] = []) => [...xs].sort((x, y) => (x.id < y.id ? -1 : x.id > y.id ? 1 : 0))
+  const text = (p: Project) => JSON.stringify([p.lines, p.assignments, p.bars, p.breaks, p.sectionNames, p.copper, p.fittings].map(sorted))
+  return text(a) === text(b)
+}
+
 /** Re-apply steps on top of a new starting point. */
 export function rebase(steps: Step[], start: Project): Step[] {
   let prev = start
