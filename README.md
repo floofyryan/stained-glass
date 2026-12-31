@@ -159,6 +159,10 @@ move.
   - **Broken symmetry**: lines that don't match their partner glow, dashes show where
     a copy is missing, and the fixes are to move either line to match, add the copy,
     or take the odd one out.
+  - **Moving lines** (Select, V): drag a line, a joint or a curve's handles. Lines
+    joined to what you drag stretch to stay joined, ends slide along the panel's
+    edge or the line they rest on, and glass stays with its piece. Hold Alt to pull
+    a line free.
   - **Shapes** (S): rectangles, ellipses, regular polygons and stars. Shift makes
     squares and circles; Alt draws from the centre.
   - **Symmetry**: mirror left/right, top/bottom, four ways, or repeat around the

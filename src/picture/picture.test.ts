@@ -120,8 +120,8 @@ describe('designs from pictures', () => {
     expect(d.lines).toEqual([])
   })
 
-  it.each(['circle', 'oval', 'arch', 'gothic', 'hexagon'] as const)('fits a %s panel', (kind) => {
-    const p: PanelSize = { width: 12, height: 12, shape: { kind } as PanelSize['shape'] }
+  it.each(['oval', 'rounded', 'arch', 'gothic', 'polygon'] as const)('fits a %s panel', (kind) => {
+    const p: PanelSize = { width: 12, height: 12, shape: { kind } }
     const d = design(p, scene)
     expect(d.pieces.length).toBeGreaterThan(3)
     expectSound(p, d)

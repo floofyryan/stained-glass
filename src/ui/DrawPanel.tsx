@@ -9,6 +9,7 @@ import { TextOptions } from './TextOptions'
 import { usePieces } from '../store/analysis'
 import { newLineId, useStore } from '../store/store'
 import { InchInput, justCorrected } from './InchInput'
+import { touch } from './keys'
 import { NumInput } from './NumInput'
 import { clipLinesToPanel, refitLines, type BorderDesign, type ShapeKind, type SymmetryMode } from '../geometry/shapes'
 import { copyFaceDesign, matchingFaceMaps, OBJECT_LABELS, repeatCopies } from '../geometry/object3d'
@@ -117,12 +118,13 @@ export function DrawPanel() {
               Delete
             </button>
           </div>
+          <p className="hint">Drag it to move it: lines joined to it stretch to follow. {touch ? '' : 'Hold Alt to pull it free.'}</p>
         </section>
       )}
       {sel.length > 1 && (
         <section>
           <h3>{sel.length} lines selected</h3>
-          <p className="hint">Drag any selected line to move them together. Shift-click adds or removes lines.</p>
+          <p className="hint">Drag any selected line to move them together: lines joined to them stretch to follow. {touch ? '' : 'Hold Alt to pull them free. '}Shift-click adds or removes lines.</p>
           <button className="danger" onClick={() => deleteLines(selection)}>
             Delete
           </button>

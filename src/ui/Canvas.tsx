@@ -2,9 +2,10 @@ import { outlinePath, panelOf } from '../geometry/outline'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { isCurve, lineToSvgPath, nearestOnLine, quadControlThrough, quadToCubic } from '../geometry/bezier'
-import { pieceAt } from '../geometry/regions'
+import { pieceAt, type Piece } from '../geometry/regions'
 import { faceAt } from '../geometry/object3d'
 import { ObjectNetLayer } from './ObjectNetLayer'
+import { dragJoint, dragLines, joinsOf, keepGlass, moveLine, type Joins } from '../geometry/drag'
 import { shapeFromDrag, symmetryTransforms } from '../geometry/shapes'
 import { takeFiles } from './dropIn'
 import { isProjectFile } from './openFile'
@@ -15,19 +16,18 @@ import type { TextPlace } from '../geometry/text'
 import type { CopperLine, Fitting, FittingKind, LeadLine, Pt } from '../model/types'
 import { settleText } from '../store/features'
 import { fmtIn } from '../model/units'
-import { usePieces } from '../store/analysis'
+import { piecesOf, usePieces } from '../store/analysis'
 import { newCopperId, newLineId, useStore } from '../store/store'
 import { CopperLines } from './copperLayer'
 import { FittingShapes } from './fittingLayer'
 import { ProblemLayer } from './ProblemLayer'
 import { ReviewCard } from './ReviewCard'
 import { focusText, textMiddle } from './TextOptions'
-import { pressedBySpace, takesLetters } from './keys'
+import { pressedBySpace, takesLetters, touch } from './keys'
 import { constrainAngle, snapPoint, type SnapResult } from './snap'
 import { useView, ViewContext } from './viewContext'
 
 /** Hints for the tool in use. Without a keyboard, only what fingers can do. */
-const touch = typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches
 const hint = (parts: string[]) =>
   touch
     ? [...parts.filter((h) => !/^(Shift|Alt|Enter|Esc)/.test(h)).map((h) => h.replace(/^Click/, 'Tap').replace('then click', 'then tap')), ...(parts.some((h) => /^(Enter|Esc)/.test(h)) ? ['double-tap to stop'] : [])].join(' · ')
@@ -39,10 +39,10 @@ type Draft = { kind: 'line' | 'curve'; p0: Pt; p1?: Pt } | null
 
 type Drag =
   | { type: 'pan'; start: Pt; pan: Pt }
-  | { type: 'endpoint'; refs: { id: string; end: 'p0' | 'p1' }[]; origin: Pt; moved: boolean }
+  | { type: 'endpoint'; joins: Joins; /** lines that move with it, never to be snapped to */ own: Set<string>; origin: Pt; moved: boolean }
   | { type: 'control'; id: string; which: 'c1' | 'c2'; anchor: Pt; partners: { id: string; which: 'c1' | 'c2'; len: number }[] }
   | { type: 'pen'; /** the path stops at this point */ ends: boolean }
-  | { type: 'line'; ids: string[]; start: Pt; origs: Map<string, LeadLine>; fits: Map<string, Fitting>; moved: boolean }
+  | { type: 'line'; ids: Set<string>; start: Pt; joins: Joins; fits: Map<string, Fitting>; moved: boolean }
   | { type: 'fitting'; id: string; grab: Pt; start: Pt; moved: boolean }
   | { type: 'image'; id: string; start: Pt; orig: Pt; moved: boolean }
   | { type: 'image-resize'; id: string; anchor: Pt; aspect: number }
@@ -73,6 +73,8 @@ export function Canvas({ children, overlay, onPieceClick }: { children?: ReactNo
   const [dropping, setDropping] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
   const drag = useRef<Drag>(null)
+  /** the design when a line was picked up */
+  const before = useRef<{ lines: LeadLine[]; pieces: Piece[] } | null>(null)
   const fingers = useRef(new Map<number, Pt>())
   const waiting = useRef<React.PointerEvent | null>(null)
   const lastTap = useRef<{ at: Pt; time: number } | null>(null)
@@ -100,7 +102,7 @@ export function Canvas({ children, overlay, onPieceClick }: { children?: ReactNo
   const newId = copper ? newCopperId : newLineId
   const fittings = project.fittings ?? NO_FITTINGS
   /** Change the lines being drawn, as part of a drag. */
-  const dragLines = (fn: <T extends LeadLine>(l: T) => T) => update((p) => (copper ? { ...p, copper: (p.copper ?? []).map(fn) } : { ...p, lines: p.lines.map(fn) }), false)
+  const changeLines = (fn: <T extends LeadLine>(l: T) => T) => update((p) => (copper ? { ...p, copper: (p.copper ?? []).map(fn) } : { ...p, lines: p.lines.map(fn) }), false)
   const dragFittings = (fn: (f: Fitting) => Fitting) => update((p) => ({ ...p, fittings: (p.fittings ?? []).map(fn) }), false)
   const { pieces } = usePieces()
 
@@ -308,14 +310,21 @@ export function Canvas({ children, overlay, onPieceClick }: { children?: ReactNo
     if (next.length > 1 && next.includes(f.id)) grabAll(next, p)
     else drag.current = { type: 'fitting', id: f.id, grab: sub(f.at, p), start: p, moved: false }
   }
+  /** What is joined to what. Copper lies on top, so only copper holds copper; text keeps its letters. */
+  const joins = () => joinsOf(lines, copper ? [] : [...panel.lines, ...panel.folds], new Set(lines.filter(groupOf).map((l) => l.id)))
+  /** The lines as a drag leaves them: some changed, the rest as they were when it began. */
+  const become = (from: Joins, changed: Map<string, LeadLine>) => {
+    const was = new Map(from.lines.map((l) => [l.id, l]))
+    changeLines(<T extends LeadLine>(l: T) => (changed.get(l.id) ?? was.get(l.id) ?? l) as T)
+  }
   /** Dragging one of several picked things moves them all. */
   const grabAll = (ids: string[], p: Pt) => {
     const picked = new Set(ids)
     drag.current = {
       type: 'line',
-      ids,
+      ids: picked,
       start: p,
-      origs: new Map(lines.filter((x) => picked.has(x.id)).map((x) => [x.id, x])),
+      joins: joins(),
       fits: new Map(copper ? fittings.filter((x) => picked.has(x.id)).map((x) => [x.id, x]) : []),
       moved: false,
     }
@@ -377,12 +386,26 @@ export function Canvas({ children, overlay, onPieceClick }: { children?: ReactNo
       return
     }
     if (tool === 'select') {
+      before.current = { lines: project.lines, pieces }
+      // the nearest joint (dragging it moves every line that meets there)
+      let endHit: Pt | null = null
+      let bestD = HIT_PX * px * 1.2
+      for (const l of lines.filter((x) => !groupOf(x)))
+        for (const q of [l.p0, l.p1]) {
+          const d = dist(q, p)
+          if (d < bestD) {
+            bestD = d
+            endHit = q
+          }
+        }
+      // one on show always wins over a handle beside it; any other, when it is the nearer
+      const shown = !!endHit && handled.some((l) => dist(l.p0, endHit!) < 1e-6 || dist(l.p1, endHit!) < 1e-6)
       // control handles of selected curves
-      for (const { id } of handled) {
+      for (const { id } of shown ? [] : handled) {
         const l = lines.find((x) => x.id === id)
         if (l && isCurve(l))
           for (const which of ['c1', 'c2'] as const)
-            if (dist(l[which]!, p) < HIT_PX * px * 1.2) {
+            if (dist(l[which]!, p) < Math.min(HIT_PX * px * 1.2, endHit ? bestD : Infinity)) {
               checkpoint({ label: 'Reshaped curve', kind: 'move' })
               const anchor = which === 'c1' ? l.p0 : l.p1
               const dirMine = sub(l[which]!, anchor)
@@ -406,26 +429,13 @@ export function Canvas({ children, overlay, onPieceClick }: { children?: ReactNo
       }
       const fit = fittingAt(p)
       if (fit) return grabFitting(fit, p, e.shiftKey)
-      // endpoints (moves every coincident end)
-      let endHit: Pt | null = null
-      let bestD = HIT_PX * px * 1.2
-      for (const l of lines.filter((x) => !groupOf(x)))
-        for (const q of [l.p0, l.p1]) {
-          const d = dist(q, p)
-          if (d < bestD) {
-            bestD = d
-            endHit = q
-          }
-        }
       if (endHit) {
-        const refs: { id: string; end: 'p0' | 'p1' }[] = []
-        for (const l of lines) {
-          if (dist(l.p0, endHit) < 1e-6) refs.push({ id: l.id, end: 'p0' })
-          if (dist(l.p1, endHit) < 1e-6) refs.push({ id: l.id, end: 'p1' })
-        }
-        checkpoint({ label: refs.length > 1 ? 'Moved a joint' : 'Moved a line end', kind: 'move' })
-        drag.current = { type: 'endpoint', refs, origin: endHit, moved: false }
-        if (!e.shiftKey) set({ selection: [...new Set(refs.map((r) => r.id))] })
+        const at = endHit
+        const own = lines.filter((l) => !groupOf(l) && (dist(l.p0, at) < 1e-3 || dist(l.p1, at) < 1e-3)).map((l) => l.id)
+        checkpoint({ label: own.length > 1 ? 'Moved a joint' : 'Moved a line end', kind: 'move' })
+        const from = joins()
+        drag.current = { type: 'endpoint', joins: from, own: new Set(dragJoint(from, at, add(at, { x: 0.01, y: 0.01 })).keys()), origin: at, moved: false }
+        if (!e.shiftKey) set({ selection: own })
         return
       }
       const l = hitLine(p)
@@ -437,9 +447,10 @@ export function Canvas({ children, overlay, onPieceClick }: { children?: ReactNo
         if (e.shiftKey) next = selection.includes(l.id) ? selection.filter((x) => !own.includes(x)) : [...selection, ...own]
         else if (!selection.includes(l.id)) next = own
         set({ selection: next })
-        checkpoint()
         // dragging a selected line moves the whole selection
-        grabAll(next.includes(l.id) ? next : [l.id], p)
+        const all = next.includes(l.id) ? next : [l.id]
+        checkpoint(copper ? undefined : { label: `Moved ${all.length} line${all.length === 1 ? '' : 's'}`, kind: 'move' })
+        grabAll(all, p)
       } else set({ selection: [] })
       return
     }
@@ -528,25 +539,10 @@ export function Canvas({ children, overlay, onPieceClick }: { children?: ReactNo
       return
     }
     if (d?.type === 'endpoint') {
-      const ids = new Set(d.refs.map((r) => r.id))
-      const s = doSnap(p, [d.origin], undefined, ids)
+      const s = doSnap(p, [d.origin], undefined, d.own)
       setSnap(s)
       d.moved = true
-      dragLines((l) => {
-        const refs = d.refs.filter((r) => r.id === l.id)
-        if (!refs.length) return l
-        const nl = { ...l }
-        for (const r of refs) {
-          const old = l[r.end]
-          nl[r.end] = s.p
-          // keep curve handles attached to their endpoint
-          if (isCurve(l)) {
-            const key = r.end === 'p0' ? 'c1' : 'c2'
-            nl[key] = add(l[key]!, sub(s.p, old))
-          }
-        }
-        return nl
-      })
+      become(d.joins, dragJoint(d.joins, d.origin, s.p))
       return
     }
     if (d?.type === 'pen') {
@@ -562,7 +558,7 @@ export function Canvas({ children, overlay, onPieceClick }: { children?: ReactNo
     if (d?.type === 'control') {
       const v = sub(p, d.anchor)
       const lv = Math.hypot(v.x, v.y)
-      dragLines((l) => {
+      changeLines((l) => {
         if (l.id === d.id) return { ...l, [d.which]: p }
         const partner = !e.altKey && lv > 1e-9 ? d.partners.find((q) => q.id === l.id) : undefined
         if (!partner) return l
@@ -574,11 +570,8 @@ export function Canvas({ children, overlay, onPieceClick }: { children?: ReactNo
       const delta = sub(p, d.start)
       if (!d.moved && Math.hypot(delta.x, delta.y) < 3 * px) return
       d.moved = true
-      const mv = (q?: Pt) => (q ? add(q, delta) : undefined)
-      dragLines((l) => {
-        const o = d.origs.get(l.id)
-        return o ? { ...l, p0: mv(o.p0)!, p1: mv(o.p1)!, ...(o.c1 && o.c2 ? { c1: mv(o.c1), c2: mv(o.c2) } : {}) } : l
-      })
+      // Alt pulls them free of whatever they are joined to
+      become(d.joins, e.altKey ? new Map(d.joins.lines.filter((l) => d.ids.has(l.id)).map((l) => [l.id, moveLine(l, delta)])) : dragLines(d.joins, d.ids, delta))
       if (d.fits.size) dragFittings((f) => (d.fits.has(f.id) ? { ...f, at: add(d.fits.get(f.id)!.at, delta) } : f))
       return
     }
@@ -617,6 +610,15 @@ export function Canvas({ children, overlay, onPieceClick }: { children?: ReactNo
       setSnap(null)
       return
     }
+    if (!copper && before.current && (d?.type === 'line' || d?.type === 'endpoint' || d?.type === 'control')) {
+      const { lines: was, pieces: had } = before.current
+      const p = useStore.getState().project
+      if (p.lines !== was && p.assignments.length) {
+        const assignments = keepGlass(p.assignments, had, was, p.lines, piecesOf(p).result.pieces)
+        if (assignments.some((a, i) => a !== p.assignments[i])) update((x) => ({ ...x, assignments }), false)
+      }
+    }
+    before.current = null
     // a drag becomes one timeline step (one that changed nothing is dropped)
     useStore.getState().commitPending()
     setSnap(null)
@@ -907,6 +909,10 @@ export function Canvas({ children, overlay, onPieceClick }: { children?: ReactNo
                         <circle cx={l.c2!.x} cy={l.c2!.y} r={handleR} className="handle ctrl" />
                       </>
                     )}
+                  </g>
+                ))}
+                {handled.map((l) => (
+                  <g key={l.id} className="handles">
                     <rect x={l.p0.x - handleR} y={l.p0.y - handleR} width={handleR * 2} height={handleR * 2} className="handle" />
                     <rect x={l.p1.x - handleR} y={l.p1.y - handleR} width={handleR * 2} height={handleR * 2} className="handle" />
                   </g>

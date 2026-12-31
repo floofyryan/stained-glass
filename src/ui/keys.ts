@@ -13,3 +13,6 @@ export const takesLetters = (t: EventTarget | null): boolean => isTextBox(t) || 
 
 /** A button or tick reached with the Tab key: Space and Enter press it. (One only clicked with the mouse doesn't count.) */
 export const pressedBySpace = (t: EventTarget | null): boolean => t instanceof HTMLElement && t.matches('button, a, summary, input, select') && t.matches(':focus-visible')
+
+/** Worked with fingers: no Shift or Alt to hold. */
+export const touch = typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches
