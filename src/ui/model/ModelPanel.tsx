@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { buildObject } from '../../geometry/object3d'
-import { checkMesh, DEFAULT_CHECK, edgeEnds, edgeKey, edges, faceArea, faceBox, faceLabel, faceVerts, flatness, meshBounds, weld } from '../../mesh/mesh'
-import { moveVerts, noSel, selFrom } from '../../mesh/ops'
+import { edgeEnds, edges, faceArea, faceBox, faceLabel, faceVerts, flatness, meshBounds, weld } from '../../mesh/mesh'
+import { moveVerts, noSel } from '../../mesh/ops'
 import { parseOBJ, parseSTL, prepareImport, toOBJ, toSTL } from '../../mesh/io'
 import { buildSurface, primitive, PRIMITIVES, PROFILE_NAMES, radiusForSide, type PrimitiveName, type ProfileName, type SurfaceSpec } from '../../mesh/shapes'
 import { vadd, vdist, vmean, vsub } from '../../mesh/v3'
@@ -10,6 +10,7 @@ import { fmtArea, fmtIn } from '../../model/units'
 import { adjustLast, applyModifiers, commitMesh, commitModifiers, currentMesh, runOp, useModel, type Pivot, type SnapMode } from '../../store/model'
 import { evalModifiers, MODIFIER_NAMES } from '../../mesh/modifiers'
 import type { Modifier } from '../../model/types'
+import { biggestSheet, showMeshProblem, useMeshProblems, useMeshReview } from '../../store/meshReview'
 import { useStore } from '../../store/store'
 import { InchInput } from '../InchInput'
 import { NumInput } from '../NumInput'
@@ -25,17 +26,16 @@ export function ModelPanel({ mesh, onFrame }: { mesh: Mesh; onFrame: (face: numb
   const md = useModel()
   const library = useStore((s) => s.library)
   const object = useStore((s) => s.project.shape?.object)
-  // the largest sheet you have (most are 6 × 4)
-  const sheet = useMemo<[number, number]>(() => {
-    const big = library.filter((g) => !g.isScrap).sort((a, b) => b.width * b.height - a.width * a.height)[0]
-    return big ? [Math.max(big.width, big.height), Math.min(big.width, big.height)] : [6, 4]
-  }, [library])
+  const sheet = biggestSheet(library)
   const mods = object?.params.kind === 'mesh' ? object.params.modifiers : undefined
   // the glass is checked as it will be made: with the live copies
   const full = useMemo(() => evalModifiers(mesh, mods), [mesh, mods])
   // until you change the shape itself, picking a starting shape is the first thing to do
   const untouched = useStore((s) => s.steps.slice(0, s.cursor).every((st) => st.label.startsWith('Shape') || st.label.startsWith('New')))
-  const issues = useMemo(() => checkMesh(full, { ...DEFAULT_CHECK, sheet }), [full, sheet])
+  const { all: found, left: undecided } = useMeshProblems()
+  // what can't be made still counts when you leave it; the rest goes quiet
+  const mustFix = found.filter((p) => p.severity === 'error').length
+  const checkNote = mustFix ? undefined : undecided.length ? `${undecided.length} to consider` : found.length ? `${found.length} left as ${found.length === 1 ? 'it is' : 'they are'}` : 'all good'
   const parts = useMemo(() => {
     if (object?.params.kind !== 'mesh') return null
     try {
@@ -83,8 +83,8 @@ export function ModelPanel({ mesh, onFrame }: { mesh: Mesh; onFrame: (face: numb
       <Section id="model-live" title="Live changes" openWhen={!!mods?.length} badge={mods?.some((x) => x.on) ? <span className="tab-badge">{mods.filter((x) => x.on).length}</span> : undefined}>
         <LiveChanges mods={mods ?? []} />
       </Section>
-      <Section id="model-check" title="Glass check" openWhen={issues.some((i) => i.severity === 'error')} note={issues.some((i) => i.severity === 'error') ? undefined : issues.length ? `${issues.length} to consider` : 'all good'} badge={issues.filter((i) => i.severity === 'error').length ? <span className="tab-badge todo">{issues.filter((i) => i.severity === 'error').length}</span> : undefined}>
-        <GlassCheck mesh={mesh} full={full} issues={issues} sheet={sheet} />
+      <Section id="model-check" title="Glass check" openWhen={mustFix > 0 || !!md.review} note={checkNote} badge={mustFix ? <span className="tab-badge todo">{mustFix}</span> : undefined}>
+        <GlassCheck sheet={sheet} />
       </Section>
       <Section id="model-pattern" title="Pattern" defaultOpen={false}>
         <p className="small">
@@ -376,48 +376,50 @@ function SelectionInfo({ mesh, sheet, onFrame }: { mesh: Mesh; sheet: [number, n
   )
 }
 
-function GlassCheck({ mesh, full, issues, sheet }: { mesh: Mesh; /** with its live copies: what was checked */ full: Mesh; issues: ReturnType<typeof checkMesh>; sheet: [number, number] }) {
-  const md = useModel()
-  const select = (i: (typeof issues)[number]) => {
-    // only your own part can be picked, so leave out anything on a live copy
-    const mine = new Set(mesh.faces.map((f) => f.id))
-    const faces = i.faces?.filter((id) => mine.has(id)) ?? []
-    const own = (v: number) => mesh.verts.findIndex((p) => vdist(p, full.verts[v]) < 1e-6)
-    const known = edges(mesh)
-    const es = (i.edges ?? []).map((k) => edgeEnds(k).map(own)).filter(([a, b]) => a >= 0 && b >= 0).map(([a, b]) => edgeKey(a, b)).filter((k) => known.has(k))
-    if (faces.length) md.set({ edit: true, selectMode: 'face', sel: selFrom(mesh, 'face', { faces }) })
-    else if (es.length) md.set({ edit: true, selectMode: 'edge', sel: selFrom(mesh, 'edge', { edges: es }) })
-    else window.dispatchEvent(new CustomEvent('gs-toast', { detail: 'That’s on one of the live copies. Change the part it copies, and the copy follows.' }))
-  }
-  const fix = OPERATORS.filter((o) => o.group === 'Glass')
-  if (!issues.length)
+function GlassCheck({ sheet }: { sheet: [number, number] }) {
+  const { all, left, declined } = useMeshProblems()
+  const shown = useMeshReview().problem
+  const again = declined.length > 0 && (
+    <p className="hint">
+      {declined.length} left as {declined.length === 1 ? 'it is' : 'they are'}.{' '}
+      <button className="link" onClick={() => {
+          useStore.getState().decline(declined.map((p) => p.key), false)
+          const { review, set } = useModel.getState()
+          if (review) set({ review: { ...review, no: 0 } })
+        }}>
+        Ask me again
+      </button>
+    </p>
+  )
+  if (!all.length)
     return (
       <p className="ok-text small">
         Every face is flat glass that fits a {sheet[0]}×{sheet[1]}" sheet, and every joint can be soldered.
       </p>
     )
+  // one row for each kind of problem; the card in the view goes through them
+  const kinds = [...new Set(left.map((p) => p.title))].map((title) => left.filter((p) => p.title === title))
   return (
     <>
       <ul className="issue-list">
-        {issues.map((i, k) => (
-          <li key={k} className={i.severity}>
-            <span>{i.text}</span>
-            {(i.faces || i.edges) && (
-              <button className="link" onClick={() => select(i)}>
-                Show
-              </button>
-            )}
+        {kinds.map((ps) => (
+          <li key={ps[0].title} className={`${ps[0].severity} ${ps.some((p) => p.key === shown?.key) ? 'picked' : ''}`}>
+            <span>
+              {ps[0].title}
+              {ps.length > 1 && ` · ${ps.length}`}
+            </span>
+            <button className="link" onClick={() => showMeshProblem(ps[0], left)} title="Show it on the model, and what would fix it">
+              Show
+            </button>
           </li>
         ))}
       </ul>
-      <div className="op-buttons">
-        {fix.map((o) => (
-          <button key={o.id} onClick={o.run} title={o.hint}>
-            {o.label}
-          </button>
-        ))}
-        {issues.some((i) => i.kind === 'flipped') && <button onClick={OPERATORS.find((o) => o.id === 'recalc')!.run}>Recalculate normals</button>}
-      </div>
+      {left.length > 0 && (
+        <button className="small-btn" onClick={() => showMeshProblem(left[0], left, { yes: 0, no: 0 })} title="See each one on the model, and accept or decline its fix">
+          {left.length === 1 ? 'Show me' : `Go through all ${left.length}, one at a time`}
+        </button>
+      )}
+      {again}
     </>
   )
 }

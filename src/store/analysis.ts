@@ -3,7 +3,6 @@ import { hangingLines } from '../geometry/hanging'
 import { assignmentsByPiece, detectPieces, type DetectResult } from '../geometry/regions'
 import { useStore } from './store'
 import { nearestOnEdge, panelOf } from '../geometry/outline'
-import type { PanelShape } from '../model/types'
 
 /** Memoise on argument identity (last call only), shared by all components. */
 export function memoLast<A extends unknown[], R>(fn: (...args: A) => R): (...args: A) => R {
@@ -26,22 +25,28 @@ export const detect = memoLast((w: number, h: number, lines: Parameters<typeof d
 const byPiece = memoLast(assignmentsByPiece)
 const hangingMemo = memoLast(hangingLines)
 
+type Drawn = { width: number; height: number; lines: LeadLine[]; assignments: PieceAssignment[]; shape?: PanelShape }
+
+/** The pieces a design makes, and any lead that is open. */
+export function piecesOf({ width, height, lines, assignments, shape }: Drawn) {
+  const result = detect(width, height, lines, shape)
+  return { result, assigned: byPiece(result.pieces, assignments), hanging: hangingMemo(lines, result.looseEnds) }
+}
+
 export function usePieces() {
   const width = useStore((s) => s.project.width)
   const height = useStore((s) => s.project.height)
   const lines = useStore((s) => s.project.lines)
   const assignments = useStore((s) => s.project.assignments)
   const shape = useStore((s) => s.project.shape)
-  const result = detect(width, height, lines, shape)
-  const assigned = byPiece(result.pieces, assignments)
-  const hanging = hangingMemo(lines, result.looseEnds)
+  const { result, assigned, hanging } = piecesOf({ width, height, lines, assignments, shape })
   return useMemo(() => ({ ...result, assigned, hanging }), [result, assigned, hanging])
 }
 
 import { checkPieces, checkStructure, type Issue } from '../geometry/checks'
 import { cuttingPieces, type CuttingPiece } from '../geometry/seams'
 import { grainAngleOf } from '../model/glass'
-import type { CheckSettings, GlassSheet, LayoutSettings, LeadLine, PieceAssignment, SeamSettings } from '../model/types'
+import type { CheckSettings, GlassSheet, LayoutSettings, LeadLine, PanelShape, PieceAssignment, Project, SeamSettings } from '../model/types'
 import type { Piece } from '../geometry/regions'
 
 const cuttingMemo = memoLast((pieces: Piece[], seams: SeamSettings) => cuttingPieces(pieces, seams))
@@ -71,16 +76,11 @@ const structureMemo = memoLast((w: number, h: number, lines: LeadLine[], graph: 
 })
 const allMemo = memoLast((a: Issue[], b: Issue[]) => [...b, ...a])
 
-export function useIssues(): Issue[] {
-  const { pieces, assigned } = usePieces()
-  const cutting = useCutting()
-  const library = useStore((s) => s.library)
-  const settings = useStore((s) => s.project.checks)
-  const layout = useStore((s) => s.project.layout)
-  const { graph } = usePieces()
-  const project = useStore((s) => s.project)
-  const structural = structureMemo(project.width, project.height, project.lines, graph, settings, project.shape)
-  return allMemo(issuesMemo(pieces, cutting, assigned, library, settings, layout), structural)
+/** Everything that would be hard to cut or weak in the panel. */
+export function issuesOf(project: Project, library: GlassSheet[]): Issue[] {
+  const { result, assigned } = piecesOf(project)
+  const structural = structureMemo(project.width, project.height, project.lines, result.graph, project.checks, project.shape)
+  return allMemo(issuesMemo(result.pieces, cuttingMemo(result.pieces, project.seams), assigned, library, project.checks, project.layout), structural)
 }
 
 import { planLayout, type GlassPlan, type NestPiece } from '../geometry/nesting'

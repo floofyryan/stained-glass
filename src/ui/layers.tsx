@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react'
-import { lineToSvgPath } from '../geometry/bezier'
 import { shapeToSvgPath } from '../geometry/polygon'
 import type { Piece } from '../geometry/regions'
 import { usePieces } from '../store/analysis'
+import { SymmetryMarks } from './ProblemLayer'
 import { SymmetryLayer } from './SymmetryLayer'
 import { useStore } from '../store/store'
 import { useView } from './viewContext'
@@ -43,19 +43,15 @@ export function DrawOverlay() {
   )
 }
 
-/** Gaps and hanging lines, marked on the drawing. The one picked in the list stands out. */
+/** Gaps, hanging lines and broken symmetry, marked on the drawing. ProblemLayer shows the one being looked at. */
 export function IssueMarks(): ReactNode {
-  const { gaps, dangling, looseEnds, hanging } = usePieces()
-  const selection = useStore((s) => s.selection)
+  const { gaps, dangling, looseEnds } = usePieces()
   const { px } = useView()
-  const picked = hanging.filter((h) => selection.includes(h.line.id))
   return (
     <g style={{ pointerEvents: 'none' }}>
+      <SymmetryMarks />
       {dangling.map(([a, b], i) => (
         <line key={i} x1={a.x} y1={a.y} x2={b.x} y2={b.y} className="dangling" />
-      ))}
-      {picked.map((h) => (
-        <path key={'h' + h.line.id} d={lineToSvgPath(h.line)} className="hanging-picked" />
       ))}
       {looseEnds.map((p, i) => (
         <circle key={'e' + i} cx={p.x} cy={p.y} r={6 * px} className="loose-end" />

@@ -163,6 +163,8 @@ export type Project = {
   seams: SeamSettings
   layout: LayoutSettings
   checks: CheckSettings
+  /** problems you chose to leave as they are */
+  declined?: string[]
   createdAt: number
   updatedAt: number
 }

@@ -38,6 +38,8 @@ type ModelState = {
   sel: Sel
   /** the mesh while an operation is in progress (shown instead of the saved one) */
   preview: Mesh | null
+  /** going through the glass check one problem at a time */
+  review: { key: string; place: number; pick: number; yes: number; no: number } | null
   tool: EditTool
   /** the tool picked on the shelf; one-off tools (Ctrl+R, K) go back to it */
   shelfTool: EditTool
@@ -77,6 +79,7 @@ export const useModel = create<ModelState>((set) => ({
   selectMode: 'face',
   sel: noSel(),
   preview: null,
+  review: null,
   tool: 'select',
   shelfTool: 'select',
   xray: false,

@@ -8,6 +8,7 @@ import { assignMany, assignPiece } from '../store/assign'
 import { useStore } from '../store/store'
 import { LibraryDialog, sizeLabel, Swatch } from './LibraryDialog'
 import { NextStep } from './NextStep'
+import { PieceLinks } from './PieceLinks'
 
 export function GlassPanel() {
   const quick = useQuickStatus()
@@ -162,7 +163,11 @@ export function GlassPanel() {
             </div>
           )
         })}
-        {unassigned > 0 && <p className="hint warn-text">{unassigned} piece{unassigned > 1 ? 's have' : ' has'} no glass yet.</p>}
+        {unassigned > 0 && (
+          <p className="warn-text">
+            {unassigned} piece{unassigned > 1 ? 's have' : ' has'} no glass yet: <PieceLinks pieces={pieces.filter((p) => !lib.has(assigned.get(p.id)?.glassId ?? ''))} />
+          </p>
+        )}
         {!usage.size && <p className="hint">Nothing assigned yet.</p>}
         <p className="hint">Area shown is finished piece area; the Sheets tab works out exactly what fits.</p>
       </Section>

@@ -350,18 +350,268 @@ textarea {
   stroke-opacity: 0.55;
   vector-effect: non-scaling-stroke;
 }
-.hanging-picked {
-  fill: none;
-  stroke: var(--bad);
-  stroke-width: 5px;
-  stroke-linecap: round;
-  vector-effect: non-scaling-stroke;
-}
 .issue.picked {
   background: var(--accent-soft);
+}
+/* ---- a problem on the drawing: red is what is there now, green is what the fix would put there ---- */
+.sym-marks,
+.problem {
+  pointer-events: none;
+}
+.sym-marks path,
+.problem path,
+.problem circle {
+  fill: none;
+  vector-effect: non-scaling-stroke;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.sym-marks .off {
+  stroke: #f0a020;
+  stroke-width: 9px;
+  stroke-opacity: 0.6;
+}
+.sym-marks .wanted,
+.problem .wanted {
+  stroke: #b86a00;
+  stroke-width: 2px;
+  stroke-dasharray: 5 5;
+}
+.sym-marks.quiet {
+  opacity: 0.35;
+}
+.problem .bad {
+  stroke: var(--bad);
+  stroke-width: 5px;
+}
+.problem .was {
+  stroke: var(--bad);
+  stroke-width: 4px;
+  stroke-dasharray: 7 6;
+}
+.problem .fix-edge {
+  stroke: #fff;
+  stroke-width: 8px;
+  stroke-opacity: 0.85;
+}
+.problem .fix {
+  stroke: #1f9d4d;
+  stroke-width: 4.5px;
+}
+.problem .like {
+  stroke: var(--accent);
+  stroke-width: 5px;
+  stroke-opacity: 0.75;
+}
+.problem .area {
+  fill: var(--bad);
+  fill-opacity: 0.2;
+  stroke: var(--bad);
+  stroke-width: 3.5px;
+}
+.problem .fits {
+  fill: rgba(255, 255, 255, 0.75);
+  stroke: var(--bad);
+  stroke-width: 2px;
+}
+.problem .across {
+  stroke: var(--bad);
+  stroke-width: 1.5px;
+  stroke-dasharray: 3 4;
+}
+.problem .corner {
+  fill: var(--bad);
+  fill-opacity: 0.3;
+  stroke: var(--bad);
+  stroke-width: 4.5px;
+}
+.problem .measure-edge {
+  stroke: #fff;
+  stroke-width: 6px;
+}
+.problem .measure {
+  stroke: var(--bad);
+  stroke-width: 2.5px;
+}
+.problem .measure-end {
+  fill: var(--bad);
+  stroke: #fff;
+  stroke-width: 1px;
+}
+.problem .here {
+  stroke: var(--bad);
+  stroke-width: 2px;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: problem-here 0.7s ease-out 2 both;
+}
+@keyframes problem-here {
+  from {
+    transform: scale(3);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .problem .here {
+    animation: none;
+  }
+}
+.problem .note path {
+  stroke: var(--bad);
+  stroke-width: 1.5px;
+}
+.problem .note rect {
+  fill: var(--bad);
+  stroke: #fff;
+  stroke-width: 1.5px;
+  vector-effect: non-scaling-stroke;
+}
+.problem .note text {
+  fill: #fff;
+  font-weight: 600;
+  text-anchor: middle;
+}
+/* ---- going through the problems, one at a time ---- */
+.review-card {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(400px, calc(100% - 20px));
+  max-height: calc(100% - 20px);
+  overflow-y: auto;
+  box-sizing: border-box;
+  background: #fff;
+  border: 1px solid #ddd6c8;
+  border-radius: 12px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.18);
+  padding: 10px 14px 12px;
+  z-index: 6;
+  font-size: 13px;
+}
+.review-card p {
+  margin: 4px 0;
+  line-height: 1.4;
+}
+.review-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.review-head .link {
+  font-size: 16px;
+  line-height: 1;
+  padding: 4px 7px;
+}
+.review-title {
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--bad);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  align-items: baseline;
+}
+.review-title.warning {
+  color: #a86200;
+}
+.review-where {
+  font-weight: 400;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.review-card .seg {
+  margin: 8px 0 4px;
+}
+/* two fixes side by side, in as many lines as their names need */
+.review-card .seg button {
+  min-width: 0;
+  white-space: normal;
+  padding: 5px 8px;
+}
+/* on a phone the card sits over the list, so the drawing stays in view */
+@media (max-width: 760px) {
+  .review-card {
+    position: fixed;
+    bottom: 10px;
+    max-height: 60vh;
+    z-index: 60;
+  }
+  .review-actions button {
+    min-height: 40px;
+  }
+}
+.review-fix b {
+  color: #187a3b;
+}
+.review-fix.none {
+  color: var(--ink-2);
+}
+.review-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 8px;
+}
+.review-actions button {
+  justify-content: center;
+  text-align: center;
+  padding: 7px 10px;
+}
+.review-card.done {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.row-btn {
+  width: 100%;
+  border: 0;
+  background: none;
+  text-align: left;
   border-radius: 5px;
+  color: var(--accent);
+  cursor: pointer;
+  flex-wrap: wrap;
+  gap: 0 8px;
+}
+.row-btn:hover {
+  background: var(--panel-2);
+}
+.row-btn.issue {
+  width: calc(100% + 12px);
   margin: 0 -6px;
-  padding: 3px 6px;
+  padding: 4px 6px;
+}
+.issue-where {
+  color: var(--ink-2);
+  font-size: 12px;
+  text-align: right;
+}
+.piece-links {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  vertical-align: middle;
+}
+.piece-links button {
+  padding: 1px 7px;
+  font-size: 12px;
+  border-radius: 9px;
+}
+.piece-links button.on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.issue-list li.picked {
+  background: var(--accent-soft);
+}
+button.chip {
+  border: 0;
+  cursor: pointer;
 }
 .loose-end {
   fill: rgba(212, 130, 15, 0.25);
@@ -970,18 +1220,6 @@ h3 .right {
 .check-fill.sel {
   fill-opacity: 0.6;
 }
-.split-line {
-  stroke: var(--accent);
-  stroke-width: 2px;
-  stroke-dasharray: 5 4;
-  vector-effect: non-scaling-stroke;
-  opacity: 0.55;
-  pointer-events: none;
-}
-.split-line.sel {
-  opacity: 1;
-  stroke-width: 3px;
-}
 .issue-mark circle {
   stroke: #fff;
   stroke-width: 1.5px;
@@ -992,13 +1230,6 @@ h3 .right {
 }
 .issue-mark.warning circle {
   fill: var(--warn);
-}
-.issue-ring {
-  fill: none;
-  stroke: var(--accent);
-  stroke-width: 2px;
-  vector-effect: non-scaling-stroke;
-  pointer-events: none;
 }
 .kind-chips {
   display: flex;
@@ -1022,6 +1253,12 @@ h3 .right {
   overflow-y: auto;
 }
 .issue-card {
+  display: block;
+  width: 100%;
+  white-space: normal;
+  text-align: left;
+  font: inherit;
+  color: inherit;
   border: 1px solid var(--line);
   border-left: 3px solid var(--warn);
   border-radius: 6px;
@@ -1055,6 +1292,7 @@ h3 .right {
   padding: 0 5px;
 }
 .issue-msg {
+  display: block;
   font-size: 12px;
   color: var(--ink-2);
   margin: 3px 0 4px;
@@ -1084,6 +1322,17 @@ h3 .right {
   stroke-dasharray: 3 2;
   vector-effect: non-scaling-stroke;
   pointer-events: none;
+}
+/* too small to cut: nothing is left once the seams are taken off */
+.finished-outline.lost {
+  fill: rgba(198, 47, 62, 0.3);
+  stroke: var(--bad);
+  stroke-width: 2px;
+  stroke-dasharray: none;
+}
+.finished-outline.lost.sel {
+  fill: rgba(198, 47, 62, 0.6);
+  stroke-width: 4px;
 }
 .seg {
   display: flex;
@@ -2397,6 +2646,7 @@ button.danger-btn {
   color: var(--ink-2);
 }
 .model-viewport {
+  background: #ebe6dd;
   flex: 1;
   min-height: 0;
   position: relative;

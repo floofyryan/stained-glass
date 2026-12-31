@@ -19,6 +19,8 @@ import { usePieces } from '../store/analysis'
 import { newCopperId, newLineId, useStore } from '../store/store'
 import { CopperLines } from './copperLayer'
 import { FittingShapes } from './fittingLayer'
+import { ProblemLayer } from './ProblemLayer'
+import { ReviewCard } from './ReviewCard'
 import { focusText, textMiddle } from './TextOptions'
 import { pressedBySpace, takesLetters } from './keys'
 import { constrainAngle, snapPoint, type SnapResult } from './snap'
@@ -51,6 +53,9 @@ const SNAP_PX = 10
 const HIT_PX = 7
 const NO_COPPER: CopperLine[] = []
 const NO_FITTINGS: Fitting[] = []
+
+/** The last place looked at, so a new canvas (another step) goes there only when asked to. */
+let lastFocus = 0
 
 export function Canvas({ children, overlay, onPieceClick }: { children?: ReactNode; /** a card shown over the drawing */ overlay?: ReactNode; onPieceClick?: (pieceId: string | null, p: Pt, mods: { shift: boolean }) => void }) {
   const wrapRef = useRef<HTMLDivElement>(null)
@@ -141,13 +146,18 @@ export function Canvas({ children, overlay, onPieceClick }: { children?: ReactNo
     }
   }, [fitKey, fit, size.w])
 
+  const ready = size.w > 50
   useEffect(() => {
-    if (!focus) return
-    const z = Math.max(zoom, Math.min(size.w, size.h) / 6)
+    if (!focus || !ready || focus.nonce === lastFocus) return
+    lastFocus = focus.nonce
+    // a problem is shown whole, above the card that goes with it
+    const over = useStore.getState().review ? document.querySelector('.review-card') : null
+    const card = over ? Math.max(0, Math.min(size.h * 0.7, wrapRef.current!.getBoundingClientRect().bottom - over.getBoundingClientRect().top)) : 0
+    const z = focus.span === undefined ? Math.max(zoom, Math.min(size.w, size.h) / 6) : Math.min(260, (Math.min(size.w, size.h - card) * 0.8) / (focus.span + 1.5))
     setZoom(z)
-    setPan({ x: size.w / 2 - focus.x * z, y: size.h / 2 - focus.y * z })
+    setPan({ x: size.w / 2 - focus.x * z, y: (size.h - card) / 2 + (card ? 14 : 0) - focus.y * z })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focus])
+  }, [focus, ready])
 
   useEffect(() => {
     const onFit = () => fit()
@@ -925,6 +935,7 @@ export function Canvas({ children, overlay, onPieceClick }: { children?: ReactNo
                 )}
               </>
             )}
+            <ProblemLayer />
           </g>
         </ViewContext.Provider>
       </svg>
@@ -933,6 +944,7 @@ export function Canvas({ children, overlay, onPieceClick }: { children?: ReactNo
         <span>{Math.round((zoom / 96) * 100)}%</span>
       </div>
       {overlay}
+      <ReviewCard />
       {dropping && <div className="drop-hint">Drop a picture to trace over, or an SVG drawing to turn into lead lines</div>}
       {toast && (
         <div className="canvas-toast" onClick={() => setToast(null)}>

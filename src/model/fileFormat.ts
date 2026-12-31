@@ -127,6 +127,9 @@ export function readProject(v: unknown): Project {
   if (copper.length) p.copper = copper
   const fittings = (Array.isArray(v.fittings) ? v.fittings : []).map(readFitting).filter((f): f is Fitting => !!f)
   if (fittings.length) p.fittings = fittings
+  // problems you chose to leave as they are
+  const declined = (Array.isArray(v.declined) ? v.declined : []).filter((k): k is string => typeof k === 'string' && k.length < 200).slice(-500)
+  if (declined.length) p.declined = declined
   return p
 }
 

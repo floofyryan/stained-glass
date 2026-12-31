@@ -2,7 +2,9 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { symmetryGuides } from '../geometry/shapes'
 import { objectJoints } from '../geometry/assembly'
 import { fmtIn } from '../model/units'
+import { faceOfPoint } from '../geometry/camera3d'
 import { usePieces } from '../store/analysis'
+import { useReview } from '../store/problems'
 import { useStore } from '../store/store'
 import { Viewer3D, viewPieces, type ViewJump, type ViewName } from './Viewer3D'
 import { DesignToolbar, designKey, useDesignTool, type DesignMode } from './viewport/useDesignTool'
@@ -59,6 +61,21 @@ export function ObjectView() {
   const netW = useStore((s) => s.project.width)
   const netH = useStore((s) => s.project.height)
   const mirrors = useMemo(() => (symmetry ? symmetryGuides(symmetry, netW, netH).mirrors : undefined), [symmetry, netW, netH])
+
+  // the problem being looked at, and its fix, on the object; turned to face you
+  const { problem, change } = useReview()
+  const marks = useMemo(() => {
+    if (!problem) return undefined
+    const s = problem.show
+    const lines = [...(s.lines ?? []), ...(s.measure ? [{ p0: s.measure[0], p1: s.measure[1] }] : []), ...(s.corner ? [{ p0: s.corner[0], p1: s.corner[1] }, { p0: s.corner[1], p1: s.corner[2] }] : []), ...(s.area ? s.area.outer.map((p0, i, o) => ({ p0, p1: o[(i + 1) % o.length] })) : [])]
+    // what is wrong goes over the fix, so both show where a line only grows
+    return [...(problem.like ?? []).map((line) => ({ line, color: '#2f6fbf' })), ...(change?.come ?? []).map((line) => ({ line, color: '#1f9d4d' })), ...lines.map((line) => ({ line, color: '#c62f3e' }))]
+  }, [problem, change])
+  const problemFace = object && problem ? faceOfPoint(object, problem.at) : -1
+  const shownKey = problem?.key
+  useEffect(() => {
+    if (problemFace >= 0) setView((v) => ({ face: problemFace, n: (v?.n ?? 0) + 1 }))
+  }, [problemFace, shownKey])
 
   // glass is painted in the other steps, hardware added in this one
   useEffect(() => setMode((m) => (m === (what === 'copper' ? 'paint' : 'place') ? 'orbit' : m)), [what])
@@ -127,6 +144,7 @@ export function ObjectView() {
         copper={copper}
         fittings={fittings}
         mirrors={mirrors}
+        marks={marks}
         tool={tool}
         spin={mode === 'orbit'}
         size={docked ? paneSize : big ? 440 : 260}

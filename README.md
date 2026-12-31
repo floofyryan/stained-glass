@@ -63,8 +63,9 @@ Blender. Every face is one flat piece of glass.
 - Statistics in the corner (with sizes), key hints in the status bar, N hides the side panel,
   and a quick-start card the first time.
 - **Glass check**: bent faces (washed red), pieces too big for your largest
-  sheet, tiny or sliver pieces, joints too sharp to solder, open rims, with
-  *Make every face flat* and *Split bent faces into triangles* fixes.
+  sheet, tiny or sliver pieces, joints too sharp to solder, open rims. It goes
+  through them one at a time: the face or joint is shown on the object with what
+  the fix would do (*Flatten it*, *Split it*, *Cut it in two*…), to accept or decline.
 - **Shapes and surfaces**: box, lantern, lampshade, pyramid, domes, ball, bell,
   vase; or a surface from a curve: turned (bell, cone, globe, tulip… with rows,
   sides, twist and caps), twisted / tapered, or geodesic. Add to the model or
@@ -148,10 +149,16 @@ move.
     fold seams, so pieces, glass, checks, sheets and printing all work as for a
     panel. The 3D view shows it folded up in its glass colours. Symmetry *Faces* repeats lines and fixes on every face of the same
     shape, and a face's design can be copied to its matches.
-  - **Fixes that respect symmetry**: gaps close, and hanging lines extend or trim,
-    with one click; with symmetry on, the same fix is made at every matching
-    position. Lines that break the symmetry are flagged, with a button to add
-    the missing copies.
+  - **One problem at a time**: gaps, hanging lines and lines that break the
+    symmetry are listed; click one (or *Review*) and the drawing moves to it, with
+    what is wrong in red, how far out it is, and what the suggested fix would put
+    there in green. *Accept* makes that one change, *Decline* leaves it as it is and
+    asks no more (*Ask me again* brings it back), and ‹ › skip. Nothing is ever fixed
+    all at once. With symmetry on, a fix to a gap or hanging line is also made in the
+    matching places, and the card says so.
+  - **Broken symmetry**: lines that don't match their partner glow, dashes show where
+    a copy is missing, and the fixes are to move either line to match, add the copy,
+    or take the odd one out.
   - **Shapes** (S): rectangles, ellipses, regular polygons and stars. Shift makes
     squares and circles; Alt draws from the centre.
   - **Symmetry**: mirror left/right, top/bottom, four ways, or repeat around the
@@ -210,7 +217,11 @@ move.
   line; *Trim* or *Remove* takes away the part that holds nothing. Print warns
   about them too. It also flags deep inside curves, thin necks, tiny pieces, sharp and inside
   corners, islands, hinge lines and points, and pieces too big for any sheet you own,
-  with suggested split lines.
+  each marked on the drawing and gone through one at a time in the same way, with a
+  line to split a piece or the neighbour to join it to. What can't be cut still
+  counts after you decline its fix; warnings go quiet.
+- Later warnings say which pieces they mean (no glass yet, too small once the seams
+  are off, too big for the sheet); click a number to go to that piece.
 - **Seams**: copper foil or lead came. Cutting pieces shrink for the seam while
   the finished panel keeps its size.
 - **Sheets**: lays the pieces out on your actual sheets, following the grain, with

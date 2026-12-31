@@ -46,7 +46,7 @@ export type Step = {
 
 export type StepMeta = { label?: string; kind?: StepKind; edit?: StepEdit }
 
-const SKIP = new Set<keyof Project>(['lines', 'assignments', 'copper', 'fittings', 'updatedAt', 'id', 'createdAt'])
+const SKIP = new Set<keyof Project>(['lines', 'assignments', 'copper', 'fittings', 'updatedAt', 'id', 'createdAt', 'declined'])
 
 function diffById<T extends { id: string }>(a: T[], b: T[]): ById<T> {
   if (a === b) return { add: [], del: [], mod: [] }

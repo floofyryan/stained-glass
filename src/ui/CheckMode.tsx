@@ -1,11 +1,12 @@
-import { OpenLead } from './OpenLead'
+import { LeftAsIs, OpenLead } from './OpenLead'
 import { Section } from './Section'
 import { useQuickStatus } from './workflow'
-import { useState } from 'react'
-import { ISSUE_LABEL, type Issue, type IssueKind } from '../geometry/checks'
+import { ISSUE_LABEL, type IssueKind } from '../geometry/checks'
+import type { Problem } from '../geometry/problems'
 import { shapeToSvgPath } from '../geometry/polygon'
-import { usePieces, useIssues } from '../store/analysis'
-import { newLineId, useStore } from '../store/store'
+import { usePieces } from '../store/analysis'
+import { showProblem, useProblems, useShown } from '../store/problems'
+import { useStore } from '../store/store'
 import { Canvas } from './Canvas'
 import { LeadLines } from './glassLayers'
 import { InchInput } from './InchInput'
@@ -14,12 +15,16 @@ import { IssueMarks, PieceNumbers } from './layers'
 import { useView } from './viewContext'
 import { NextStep } from './NextStep'
 
-function CheckOverlay({ issues, selected }: { issues: Issue[]; selected: string | null }) {
+function CheckOverlay() {
   const { pieces } = usePieces()
   const { px } = useView()
-  const worst = new Map<string, 'error' | 'warning'>()
-  for (const i of issues) if (worst.get(i.pieceId) !== 'error') worst.set(i.pieceId, i.severity)
-  const sel = issues.find((i) => i.id === selected)
+  const { all, declined } = useProblems()
+  const { problem } = useShown()
+  // warnings you've accepted as they are no longer colour the piece; what can't be cut still does
+  const quiet = new Set(declined.filter((p) => p.severity !== 'error'))
+  const cut = all.filter((p) => p.group === 'cut' && !quiet.has(p))
+  const worst = new Map<string, Problem['severity']>()
+  for (const p of cut) if (p.pieceId && worst.get(p.pieceId) !== 'error') worst.set(p.pieceId, p.severity)
   const selPiece = useStore((s) => s.selectedPiece)
   return (
     <g>
@@ -33,25 +38,14 @@ function CheckOverlay({ issues, selected }: { issues: Issue[]; selected: string 
       ))}
       <LeadLines />
       <IssueMarks />
-      {issues
-        .filter((i) => i.split)
-        .map((i) => (
-          <line
-            key={'s' + i.id}
-            x1={i.split![0].x}
-            y1={i.split![0].y}
-            x2={i.split![1].x}
-            y2={i.split![1].y}
-            className={`split-line ${i.id === selected ? 'sel' : ''}`}
-          />
-        ))}
       <PieceNumbers pieces={pieces} />
-      {issues.map((i) => (
-        <g key={i.id} transform={`translate(${i.at.x} ${i.at.y})`} className={`issue-mark ${i.severity} ${i.id === selected ? 'sel' : ''}`}>
-          <circle r={(i.id === selected ? 9 : 6) * px} />
-        </g>
-      ))}
-      {sel && <circle cx={sel.at.x} cy={sel.at.y} r={18 * px} className="issue-ring" />}
+      {cut
+        .filter((p) => p !== problem)
+        .map((p) => (
+          <g key={p.key} transform={`translate(${p.at.x} ${p.at.y})`} className={`issue-mark ${p.severity}`}>
+            <circle r={6 * px} />
+          </g>
+        ))}
     </g>
   )
 }
@@ -59,38 +53,34 @@ function CheckOverlay({ issues, selected }: { issues: Issue[]; selected: string 
 export function CheckMode() {
   const quick = useQuickStatus()
   const drawn = useStore((s) => s.project.lines.length > 0)
-  const issues = useIssues()
   const { pieces } = usePieces()
+  const { all, left } = useProblems()
+  const { problem } = useShown()
   const checks = useStore((s) => s.project.checks)
   const selPiece = useStore((s) => s.selectedPiece)
-  const { update, set, focusOn } = useStore.getState()
-  const [selected, setSelected] = useState<string | null>(null)
+  const { update, set } = useStore.getState()
 
-  const applySplits = (list: Issue[]) => {
-    const lines = list.filter((i) => i.split).map((i) => ({ id: newLineId(), p0: i.split![0], p1: i.split![1] }))
-    // through addLines, so with symmetry on the same split goes into every matching piece
-    if (lines.length) useStore.getState().addLines(lines)
-    setSelected(null)
-  }
-
-  const shown = selPiece ? issues.filter((i) => i.pieceId === selPiece) : issues
-  const byKind = new Map<IssueKind, number>()
-  for (const i of issues) byKind.set(i.kind, (byKind.get(i.kind) ?? 0) + 1)
-  const errors = issues.filter((i) => i.severity === 'error').length
-  const flagged = new Set(issues.filter((i) => i.number > 0).map((i) => i.pieceId)).size
-  const structural = issues.filter((i) => i.number === 0).length
-  const tooBig = issues.filter((i) => i.kind === 'too-big' && i.split)
+  const cut = all.filter((p) => p.group === 'cut')
+  const open = left.filter((p) => p.group === 'cut')
+  const shown = selPiece ? open.filter((p) => p.pieceId === selPiece) : open
+  const byKind = new Map<IssueKind, { n: number; first: Problem }>()
+  for (const p of open) byKind.set(p.kind as IssueKind, { n: (byKind.get(p.kind as IssueKind)?.n ?? 0) + 1, first: byKind.get(p.kind as IssueKind)?.first ?? p })
+  const errors = cut.filter((p) => p.severity === 'error').length
+  const flagged = new Set([...open, ...cut.filter((p) => p.severity === 'error')].filter((p) => p.pieceId).map((p) => p.pieceId)).size
+  const structural = open.filter((p) => !p.pieceId).length
 
   return (
     <>
       <Canvas
         onPieceClick={(pid) => {
           set({ selectedPiece: pid })
-          const first = issues.find((i) => i.pieceId === pid)
-          setSelected(first?.id ?? null)
+          const first = open.find((p) => p.pieceId === pid)
+          if (first) showProblem(first, left)
+          else set({ review: null })
+          set({ selectedPiece: pid })
         }}
       >
-        <CheckOverlay issues={issues} selected={selected} />
+        <CheckOverlay />
       </Canvas>
       <div className="side-panel">
         {drawn && (
@@ -101,37 +91,39 @@ export function CheckMode() {
         )}
         <section>
           <h3>Cuttability</h3>
-          {issues.length === 0 ? (
+          {cut.length === 0 ? (
             <p className="ok">All {pieces.length} pieces look cuttable with your glass.</p>
           ) : (
             <>
-              <p className="stat">
-                <b>{flagged}</b> of {pieces.length} pieces need attention
-                {structural > 0 && <> · {structural} structural</>}
-                {errors > 0 && (
-                  <>
-                    {' '}
-                    · <span className="bad">{errors} must fix</span>
-                  </>
-                )}
-              </p>
+              {(flagged > 0 || structural > 0) && (
+                <p className="stat">
+                  <b>{flagged}</b> of {pieces.length} pieces need attention
+                  {structural > 0 && <> · {structural} structural</>}
+                  {errors > 0 && (
+                    <>
+                      {' '}
+                      · <span className="bad">{errors} must fix</span>
+                    </>
+                  )}
+                </p>
+              )}
               <div className="kind-chips">
-                {[...byKind.entries()].map(([k, n]) => (
-                  <span key={k} className={`chip ${k === 'too-big' || k === 'island' ? 'error' : k.startsWith('hinge') ? 'structure' : 'warning'}`}>
+                {[...byKind.entries()].map(([k, { n, first }]) => (
+                  <button key={k} className={`chip ${k === 'too-big' || k === 'island' ? 'error' : k.startsWith('hinge') ? 'structure' : 'warning'}`} onClick={() => showProblem(first, left)} title="Show the first of these">
                     {ISSUE_LABEL[k]} · {n}
-                  </span>
+                  </button>
                 ))}
               </div>
-              {tooBig.length > 1 && (
-                <button className="small-btn" onClick={() => applySplits(tooBig)}>
-                  Split all {tooBig.length} oversized pieces
+              {open.length > 0 && (
+                <button className="small-btn" onClick={() => showProblem(open[0], left, { yes: 0, no: 0 })} title="See each one on the drawing, and accept or decline its fix">
+                  {open.length === 1 ? 'Show me' : `Go through all ${open.length}, one at a time`}
                 </button>
               )}
+              <LeftAsIs of={['cut']} />
             </>
           )}
-          {issues.some((i) => i.split) && <p className="hint">Dashed blue lines are suggested splits. Use “Apply suggested split” in the list to add one.</p>}
         </section>
-        {(issues.length > 0 || selPiece) && <section className="issue-list">
+        {(open.length > 0 || selPiece) && <section className="issue-list">
           <h3>
             {selPiece ? `Piece ${pieces.find((p) => p.id === selPiece)?.number ?? ''}` : 'All issues'}
             {selPiece && (
@@ -141,32 +133,14 @@ export function CheckMode() {
             )}
           </h3>
           {shown.length === 0 && <p className="hint">{selPiece ? 'No problems with this piece.' : 'Nothing to fix.'}</p>}
-          {shown.map((i) => (
-            <div
-              key={i.id}
-              className={`issue-card ${i.severity} ${i.id === selected ? 'sel' : ''}`}
-              onClick={() => {
-                setSelected(i.id)
-                focusOn(i.at.x, i.at.y)
-              }}
-            >
-              <div className="issue-title">
-                <span className="pnum">{i.number || 'Panel'}</span>
-                {ISSUE_LABEL[i.kind]}
-              </div>
-              <div className="issue-msg">{i.message}</div>
-              {i.split && (
-                <button
-                  className="link"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    applySplits([i])
-                  }}
-                >
-                  Apply suggested split
-                </button>
-              )}
-            </div>
+          {shown.map((p) => (
+            <button key={p.key} className={`issue-card ${p.severity} ${p.key === problem?.key ? 'sel' : ''}`} onClick={() => showProblem(p, left)} title="Show this one on the drawing">
+              <span className="issue-title">
+                <span className="pnum">{p.pieceId ? p.where.replace('Piece ', '') : 'Panel'}</span>
+                {p.title}
+              </span>
+              <span className="issue-msg">{p.text}</span>
+            </button>
           ))}
         </section>}
         <Section id="check-limits" title="Limits" defaultOpen={false} note="what counts as a problem">

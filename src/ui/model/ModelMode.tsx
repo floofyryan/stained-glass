@@ -4,7 +4,9 @@ import { edgeEnds, edges, faceAsObjectFace } from '../../mesh/mesh'
 import { noSel, selFrom } from '../../mesh/ops'
 import { usePieces } from '../../store/analysis'
 import { currentMesh, useModel, type SelectMode } from '../../store/model'
+import { acceptMeshFix, declineMeshFix, showMeshProblem, useMeshReview } from '../../store/meshReview'
 import { useStore } from '../../store/store'
+import { FixCard, ReviewDone } from '../ReviewCard'
 import { Viewer3D, viewPieces, type ViewJump, type ViewName } from '../Viewer3D'
 import { DesignToolbar, designKey, useDesignTool, type DesignMode } from '../viewport/useDesignTool'
 import { makeEditTool, meshDisplay } from './editTool'
@@ -120,6 +122,15 @@ export function ModelMode() {
   )
   const objectTool = useMemo(() => makeEditTool({ edit: false }), [])
   const designTool = useDesignTool(design, () => setDesign('orbit'))
+  // the problem being looked at: what is wrong in red, what the fix would put there in green
+  const { review, problem, left, fixes, fix, pick, put } = useMeshReview()
+  const marks3 = useMemo(() => problem ? [...problem.faces.map((pts) => ({ pts, fill: true, color: '#c62f3e' })), ...problem.edges.map((pts) => ({ pts, color: '#c62f3e' })), ...(put ?? []).map((pts) => ({ pts, color: '#1f9d4d' }))] : undefined, [problem, put])
+  const lookKey = problem?.key
+  const look = problem?.look ?? -1
+  useEffect(() => {
+    if (lookKey && look >= 0) setView((v) => ({ face: look, n: (v?.n ?? 0) + 1 }))
+  }, [lookKey, look])
+  useEffect(() => () => useModel.getState().set({ review: null }), [])
   // lines drawn here repeat with the Draw step's symmetry too
   const mirrors = useMemo(() => (design === 'draw' ? symmetryGuides(symmetry, netW, netH).mirrors : undefined), [design, symmetry, netW, netH])
   const tool = md.edit ? editTool : design !== 'orbit' ? designTool : objectTool
@@ -261,10 +272,12 @@ export function ModelMode() {
             copper={copper}
             fittings={fittings}
             mirrors={mirrors}
+            marks3={marks3}
             display={display}
             frameFaces={frameFaces}
             width={box.w}
-            height={box.h}
+            // the card sits below the object, not on it (on a phone it is over the panel)
+            height={review && problem && window.innerWidth > 760 ? Math.max(220, box.h - 236) : box.h}
             seamLabels={!showMesh && seamLetters}
             highlight={showMesh ? null : hoverFace}
             picked={showMesh ? null : pickedFace}
@@ -276,6 +289,23 @@ export function ModelMode() {
             spin={false}
             label="Model view. Drag to turn it (Alt-drag or middle-drag while editing), Shift-drag to slide it, scroll to zoom. Tab switches object and edit mode. Right-click for a menu. Press ? for every key."
           />
+          {review && !problem && <ReviewDone yes={review.yes} no={review.no} onClose={() => md.set({ review: null })} />}
+          {review && problem && (
+            <FixCard
+              left={left.length}
+              severity={problem.severity}
+              title={problem.title}
+              text={problem.text}
+              fixes={fixes}
+              pick={pick}
+              byHand={problem.kind === 'open' ? undefined : 'This one needs changing by hand in Edit shape.'}
+              onPick={(i) => md.set({ review: { ...review, key: problem.key, pick: i } })}
+              onAccept={() => fix && acceptMeshFix(problem, fix, left)}
+              onDecline={() => declineMeshFix(problem, left)}
+              onStep={(by) => showMeshProblem(left[(left.indexOf(problem) + by + left.length) % left.length], left)}
+              onClose={() => md.set({ review: null })}
+            />
+          )}
           {md.lastOp && lastStepId === md.lastOp.stepId && opFresh && (
             <div className={`redo-panel ${md.redoOpen ? 'open' : ''}`}>
               <button className="redo-head" aria-expanded={md.redoOpen} onClick={() => md.set({ redoOpen: !md.redoOpen })} title="Adjust last operation (F9)">
@@ -309,7 +339,7 @@ export function ModelMode() {
             </div>
           )}
           <ViewPopup w={box.w} h={box.h} />
-          <QuickStart />
+          {!review && <QuickStart />}
           {md.helpOpen && <HelpOverlay onClose={() => md.set({ helpOpen: false })} />}
           {md.searchOpen && <OpSearch onClose={() => md.set({ searchOpen: false })} />}
         </div>

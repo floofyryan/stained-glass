@@ -7,11 +7,13 @@ import type { GlassSheet } from '../model/types'
 import { fmtArea, fmtIn, formatFraction } from '../model/units'
 import { useLayoutPlan } from '../store/analysis'
 import { loadCut, saveCut, type CutNote } from '../store/persist'
+import { reviewIn } from '../store/problems'
 import { useStore } from '../store/store'
 import { InchInput } from './InchInput'
 import { Swatch } from './LibraryDialog'
 import { Modal } from './Modal'
 import { NextStep } from './NextStep'
+import { PieceLinks } from './PieceLinks'
 
 const SCALES = [
   { label: 'S', px: 26 },
@@ -229,8 +231,8 @@ export function LayoutMode() {
                 <li className="bad">
                   <span>
                     {oversize.length} piece{oversize.length === 1 ? ' is' : 's are'} bigger than any sheet of its glass.{' '}
-                    <button className="link" onClick={() => set({ mode: 'check' })}>
-                      Split in Check
+                    <button className="link" onClick={() => reviewIn('check', (p) => p.kind === 'too-big')}>
+                      Show me
                     </button>
                   </span>
                 </li>
@@ -238,20 +240,14 @@ export function LayoutMode() {
               {plan.unassigned.length > 0 && (
                 <li>
                   <span>
-                    {plan.unassigned.length} piece{plan.unassigned.length === 1 ? ' has' : 's have'} no glass yet.{' '}
-                    <button className="link" onClick={() => set({ mode: 'glass' })}>
-                      Assign glass
-                    </button>
+                    {plan.unassigned.length} piece{plan.unassigned.length === 1 ? ' has' : 's have'} no glass yet: <PieceLinks pieces={plan.unassigned} mode="glass" />
                   </span>
                 </li>
               )}
               {plan.missingGlass.length > 0 && (
                 <li className="bad">
                   <span>
-                    {plan.missingGlass.length} piece{plan.missingGlass.length === 1 ? ' uses' : 's use'} glass you’ve deleted from My glass.{' '}
-                    <button className="link" onClick={() => set({ mode: 'glass' })}>
-                      Choose another
-                    </button>
+                    {plan.missingGlass.length} piece{plan.missingGlass.length === 1 ? ' uses' : 's use'} glass you’ve deleted from My glass. Choose another for: <PieceLinks pieces={plan.missingGlass} mode="glass" />
                   </span>
                 </li>
               )}

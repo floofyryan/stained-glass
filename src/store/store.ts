@@ -79,7 +79,10 @@ type State = {
   gridSize: number
   showNumbers: boolean
   litPreview: boolean
-  focus: { x: number; y: number; nonce: number } | null
+  /** `span`: how much of the design to show, in inches */
+  focus: { x: number; y: number; span?: number; nonce: number } | null
+  /** going through the problems one at a time: the one on show, its place in the list, the fix picked, and what has been decided so far */
+  review: { key: string; place: number; pick: number; yes: number; no: number } | null
   loaded: boolean
   saveState: 'idle' | 'saving' | 'saved' | 'error'
   projectsOpen: boolean
@@ -141,7 +144,9 @@ type Actions = {
   textAt: (at: Pt) => TextSettings
   /** Write the text there; says what is wrong if it can't. */
   addText: (at: Pt) => string | null
-  focusOn: (x: number, y: number) => void
+  focusOn: (x: number, y: number, span?: number) => void
+  /** Leave these problems as they are, or (false) bring them back. */
+  decline: (keys: string[], on?: boolean) => void
 }
 
 const MAX_HISTORY = 300
@@ -149,7 +154,13 @@ const MAX_HISTORY = 300
 /** Room for the 3D view beside the drawing? On small screens it starts closed. */
 export const roomy = () => typeof window === 'undefined' || !window.matchMedia || window.matchMedia('(min-width: 1100px)').matches
 
-const projectAt = (start: Project, steps: Step[], n: number) => (n === 0 ? start : steps[n - 1].after)
+const stepAt = (start: Project, steps: Step[], n: number) => (n === 0 ? start : steps[n - 1].after)
+/** The design at a point in the timeline. What you've declined is about now, so it doesn't go back with it. */
+const projectAt = (start: Project, steps: Step[], n: number): Project => {
+  const p = stepAt(start, steps, n)
+  const now = useStore.getState().project
+  return now.id === p.id && now.declined !== p.declined ? { ...p, declined: now.declined } : p
+}
 
 /** Insert a step made from `before` → `after` at the marker; later steps replay on top. */
 function insertStep(st: { start: Project; steps: Step[]; cursor: number }, before: Project, after: Project, meta: StepMeta) {
@@ -208,6 +219,7 @@ export const useStore = create<State & Actions>((set, get) => ({
   seamLetters: true,
   dock3d: true,
   cut: null,
+  review: null,
 
   update: (fn, history = true) => {
     if (history === false) {
@@ -282,12 +294,14 @@ export const useStore = create<State & Actions>((set, get) => ({
     get().commitPending()
     set({ steps: get().steps.slice(0, get().cursor) })
   },
-  loadProject: (p) => set({ project: p, start: p, steps: [], cursor: 0, pendingBase: null, pendingMeta: null, editingStep: null, selection: [], selectedPiece: null, activeGlass: null, selectedTrace: null, cut: null }),
+  loadProject: (p) => set({ project: p, start: p, steps: [], cursor: 0, pendingBase: null, pendingMeta: null, editingStep: null, selection: [], selectedPiece: null, activeGlass: null, selectedTrace: null, cut: null, review: null }),
   setLibrary: (fn) => set({ library: fn(get().library) }),
   set: (partial) => {
     // picked lead means nothing among the accessories, and the other way round
     const crossing = partial.mode && (partial.mode === 'accessories') !== (get().mode === 'accessories')
-    set(crossing ? { selection: [], ...partial } : partial)
+    // each step has its own problems
+    const leaving = partial.mode && partial.mode !== get().mode
+    set({ ...(crossing ? { selection: [] } : {}), ...(leaving ? { review: null } : {}), ...partial })
   },
   addLines: (lines) => {
     const { symmetry } = get()
@@ -382,7 +396,13 @@ export const useStore = create<State & Actions>((set, get) => ({
     }
     return null
   },
-  focusOn: (x, y) => set({ focus: { x, y, nonce: Math.random() } }),
+  focusOn: (x, y, span) => set({ focus: { x, y, span, nonce: Math.random() } }),
+  decline: (keys, on = true) => {
+    const p = get().project
+    const rest = (p.declined ?? []).filter((k) => !keys.includes(k))
+    // a note about the design, not a change to it: no timeline step
+    set({ project: { ...p, declined: on ? [...rest, ...keys].slice(-500) : rest, updatedAt: Date.now() } })
+  },
 }))
 
 export const newLineId = () => uid('ln_')

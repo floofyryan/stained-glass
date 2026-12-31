@@ -1,9 +1,11 @@
 import { Section } from './Section'
 import { NextStep } from './NextStep'
-import { useMemo, useState } from 'react'
+import { PieceLinks } from './PieceLinks'
+import { useMemo, useState, type ReactNode } from 'react'
 import { assemblyPages, defaultPageSpec, PAPERS, patternDrawing, withOverhang, templatePages, tiledPages, tilePages, type Drawing, type Page, type PrintSource } from '../print/layout'
 import { makePdf, toSvg } from '../print/render'
 import { useCutting, usePieces } from '../store/analysis'
+import { reviewIn } from '../store/problems'
 import { useStore } from '../store/store'
 import { leadWidth } from './glassLayers'
 import { InchInput } from './InchInput'
@@ -131,13 +133,22 @@ export function PrintMode() {
     download(`${safeName(project.name)}-templates.svg`, new Blob([`<svg xmlns="http://www.w3.org/2000/svg" width="${w}in" height="${h}in" viewBox="0 0 ${w} ${h}"><rect width="${w}" height="${h}" fill="#fff"/>${body}</svg>`], { type: 'image/svg+xml' }))
   }
 
-  const warnings: string[] = []
-  if (gaps.length || dangling.length) warnings.push('The design has gaps or hanging lines. Fix them in Draw so every piece is closed.')
+  const warnings: [string, ReactNode][] = []
+  if (gaps.length || dangling.length)
+    warnings.push([
+      'open',
+      <>
+        The design has gaps or hanging lines, so some pieces aren’t closed.{' '}
+        <button className="link" onClick={() => reviewIn('draw')}>
+          Show me
+        </button>
+      </>,
+    ])
   const have = new Set(library.map((g) => g.id))
-  const unassigned = pieces.filter((p) => !have.has(assigned.get(p.id)?.glassId ?? '')).length
-  if (unassigned) warnings.push(`${unassigned} piece${unassigned === 1 ? ' has' : 's have'} no glass, so their labels show only the number.`)
-  const collapsed = cutting.filter((c) => c.collapsed).length
-  if (collapsed) warnings.push(`${collapsed} piece${collapsed === 1 ? ' is' : 's are'} too small to cut after the seam allowance and are left off the templates.`)
+  const bare = pieces.filter((p) => !have.has(assigned.get(p.id)?.glassId ?? ''))
+  if (bare.length) warnings.push(['glass', <>{bare.length} piece{bare.length === 1 ? ' has' : 's have'} no glass, so {bare.length === 1 ? 'its label shows' : 'their labels show'} only the number: <PieceLinks pieces={bare} mode="glass" /></>])
+  const lost = pieces.filter((p) => cutting.some((c) => c.collapsed && c.pieceId === p.id))
+  if (lost.length) warnings.push(['small', <>{lost.length} piece{lost.length === 1 ? ' is' : 's are'} too small to cut after the seam allowance and {lost.length === 1 ? 'is' : 'are'} left off the templates: <PieceLinks pieces={lost} mode="seams" /></>])
 
   return (
     <>
@@ -179,8 +190,8 @@ export function PrintMode() {
           </div>
           {hosted && <p className="hint">Save the PDF, then print it from your PDF viewer.</p>}
           <p className="hint">Print at 100% or “Actual size”, not “Fit to page”. Check that the square on each page measures 1 in before you cut.{skipped > 0 && ` ${skipped === 1 ? 'A pattern page with nothing on it is' : `${skipped} pattern pages with nothing on them are`} left out.`}</p>
-          {warnings.map((w) => (
-            <p key={w} className="warn-text">
+          {warnings.map(([k, w]) => (
+            <p key={k} className="warn-text">
               {w}
             </p>
           ))}

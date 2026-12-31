@@ -1,5 +1,6 @@
 /** Where the design stands, step by step, for the tab badges and the Next step footer. */
-import { usePieces, useIssues } from '../store/analysis'
+import { usePieces } from '../store/analysis'
+import { problemsOf } from '../store/problems'
 import { useStore, type Mode } from '../store/store'
 
 export type StepStatus = { count: number; tone: 'todo' | 'warn' | 'ok'; text: string }
@@ -29,8 +30,13 @@ export const openText = (q: { gaps: number; hanging: number }, problems = 0) =>
 
 /** Check problems now (use inside the Check tab or the footer, where they are wanted). */
 export function useCheckSummary() {
-  const issues = useIssues()
-  return { errors: issues.filter((i) => i.severity === 'error').length, warnings: issues.filter((i) => i.severity !== 'error').length }
+  const project = useStore((s) => s.project)
+  const symmetry = useStore((s) => s.symmetry)
+  const library = useStore((s) => s.library)
+  const { all, left } = problemsOf({ project, symmetry, library }, 'check')
+  const count = (ps: typeof all, severity: 'error' | 'warning') => ps.filter((p) => p.group === 'cut' && p.severity === severity).length
+  // what can't be cut stays on the list; a warning you've chosen to live with doesn't
+  return { errors: count(all, 'error'), warnings: count(left, 'warning') }
 }
 
 export const STEP_ORDER: Mode[] = ['model', 'draw', 'glass', 'accessories', 'check', 'seams', 'layout', 'print']

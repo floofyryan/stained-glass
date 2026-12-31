@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { foldedFaces, seamTags } from '../geometry/assembly'
 import { nearestOnLine } from '../geometry/bezier'
-import { strokeMirror } from './viewport/mirrorLine'
+import { MIRROR, strokeGlow } from './viewport/mirrorLine'
 import { camera, faceOnView, frameOf, splitByFace, type CamView } from '../geometry/camera3d'
 import { faceNormal, faceTo3D } from '../geometry/object3d'
 import { pointInPolygon } from '../geometry/polygon'
@@ -56,6 +56,10 @@ type Props = {
   fittings?: Fitting[]
   /** symmetry's mirror lines, in net coordinates */
   mirrors?: [Pt, Pt][]
+  /** lines to point out, in net coordinates: a problem, and its fix */
+  marks?: { line: { p0: Pt; p1: Pt; c1?: Pt; c2?: Pt }; color: string }[]
+  /** the same, in space: edges, or (filled) whole faces */
+  marks3?: { pts: V3[]; fill?: boolean; color: string }[]
   /** … or faces to show directly (the Model step's edit mode) */
   display?: Display
   /** faces used to place the camera (so editing doesn't move the view) */
@@ -157,9 +161,9 @@ export function Viewer3D(props: Props) {
     return { faces, net: object.faces, scene: sceneFor(faces, object.faces, props.pieces ?? [], props.lines ?? [], tints, props.copper, props.fittings) }
   }, [props.display, object, fold, props.pieces, props.lines, props.copper, props.fittings, picked])
   const frameSrc = props.frameFaces ?? object?.faces ?? shown.faces
-  const { mirrors } = props
-  const data = useRef({ shown, frameSrc, seamLabels, highlight, picked, object, mirrors })
-  data.current = { shown, frameSrc, seamLabels, highlight, picked, object, mirrors }
+  const { mirrors, marks, marks3 } = props
+  const data = useRef({ shown, frameSrc, seamLabels, highlight, picked, object, mirrors, marks, marks3 })
+  data.current = { shown, frameSrc, seamLabels, highlight, picked, object, mirrors, marks, marks3 }
 
   useEffect(() => {
     glass.current?.setData(shown.scene)
@@ -316,9 +320,10 @@ export function Viewer3D(props: Props) {
         g.lineWidth = 3 * dpr
         g.stroke()
       }
-      if (d.object)
-        for (const [p0, p1] of d.mirrors ?? [])
-          for (const part of splitByFace(d.object, { p0, p1 })) {
+      if (d.object) {
+        /** A line of the flat drawing, where it lies on the object. */
+        const onObject = (l: { p0: Pt; p1: Pt; c1?: Pt; c2?: Pt }, color: string) => {
+          for (const part of splitByFace(d.object!, l)) {
             const sf = screenFaces[part.face]
             if (!sf) continue
             const to3 = faceTo3D({ ...faces[part.face], net: d.shown.net[part.face].net })
@@ -326,8 +331,24 @@ export function Viewer3D(props: Props) {
             const [a, b] = [part.pts[0], part.pts[part.pts.length - 1]]
             const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
             const front = sf.facing || screenFaces.some((o) => o.facing && d.shown.net[o.i].net.some((q, k, net) => nearestOnLine({ id: '', p0: q, p1: net[(k + 1) % net.length] }, mid).d < 1e-3))
-            strokeMirror(g, part.pts.map((q) => cam.proj(to3(q))), dpr, front)
+            strokeGlow(g, part.pts.map((q) => cam.proj(to3(q))), dpr, color, front)
           }
+        }
+        for (const [p0, p1] of d.mirrors ?? []) onObject({ p0, p1 }, MIRROR)
+        for (const m of d.marks ?? []) onObject(m.line, m.color)
+      }
+      for (const m of d.marks3 ?? []) {
+        const pts = m.pts.map((q) => cam.proj(q))
+        if (m.fill) {
+          g.beginPath()
+          for (const q of pts) g.lineTo(q.x, q.y)
+          g.closePath()
+          g.fillStyle = `${m.color}40`
+          g.fill()
+          pts.push(pts[0])
+        }
+        strokeGlow(g, pts, dpr, m.color)
+      }
       if (d.seamLabels && d.object) {
         const inset = frame.radius * 0.06
         g.font = `600 ${Math.round(11 * dpr)}px system-ui, sans-serif`

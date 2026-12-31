@@ -291,8 +291,8 @@ export function checkMesh(m: Mesh, o: CheckOptions = DEFAULT_CHECK): MeshIssue[]
     if (180 - between < o.sharpJoint) sharp.push(k)
   }
   if (sharp.length) out.push({ kind: 'sharp', severity: 'warn', text: `${plural(sharp.length, 'joint meets', 'joints meet')} at under ${o.sharpJoint}°: very hard to solder.`, edges: sharp })
-  const open = [...E.entries()].filter(([, e]) => e.faces.length === 1).length
-  if (open) out.push({ kind: 'open', severity: 'warn', text: `${plural(open, 'edge is', 'edges are')} open (a rim). Fine for a lampshade; finish them with came or a bead of solder.` })
+  const open = [...E.entries()].filter(([, e]) => e.faces.length === 1).map(([k]) => k)
+  if (open.length) out.push({ kind: 'open', severity: 'warn', text: `${plural(open.length, 'edge is', 'edges are')} open (a rim). Fine for a lampshade; finish them with came or a bead of solder.`, edges: open })
   return out
 }
 

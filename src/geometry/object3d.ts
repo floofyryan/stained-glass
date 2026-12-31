@@ -355,20 +355,16 @@ function unfoldGreedy(s: Solid, prefer: number[] = s.parent, strict = false): { 
   for (const o of edgeOwners.values()) for (const a of o) for (const b of o) if (a !== b && !s.blocked?.has(a < b ? `${a}-${b}` : `${b}-${a}`)) neighbours[a].add(b)
   const net: (Pt[] | null)[] = s.faces.map(() => null)
   const boxes: ({ x0: number; y0: number; x1: number; y1: number } | null)[] = s.faces.map(() => null)
-  const shrink = (f: Pt[]) => {
-    const c = f.reduce((a, q) => P(a.x + q.x / f.length, a.y + q.y / f.length), P(0, 0))
-    return f.map((q) => P(c.x + (q.x - c.x) * 0.995, c.y + (q.y - c.y) * 0.995))
-  }
   const box = (f: Pt[]) => ({ x0: Math.min(...f.map((q) => q.x)), y0: Math.min(...f.map((q) => q.y)), x1: Math.max(...f.map((q) => q.x)), y1: Math.max(...f.map((q) => q.y)) })
   const fits = (f: Pt[], inPart: number) => {
-    const sf = shrink(f)
+    const sf = shrunk(f)
     const b = box(sf)
     for (let j = 0; j < N; j++) {
       if (part[j] !== inPart) continue
       const o = net[j]
       const ob = boxes[j]
       if (!o || !ob || ob.x1 < b.x0 || ob.x0 > b.x1 || ob.y1 < b.y0 || ob.y0 > b.y1) continue
-      if (polygonsOverlap(sf, shrink(o))) return false
+      if (polygonsOverlap(sf, shrunk(o))) return false
     }
     return true
   }
@@ -390,17 +386,24 @@ function unfoldGreedy(s: Solid, prefer: number[] = s.parent, strict = false): { 
     const pc = pf.reduce((a, q) => P(a.x + q.x / pf.length, a.y + q.y / pf.length), P(0, 0))
     let n2 = P(-e2.y, e2.x)
     if ((pc.x - pu.x) * n2.x + (pc.y - pu.y) * n2.y > 0) n2 = P(-n2.x, -n2.y)
-    return cf.map((q) => {
+    // a face that isn't perfectly flat comes out a hair different in size from one side to the other:
+    // corners it shares with its neighbour are one point all the same, or the outline would come apart
+    const joined = new Map(shared.map((x) => [x.j, net[par]![x.k]]))
+    return cf.map((q, j) => {
+      if (j === u.j) return pu
+      if (j === w.j) return pw
       const d = vsub(q, U)
       const along = vdot(d, e3)
       const h = vlen(vsub(d, vscale(e3, along)))
-      return P(pu.x + e2.x * along + n2.x * h, pu.y + e2.y * along + n2.y * h)
+      const at = P(pu.x + e2.x * along + n2.x * h, pu.y + e2.y * along + n2.y * h)
+      const to = joined.get(j)
+      return to && Math.hypot(to.x - at.x, to.y - at.y) < 1 / 32 ? to : at
     })
   }
   const put = (i: number, f: Pt[], inPart: number) => {
     net[i] = f
     part[i] = inPart
-    boxes[i] = box(shrink(f))
+    boxes[i] = box(shrunk(f))
   }
   const putRoot = (i: number) => {
     const ps = s.faces[i].xyz
@@ -701,6 +704,18 @@ function tidy(net: Pt[][], margin: number): { net: Pt[][]; width: number; height
 /** parts: how many separate pieces the layout is in (1 = all joined by folds) */
 export type BuiltObject = { shape: PanelShape; width: number; height: number; overlaps: boolean; parts: number }
 
+/** The faces that lie on top of each other when an object is laid flat, by their place in the list. */
+export function overlappingFaces(o: Object3D): number[] {
+  const net = o.faces.map((f) => shrunk(f.net))
+  return net.flatMap((a, i) => (net.some((b, j) => j !== i && polygonsOverlap(a, b)) ? [i] : []))
+}
+
+/** A little smaller, so faces that only touch don't count as overlapping. */
+function shrunk(f: Pt[]): Pt[] {
+  const c = f.reduce((a, q) => P(a.x + q.x / f.length, a.y + q.y / f.length), P(0, 0))
+  return f.map((q) => P(c.x + (q.x - c.x) * 0.995, c.y + (q.y - c.y) * 0.995))
+}
+
 function tidyNoTurn(net: Pt[][]): { net: Pt[][]; width: number; height: number } {
   const xs = net.flat().map((q) => q.x)
   const ys = net.flat().map((q) => q.y)
@@ -786,11 +801,7 @@ function buildFrom(p: ObjectParams, solid: Solid, flat: Pt[][], packed = false):
     path.push(...loop)
   }
   let overlaps = broken
-  const shrink = (f: Pt[]) => {
-    const c = f.reduce((a, q) => P(a.x + q.x / f.length, a.y + q.y / f.length), P(0, 0))
-    return f.map((q) => P(c.x + (q.x - c.x) * 0.995, c.y + (q.y - c.y) * 0.995))
-  }
-  for (let i = 0; i < net.length && !overlaps; i++) for (let j = i + 1; j < net.length; j++) if (polygonsOverlap(shrink(net[i]), shrink(net[j]))) overlaps = true
+  for (let i = 0; i < net.length && !overlaps; i++) for (let j = i + 1; j < net.length; j++) if (polygonsOverlap(shrunk(net[i]), shrunk(net[j]))) overlaps = true
   const object: Object3D = { params: p, faces }
   return { shape: { kind: 'custom', path, folds, object }, width, height, overlaps }
 }
