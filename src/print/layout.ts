@@ -5,10 +5,13 @@
  * render.ts turns pages into SVG or PDF.
  */
 import { flattenLine } from '../geometry/bezier'
-import { bbox, type Poly } from '../geometry/polygon'
+import { tapeFirst } from '../geometry/copper'
+import type { PlacedShape } from '../geometry/fittings'
+import { flattenLoops } from '../geometry/loops'
+import { bbox, pointInPolygon, type Poly } from '../geometry/polygon'
 import { labelPoint, type Piece } from '../geometry/regions'
 import type { CuttingPiece } from '../geometry/seams'
-import type { GlassSheet, LeadLine, PieceAssignment } from '../model/types'
+import type { CopperLine, GlassSheet, LeadLine, PieceAssignment } from '../model/types'
 import { grainAngleOf } from '../model/glass'
 import { nest, type NestPiece, type SheetInstance } from '../geometry/nesting'
 import type { Pt } from '../model/types'
@@ -204,6 +207,10 @@ export type PrintSource = {
   /** the panel's outline when it isn't a plain rectangle */
   outline?: LeadLine[]
   lines: LeadLine[]
+  /** wire and tape on top of the glass, drawn at full size */
+  copper?: CopperLine[]
+  /** hinges, rings and other hardware, in place */
+  fittings?: PlacedShape[]
   pieces: Piece[]
   cutting: CuttingPiece[]
   assigned: Map<string, PieceAssignment>
@@ -217,6 +224,8 @@ export type PrintSource = {
 export type DrawOptions = { tint: boolean; glassNames: boolean; grain: boolean }
 
 const INK = '#000000'
+/** Copper: a mid tone, so it reads as something else than lead on a black and white print too. */
+const COPPER = '#c4753f'
 
 function arrow(at: Pt, angleDeg: number, len: number, width: number): Prim[] {
   const a = (angleDeg * Math.PI) / 180
@@ -257,20 +266,23 @@ export function patternDrawing(src: PrintSource, o: DrawOptions): Drawing {
   // lead/foil lines at true width, panel border included
   const w = Math.max(0.02, src.leadWidth)
   for (const l of src.lines) prims.push({ kind: 'poly', pts: flattenLine(l, 0.005), closed: false, stroke: INK, width: w })
-  prims.push({
-    kind: 'poly',
-    pts: src.outline?.length
-      ? src.outline.flatMap((l) => flattenLine(l, 0.005).slice(0, -1))
-      : [
+  // one outline, or one for each part of a 3D object laid out in several
+  const outlines = src.outline?.length
+    ? flattenLoops(src.outline, 0.005)
+    : [
+        [
           { x: 0, y: 0 },
           { x: src.width, y: 0 },
           { x: src.width, y: src.height },
           { x: 0, y: src.height },
         ],
-    closed: true,
-    stroke: INK,
-    width: w,
-  })
+      ]
+  for (const pts of outlines) prims.push({ kind: 'poly', pts, closed: true, stroke: INK, width: w })
+  for (const c of tapeFirst(src.copper ?? [])) prims.push({ kind: 'poly', pts: flattenLine(c, 0.005), closed: false, stroke: COPPER, width: Math.max(0.02, c.width) })
+  for (const s of src.fittings ?? []) {
+    if (s.fill === 'light' && s.of.kind !== 'hinge' && s.of.kind !== 'clasp') continue // just a shine
+    prims.push(s.wire ? { kind: 'poly', pts: s.pts, closed: s.closed, stroke: COPPER, width: Math.max(0.02, s.wire) } : { kind: 'poly', pts: s.pts, closed: s.closed, stroke: COPPER, width: 0.015, fill: '#faefe4' })
+  }
   for (const p of src.pieces) prims.push(...pieceLabels(p.outer, p.holes, p.number, lib.get(src.assigned.get(p.id)?.glassId ?? ''), src.assigned.get(p.id), o, p.label))
   for (const t of src.seamTags ?? []) {
     prims.push({ kind: 'circle', x: t.at.x, y: t.at.y, r: 0.13, stroke: INK, width: 0.012, fill: '#ffffff' })
@@ -292,6 +304,19 @@ function pieceLabels(outer: Poly, holes: Poly[], number: number, g: GlassSheet |
   }
   if (o.grain && g && g.grain !== 'none' && span > 0.6) out.push(...arrow({ x: lp.x, y: lp.y - size * 1.1 }, grainAngleOf(a, g), Math.min(0.7, span * 0.45), 0.012))
   return out
+}
+
+/** A drawing with room for what sticks out past its edge, such as hanging rings. */
+export function withOverhang(d: Drawing, fittings: PlacedShape[] = []): Drawing {
+  const pts = fittings.flatMap((s) => s.pts)
+  if (!pts.length) return d
+  const room = 0.06
+  const l = Math.max(0, room - Math.min(...pts.map((p) => p.x)))
+  const t = Math.max(0, room - Math.min(...pts.map((p) => p.y)))
+  const r = Math.max(0, Math.max(...pts.map((p) => p.x)) + room - d.width)
+  const b = Math.max(0, Math.max(...pts.map((p) => p.y)) + room - d.height)
+  if (!l && !t && !r && !b) return d
+  return { width: d.width + l + r, height: d.height + t + b, prims: d.prims.map((p) => (p.kind === 'poly' ? { ...p, pts: p.pts.map((q) => ({ x: q.x + l, y: q.y + t })) } : { ...p, x: p.x + l, y: p.y + t })) }
 }
 
 export type TemplatePlacement = { pieceId: string; dx: number; dy: number; rotated: boolean }
@@ -434,13 +459,19 @@ function crosshair(p: Pt): Prim[] {
   ]
 }
 
-/** Tile a full-size drawing over pages with overlap bands, crosshairs and labels. */
+/** Nothing to print here: an empty window outside every outline. (Empty but inside one big piece, the page is still needed to tape the rest to.) */
+function isBlank(d: Drawing, t: Tile, spec: PageSpec): boolean {
+  const c = { x: t.ox + t.w / 2, y: t.oy + t.h / 2 }
+  return !windowPrims(d, t.ox, t.oy, spec).length && !d.prims.some((p) => p.kind === 'poly' && p.closed && pointInPolygon(c, p.pts))
+}
+
+/** Tile a full-size drawing over pages with overlap bands, crosshairs and labels. Blank pages round it are left out. */
 export function tiledPages(d: Drawing, spec: PageSpec, name: string): Page[] {
   const tiles = tilePages(d.width, d.height, spec)
   const marks = alignmentMarks(tiles, spec, d.width, d.height)
   const b = contentBox(spec)
   const markDrawing: Drawing = { width: d.width, height: d.height, prims: marks.flatMap(crosshair) }
-  return tiles.map((t) => {
+  return tiles.filter((t) => !isBlank(d, t, spec)).map((t) => {
     const prims: Prim[] = []
     // overlap bands: dotted lines where this page repeats its neighbours
     const band = (x0: number, y0: number, x1: number, y1: number) => prims.push({ kind: 'poly', pts: [{ x: x0, y: y0 }, { x: x1, y: y1 }], closed: false, stroke: '#888888', width: 0.006, dash: [0.04, 0.05] })

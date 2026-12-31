@@ -2,6 +2,22 @@ import { describe, expect, it } from 'vitest'
 import { starterLibrary } from './defaults'
 import { claimProjectId, exportBackup, exportProject, ImportError, mergeGlass, parseImport } from './fileFormat'
 import { SAMPLES } from './samples'
+import { applyObject } from '../store/features'
+import { withObject } from '../store/persist'
+import { defaultParams, regularFootprint } from '../geometry/object3d'
+import { newProject } from './defaults'
+import type { ObjectParams, Project } from './types'
+
+const object = (params: ObjectParams): Project => {
+  const p = applyObject(newProject(), params)
+  if ('error' in p) throw new Error(p.error)
+  return p
+}
+const reopen = (p: Project) => {
+  const back = parseImport(JSON.stringify(exportProject(p, [])))
+  if (back.kind !== 'project') throw new Error()
+  return back.project
+}
 
 describe('project files', () => {
   it('round-trips a project with the glass it uses', () => {
@@ -73,5 +89,43 @@ describe('project files', () => {
     const c = claimProjectId(p, new Set([p.id]))
     expect(c.id).not.toBe(p.id)
     expect(c.name).toContain('imported')
+  })
+
+  it('keeps every kind of 3D object', () => {
+    for (const kind of ['box', 'lantern', 'lampshade', 'pyramid', 'terrarium', 'custom', 'mesh'] as const) {
+      const p = object(defaultParams(kind))
+      expect(reopen(p), kind).toEqual(p)
+    }
+  })
+
+  it('keeps a modelled shape with its names, seams and live copies', () => {
+    const d = defaultParams('mesh')
+    const mesh = { ...d.mesh!, faces: d.mesh!.faces.map((f, i) => (i ? f : { ...f, name: 'Front' })), seams: ['0-1'] }
+    const p = object({ ...d, mesh, modifiers: [{ id: 'mod1', kind: 'linear', on: true, count: 3, gap: 0.5 }, { id: 'mod2', kind: 'mirror', on: false, axis: 2, clip: false }] })
+    const back = reopen(p)
+    expect(back.shape?.object?.params).toEqual(p.shape?.object?.params)
+    expect(back).toEqual(p)
+  })
+
+  it('keeps twisted tiers and footprints with many sides', () => {
+    const p = object({ ...defaultParams('custom'), sides: 24, footprint: regularFootprint(24, 1), roofHeight: 0, tiers: [{ height: 3, scale: 1.2, twist: 7.5 }, { height: 6, scale: 1 }] })
+    expect(reopen(p)).toEqual(p)
+  })
+
+  it('drops a broken model instead of crashing on it', () => {
+    const p = object(defaultParams('mesh'))
+    const bad = JSON.parse(JSON.stringify(p))
+    bad.shape.object.params.mesh.faces[0].loop[0] = 999
+    expect(reopen(bad).shape?.object).toBeUndefined()
+    expect(reopen(bad).shape?.path).toEqual(p.shape?.path)
+  })
+
+  it('gives a project back the 3D shape its timeline still has', () => {
+    const was = object(defaultParams('mesh'))
+    const lost = { ...was, shape: { ...was.shape!, object: undefined } }
+    expect(withObject(lost, was).shape?.object).toEqual(was.shape?.object)
+    // not when the outline has changed since
+    const other = { ...lost, shape: { ...lost.shape, path: lost.shape.path!.slice(1) } }
+    expect(withObject(other, was)).toBe(other)
   })
 })

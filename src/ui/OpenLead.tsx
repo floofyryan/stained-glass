@@ -1,116 +1,81 @@
-import { useMemo } from 'react'
-import { closeGaps, fixLooseEnd, symmetricPoints } from '../geometry/fixes'
-import { panelOf } from '../geometry/outline'
-import { repeatCopies } from '../geometry/object3d'
-import { fmtIn } from '../model/units'
-import { usePieces } from '../store/analysis'
-import { newLineId, useStore } from '../store/store'
+import type { ProblemGroup } from '../geometry/problems'
+import { showProblem, useProblems, useShown } from '../store/problems'
+import { useStore } from '../store/store'
 
-/** Gaps, loose ends and lines that break the symmetry, each with one-click fixes that respect symmetry. */
+const HEAD: Partial<Record<ProblemGroup, { tone: 'bad' | 'warn'; head: (n: number) => string; hint: string }>> = {
+  gap: { tone: 'bad', head: (n) => `${n} gap${n > 1 ? 's' : ''}`, hint: 'A line that stops just short of another leaves the piece open.' },
+  hanging: { tone: 'warn', head: (n) => `${n} hanging line${n > 1 ? 's' : ''}`, hint: 'Every line needs to join another line or the edge at both ends.' },
+  symmetry: { tone: 'warn', head: (n) => `Symmetry broken in ${n} place${n > 1 ? 's' : ''}`, hint: 'The lines that glow don’t match across the design. Dashes show where a copy is missing.' },
+}
+
+/** Rows shown before “more”: the review goes through the rest. */
+const ROWS = 12
+
+/** Gaps, hanging lines and lines that break the symmetry. Click one to see where it is and what would fix it. */
 export function OpenLead() {
-  const project = useStore((s) => s.project)
-  const symmetry = useStore((s) => s.symmetry)
-  const { gaps, looseEnds, dangling } = usePieces()
-  const { update, focusOn } = useStore.getState()
-  const panel = panelOf(project.width, project.height, project.shape)
-  const symOn = symmetry.mode !== 'off'
-  const sym = symOn ? symmetry : null
-  const copies = (p: { x: number; y: number }) => (symOn ? symmetricPoints(p, symmetry, panel).length : 1)
-
-  // lines whose symmetric copies are missing
-  const missing = useMemo(
-    () => (symOn && project.lines.length <= 600 ? repeatCopies(project.lines, symmetry, panel, project.lines, newLineId) : []),
-    [symOn, symmetry, project.lines, project.width, project.height, panel],
-  )
-
-  const closeOne = (i: number) => update((p) => ({ ...p, lines: closeGaps(p.lines, gaps, gaps[i].at, sym, panel) }), { label: 'Closed a gap', kind: 'fix' })
-  const closeAll = () => update((p) => ({ ...p, lines: gaps.reduce((ls, g) => closeGaps(ls, [g], g.at, null, panel), p.lines) }), { label: 'Closed all gaps', kind: 'fix' })
-  const loose = (at: { x: number; y: number }, how: 'extend' | 'trim') => update((p) => ({ ...p, lines: fixLooseEnd(p.lines, looseEnds, at, how, sym, panel, newLineId) }), { label: how === 'extend' ? 'Extended a loose end' : 'Trimmed a loose end', kind: 'fix' })
-  const looseAll = (how: 'extend' | 'trim') =>
-    update((p) => ({ ...p, lines: looseEnds.reduce((ls, at) => fixLooseEnd(ls, looseEnds, at, how, null, panel, newLineId), p.lines) }), { label: how === 'extend' ? 'Extended all loose ends' : 'Trimmed all loose ends', kind: 'fix' })
-  // copies cut off by the panel edge have copies of their own, so repeat until nothing new appears
-  const addMissing = () =>
-    update((p) => {
-      let lines = [...p.lines, ...missing]
-      for (let round = 0; round < 4; round++) {
-        const more = repeatCopies(lines, symmetry, panel, lines, newLineId)
-        if (!more.length) break
-        lines = [...lines, ...more]
-      }
-      return { ...p, lines }
-    }, { label: 'Added missing symmetric copies', kind: 'fix' })
-
-  if (!project.lines.length) return null
-  const clean = gaps.length === 0 && looseEnds.length === 0 && dangling.length === 0
+  const drawn = useStore((s) => s.project.lines.length > 0)
+  const { all, left } = useProblems()
+  if (!drawn) return null
+  const groups = (['gap', 'hanging', 'symmetry'] as const).filter((g) => all.some((p) => p.group === g))
+  const closed = !all.some((p) => p.group === 'gap' || p.group === 'hanging')
   return (
     <>
-      {gaps.length > 0 && (
-        <div className="issue-group">
-          <div className="issue-head bad">
-            {gaps.length} gap{gaps.length > 1 ? 's' : ''}
-            <button className="link" onClick={closeAll}>
-              Close all
-            </button>
-          </div>
-          {gaps.map((g, i) => (
-            <div className="issue" key={i}>
-              <button className="link" onClick={() => focusOn(g.at.x, g.at.y)}>
-                Gap of {fmtIn(g.distance, 32)}
-              </button>
-              <button className="link" onClick={() => closeOne(i)} title={copies(g.at) > 1 ? `Also closes the matching gap at the other ${copies(g.at) - 1} symmetric positions` : undefined}>
-                Close{copies(g.at) > 1 ? ` ×${copies(g.at)}` : ''}
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
-      {looseEnds.length > 0 && (
-        <div className="issue-group">
-          <div className="issue-head warn">
-            {looseEnds.length} loose end{looseEnds.length > 1 ? 's' : ''}
-            <span className="head-actions">
-              <button className="link" onClick={() => looseAll('extend')} title="Carry every loose end on to the next line or the panel edge">
-                Extend all
-              </button>
-              <button className="link" onClick={() => looseAll('trim')} title="Cut every loose end back to where it last meets lead">
-                Trim all
-              </button>
-            </span>
-          </div>
-          {looseEnds.slice(0, 30).map((p, i) => {
-            const n = copies(p)
-            const x = n > 1 ? ` ×${n}` : ''
-            return (
-              <div className="issue" key={i}>
-                <button className="link" onClick={() => focusOn(p.x, p.y)}>
-                  Loose end at {fmtIn(p.x)}, {fmtIn(p.y)}
-                </button>
-                <span className="head-actions">
-                  <button className="link" onClick={() => loose(p, 'extend')} title="Carry the line on, straight ahead, to the next line or the panel edge">
-                    Extend{x}
-                  </button>
-                  <button className="link" onClick={() => loose(p, 'trim')} title="Cut the line back to where it last meets lead (or remove it if it meets nothing)">
-                    Trim{x}
-                  </button>
-                </span>
-              </div>
-            )
-          })}
-        </div>
-      )}
-      {missing.length > 0 && (
-        <div className="issue-group">
-          <div className="issue-head warn">
-            Symmetry broken in {missing.length} place{missing.length > 1 ? 's' : ''}
-            <button className="link" onClick={addMissing}>
-              Add missing copies
-            </button>
-          </div>
-          <p className="hint">Some lines have no matching copy at the other symmetric positions, usually lines drawn while symmetry was off or fixed in one place only.</p>
-        </div>
-      )}
-      {symOn && (gaps.length > 0 || looseEnds.length > 0) && <p className="hint">Symmetry is on, so each fix is repeated at every matching position (×n).</p>}
-      {clean && missing.length === 0 && <p className="ok">All lines are closed. No gaps.</p>}
+      {groups.map((g) => (
+        <Group key={g} group={g} />
+      ))}
+      {closed && !left.some((p) => p.group === 'symmetry') && <p className="ok">Every line joins up at both ends. No gaps.</p>}
     </>
+  )
+}
+
+function Group({ group }: { group: 'gap' | 'hanging' | 'symmetry' }) {
+  const { all, left } = useProblems()
+  const { problem } = useShown()
+  const h = HEAD[group]!
+  const total = all.filter((p) => p.group === group).length
+  const rows = left.filter((p) => p.group === group)
+  // open lead still counts when you leave it: the piece can't be cut. Symmetry is up to you.
+  const n = group === 'symmetry' ? rows.length : total
+  return (
+    <div className="issue-group">
+      {n > 0 && (
+        <div className={`issue-head ${h.tone}`}>
+          {h.head(n)}
+          {rows.length > 0 && (
+            <button className="link" onClick={() => showProblem(rows[0], left, { yes: 0, no: 0 })} title="Go through them one at a time, and accept or decline each fix">
+              {rows.length > 1 ? 'Review' : 'Show me'}
+            </button>
+          )}
+        </div>
+      )}
+      {rows.length > 0 && <p className="hint">{h.hint}</p>}
+      {rows.slice(0, ROWS).map((p) => (
+        <button key={p.key} className={`issue row-btn ${p.key === problem?.key ? 'picked' : ''}`} onClick={() => showProblem(p, left)} title="Show this one on the drawing">
+          <span>{p.title}</span>
+          <span className="issue-where">{p.where.replace('Between pieces', 'Pieces').replace(' and ', ', ')}</span>
+        </button>
+      ))}
+      {rows.length > ROWS && <p className="hint">And {rows.length - ROWS} more. “Review” goes through every one.</p>}
+      <LeftAsIs of={[group]} />
+    </div>
+  )
+}
+
+/** How many you chose to leave, and a way to see them again. */
+export function LeftAsIs({ of }: { of: ProblemGroup[] }) {
+  const { declined } = useProblems()
+  const mine = declined.filter((p) => of.includes(p.group))
+  if (!mine.length) return null
+  return (
+    <p className="hint">
+      {mine.length} left as {mine.length === 1 ? 'it is' : 'they are'}.{' '}
+      <button className="link" onClick={() => {
+          const { decline, review, set } = useStore.getState()
+          decline(mine.map((p) => p.key), false)
+          if (review) set({ review: { ...review, no: 0 } })
+        }}>
+        Ask me again
+      </button>
+    </p>
   )
 }

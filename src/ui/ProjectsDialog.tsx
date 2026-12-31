@@ -1,16 +1,18 @@
 import { outlinePath, panelOf } from '../geometry/outline'
 import { useEffect, useRef, useState } from 'react'
+import { FittingShapes } from './fittingLayer'
 import { lineToSvgPath } from '../geometry/bezier'
 import { newProject, uid } from '../model/defaults'
-import { claimProjectId, exportBackup, exportProject, ImportError, mergeGlass, parseImport } from '../model/fileFormat'
+import { exportBackup, exportProject } from '../model/fileFormat'
 import { SAMPLES } from '../model/samples'
 import type { Project } from '../model/types'
 import { formatFraction } from '../model/units'
-import { deleteProject, flush, listProjects, loadTimeline, saveLibrary, saveProject } from '../store/persist'
-import { useStore } from '../store/store'
-import { InchInput } from './InchInput'
+import { deleteProject, flush, listProjects, openProject, saveProject, showProject } from '../store/persist'
+import { roomy, useStore } from '../store/store'
+import { InchInput, justCorrected } from './InchInput'
 import { Modal } from './Modal'
 import { ObjectDialog } from './ObjectDialog'
+import { openFile } from './openFile'
 import { saveFileOrWarn } from './save'
 
 /** Common panel sizes: a suncatcher fits on one 6 × 4 sheet. */
@@ -33,6 +35,10 @@ function Thumb({ p, size = 96 }: { p: Project; size?: number }) {
       {p.lines.map((l) => (
         <path key={l.id} d={lineToSvgPath(l)} fill="none" stroke="#2c2a28" strokeWidth={1.2 / s} />
       ))}
+      {(p.copper ?? []).map((c) => (
+        <path key={c.id} d={lineToSvgPath(c)} fill="none" stroke="#b8642f" strokeWidth={Math.max(c.width, 1.6 / s)} strokeLinecap="round" />
+      ))}
+      <FittingShapes fittings={p.fittings ?? []} object={p.shape?.object} px={1 / s} />
     </svg>
   )
 }
@@ -46,7 +52,7 @@ const when = (t: number) => {
 export function ProjectsDialog({ onClose }: { onClose: () => void }) {
   const current = useStore((s) => s.project)
   const library = useStore((s) => s.library)
-  const { loadProject, setLibrary, set } = useStore.getState()
+  const { set } = useStore.getState()
   const [objOpen, setObjOpen] = useState(false)
   const [newKind, setNewKind] = useState<'flat' | null>(null)
   const [projects, setProjects] = useState<Project[] | null>(null)
@@ -71,17 +77,13 @@ export function ProjectsDialog({ onClose }: { onClose: () => void }) {
   }, [])
 
   const open = async (p: Project) => {
-    await flush()
-    loadProject(p)
-    await loadTimeline()
-    set({ mode: p.shape?.object ? 'model' : 'draw', tool: 'select' })
+    await openProject(p)
     onClose()
   }
   const start = async (p: Project) => {
     await flush()
     await saveProject(p)
-    loadProject(p)
-    set({ mode: p.shape?.object ? 'model' : 'draw', tool: p.lines.length ? 'select' : 'line' })
+    await showProject(p)
     onClose()
   }
   const duplicate = async (p: Project) => {
@@ -94,38 +96,19 @@ export function ProjectsDialog({ onClose }: { onClose: () => void }) {
     setConfirmDelete(null)
     if (p.id === current.id) {
       const rest = (await listProjects()).filter((q) => q.id !== p.id)
-      loadProject(rest[0] ?? newProject())
+      await showProject(rest[0] ?? newProject())
     }
     setProjects(await listProjects())
   }
 
   const onFile = async (file: File) => {
-    try {
-      const res = parseImport(await file.text())
-      const existing = new Set((await listProjects()).map((p) => p.id))
-      if (res.kind === 'project') {
-        const p = claimProjectId(res.project, existing)
-        const lib = mergeGlass(library, res.glass)
-        setLibrary(() => lib)
-        await saveLibrary(lib)
-        await saveProject(p)
-        setMessage({ text: `Imported “${p.name}”${res.glass.length ? ` with ${res.glass.length} glass type(s)` : ''}.` })
-      } else {
-        // restoring a backup: projects with the same id are replaced, glass merged (backup wins)
-        for (const p of res.projects) await saveProject(p)
-        const byId = new Map(library.map((g) => [g.id, g]))
-        for (const g of res.library) byId.set(g.id, g)
-        const lib = [...byId.values()]
-        setLibrary(() => lib)
-        await saveLibrary(lib)
-        const cur = res.projects.find((p) => p.id === current.id)
-        if (cur) loadProject(cur)
-        setMessage({ text: `Restored ${res.projects.length} project(s) and ${res.library.length} glass entries.` })
-      }
-      setProjects(await listProjects())
-    } catch (e) {
-      setMessage({ text: e instanceof ImportError ? e.message : `Couldn't read that file: ${(e as Error).message}`, bad: true })
+    const r = await openFile(file)
+    if (r.opened) {
+      window.dispatchEvent(new CustomEvent('gs-toast', { detail: r.text }))
+      return onClose()
     }
+    setMessage(r)
+    setProjects(await listProjects())
   }
 
   if (objOpen)
@@ -133,8 +116,7 @@ export function ProjectsDialog({ onClose }: { onClose: () => void }) {
       <ObjectDialog
         onClose={() => setObjOpen(false)}
         onCreate={(p) => {
-          // new objects start with lines repeating on matching faces, and the 3D view open
-          set({ symmetry: { ...useStore.getState().symmetry, mode: 'faces' }, show3d: true })
+          set({ show3d: roomy() })
           void start(p)
         }}
       />
@@ -205,6 +187,11 @@ export function ProjectsDialog({ onClose }: { onClose: () => void }) {
               <span>A project or backup you exported</span>
             </button>
           </div>
+          {message && (
+            <p className={message.bad ? 'warn-text' : 'ok-note'} role="status">
+              {message.text}
+            </p>
+          )}
           {newKind === 'flat' && (
             <div className="home-flat">
               <div className="home-presets" role="group" aria-label="Common sizes">
@@ -220,7 +207,13 @@ export function ProjectsDialog({ onClose }: { onClose: () => void }) {
                   </button>
                 ))}
               </div>
-              <div className="home-flat-form">
+              <form
+                className="home-flat-form"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  if (!justCorrected()) void start(newProject(newName.trim() || 'Untitled panel', newW, newH))
+                }}
+              >
                 <label>
                   <span>Name</span>
                   <input value={newName} placeholder="Untitled panel" onChange={(e) => setNewName(e.target.value)} />
@@ -233,10 +226,10 @@ export function ProjectsDialog({ onClose }: { onClose: () => void }) {
                   <span>Height</span>
                   <InchInput value={newH} min={1} max={120} onChange={setNewH} />
                 </label>
-                <button className="primary" onClick={() => start(newProject(newName.trim() || 'Untitled panel', newW, newH))}>
+                <button type="submit" className="primary">
                   Create panel →
                 </button>
-              </div>
+              </form>
               <p className="hint">Arches, circles and your own outlines are in Draw › Panel shape. You can change the size at any time.</p>
             </div>
           )}
@@ -277,7 +270,6 @@ export function ProjectsDialog({ onClose }: { onClose: () => void }) {
             if (f) void onFile(f)
           }}
         />
-        {message && <p className={message.bad ? 'warn-text' : 'ok-note'}>{message.text}</p>}
       </div>
       {confirmDelete && (
         <Modal title="Delete project?" onClose={() => setConfirmDelete(null)}>

@@ -8,6 +8,7 @@ import { Canvas } from './Canvas'
 import { InchInput } from './InchInput'
 import { PieceNumbers } from './layers'
 import { NextStep } from './NextStep'
+import { PieceLinks } from './PieceLinks'
 import { AssemblySection } from './AssemblySection'
 
 function SeamsOverlay() {
@@ -17,6 +18,8 @@ function SeamsOverlay() {
   const project = useStore((s) => s.project)
   const sel = useStore((s) => s.selectedPiece)
   const lib = new Map(library.map((g) => [g.id, g]))
+  // nothing would be left of these once the seams are taken off
+  const lost = new Set(cutting.filter((c) => c.collapsed).map((c) => c.pieceId))
   return (
     <g>
       {/* the seam itself: everything that is not glass */}
@@ -28,7 +31,7 @@ function SeamsOverlay() {
         return <path key={c.pieceId} d={shapeToSvgPath(c.outline, c.holes)} fillRule="evenodd" fill={g?.color ?? '#efeae0'} className={`cut-piece ${c.pieceId === sel ? 'sel' : ''}`} />
       })}
       {pieces.map((p) => (
-        <path key={p.id} d={shapeToSvgPath(p.outer, p.holes)} className="finished-outline" />
+        <path key={p.id} d={shapeToSvgPath(p.outer, p.holes)} className={`finished-outline ${lost.has(p.id) ? 'lost' : ''} ${p.id === sel ? 'sel' : ''}`} />
       ))}
       <PieceNumbers pieces={pieces} highlight={sel} />
     </g>
@@ -131,7 +134,7 @@ export function SeamsMode() {
           </p>
           {collapsed.length > 0 && (
             <p className="bad">
-              {collapsed.length} piece{collapsed.length > 1 ? 's are' : ' is'} too small to survive the seam allowance: {collapsed.map((c) => c.number).join(', ')}
+              {collapsed.length} piece{collapsed.length > 1 ? 's are' : ' is'} too small to survive the seam allowance: <PieceLinks pieces={pieces.filter((p) => collapsed.some((c) => c.pieceId === p.id))} />
             </p>
           )}
           <p className="hint">Coloured shapes are the glass you cut. Thin lines show the finished outlines. Zoom in to see the gaps.</p>

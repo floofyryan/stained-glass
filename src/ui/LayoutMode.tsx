@@ -1,16 +1,19 @@
 import { Section } from './Section'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { GlassPlan, SheetLayout } from '../geometry/nesting'
 import { polyToSvgPath } from '../geometry/polygon'
 import { libraryAfterCut } from '../model/cut'
 import type { GlassSheet } from '../model/types'
 import { fmtArea, fmtIn, formatFraction } from '../model/units'
 import { useLayoutPlan } from '../store/analysis'
+import { loadCut, saveCut, type CutNote } from '../store/persist'
+import { reviewIn } from '../store/problems'
 import { useStore } from '../store/store'
 import { InchInput } from './InchInput'
 import { Swatch } from './LibraryDialog'
 import { Modal } from './Modal'
 import { NextStep } from './NextStep'
+import { PieceLinks } from './PieceLinks'
 
 const SCALES = [
   { label: 'S', px: 26 },
@@ -139,13 +142,23 @@ export function LayoutMode() {
   const library = useStore((s) => s.library)
   const sel = useStore((s) => s.selectedPiece)
   const { update, set, setLibrary } = useStore.getState()
-  const plan = useLayoutPlan()
+  const live = useLayoutPlan()
+  // straight after recording a cut the plan stays as it was cut, not laid out again on what's left
+  const cut = useStore((s) => (s.cut && s.cut.project === s.project && s.cut.after === s.library ? s.cut : null))
+  const plan = cut?.plan ?? live
   const [scale, setScale] = useState(1)
   const [confirm, setConfirm] = useState(false)
-  const [done, setDone] = useState<string | null>(null)
+  const [last, setLast] = useState<CutNote | undefined>()
+  useEffect(() => {
+    let on = true
+    void loadCut(project.id).then((c) => on && setLast(c))
+    return () => {
+      on = false
+    }
+  }, [project.id])
   const L = project.layout
   const setLayout = (patch: Partial<typeof L>) => update((p) => ({ ...p, layout: { ...p.layout, ...patch } }))
-  const lib = new Map(library.map((g) => [g.id, g]))
+  const lib = new Map((cut?.before ?? library).map((g) => [g.id, g]))
   const px = SCALES[scale].px
 
   const shortPlans = plan.plans.filter((p) => p.result.unplaced.length > 0)
@@ -157,15 +170,32 @@ export function LayoutMode() {
 
   const record = () => {
     const r = libraryAfterCut(library, plan.plans, L.minScrap)
+    const note = { at: Date.now(), sheets: r.usedSheets }
     setLibrary(() => r.library)
+    set({ cut: { project, before: library, after: r.library, plan: live, sheets: r.usedSheets, scraps: r.scraps } })
+    setLast(note)
+    void saveCut(project.id, note)
     setConfirm(false)
-    setDone(`Took ${r.usedSheets} sheet${r.usedSheets === 1 ? '' : 's'} out of your library and saved ${r.scraps} scrap${r.scraps === 1 ? '' : 's'}.`)
+  }
+  const undoCut = () => {
+    if (!cut) return
+    setLibrary(() => cut.before)
+    set({ cut: null })
+    setLast(undefined)
+    void saveCut(project.id, null)
   }
 
   return (
     <>
       <div className="layout-main">
-        {plan.plans.length === 0 && <div className="placeholder">Assign glass to pieces in the Glass tab to see how they fit on your sheets.</div>}
+        {plan.plans.length === 0 && (
+          <div className="placeholder">
+            <p>Give the pieces some glass first, and this shows how to cut them from your sheets.</p>
+            <button className="primary" onClick={() => set({ mode: 'glass' })}>
+              Choose glass
+            </button>
+          </div>
+        )}
         {sorted.map((p) => (
           <GlassGroup key={p.family} plan={p} lib={lib} px={px} trim={L.edgeTrim} highlight={sel} onPick={(id) => set({ selectedPiece: id })} />
         ))}
@@ -182,7 +212,7 @@ export function LayoutMode() {
             <strong className="right">{totalScraps}</strong>
           </div>
           {allPlaced ? (
-            <div className="ok-note">Everything fits on the glass you have.</div>
+            !cut && <div className="ok-note">{plan.plans.length ? 'Everything fits on the glass you have.' : 'Nothing to lay out yet.'}</div>
           ) : (
             <ul className="short-list">
               {shortPlans.map((p) => {
@@ -201,8 +231,8 @@ export function LayoutMode() {
                 <li className="bad">
                   <span>
                     {oversize.length} piece{oversize.length === 1 ? ' is' : 's are'} bigger than any sheet of its glass.{' '}
-                    <button className="link" onClick={() => set({ mode: 'check' })}>
-                      Split in Check
+                    <button className="link" onClick={() => reviewIn('check', (p) => p.kind === 'too-big')}>
+                      Show me
                     </button>
                   </span>
                 </li>
@@ -210,24 +240,38 @@ export function LayoutMode() {
               {plan.unassigned.length > 0 && (
                 <li>
                   <span>
-                    {plan.unassigned.length} piece{plan.unassigned.length === 1 ? ' has' : 's have'} no glass yet.{' '}
-                    <button className="link" onClick={() => set({ mode: 'glass' })}>
-                      Assign glass
-                    </button>
+                    {plan.unassigned.length} piece{plan.unassigned.length === 1 ? ' has' : 's have'} no glass yet: <PieceLinks pieces={plan.unassigned} mode="glass" />
                   </span>
                 </li>
               )}
               {plan.missingGlass.length > 0 && (
                 <li className="bad">
-                  <span>{plan.missingGlass.length} piece(s) use glass that was deleted from your library.</span>
+                  <span>
+                    {plan.missingGlass.length} piece{plan.missingGlass.length === 1 ? ' uses' : 's use'} glass you’ve deleted from My glass. Choose another for: <PieceLinks pieces={plan.missingGlass} mode="glass" />
+                  </span>
                 </li>
               )}
             </ul>
           )}
-          <button className="primary wide" disabled={totalReal === 0} onClick={() => setConfirm(true)}>
-            Record cut &amp; save scraps
-          </button>
-          {done && <div className="ok-note">{done}</div>}
+          {cut ? (
+            <div className="ok-note" role="status">
+              <b>Cut recorded.</b> {cut.sheets} sheet{cut.sheets === 1 ? '' : 's'} came out of My glass and {cut.scraps} scrap{cut.scraps === 1 ? ' was' : 's were'} added.{' '}
+              <button className="link" onClick={undoCut}>
+                Undo
+              </button>
+            </div>
+          ) : (
+            <>
+              <button className="wide" disabled={totalReal === 0} onClick={() => setConfirm(true)} title="Once you’ve cut the glass: takes these sheets out of My glass and adds the scraps">
+                I’ve cut this glass…
+              </button>
+              {last ? (
+                <p className="hint">You recorded a cut for this project on {new Date(last.at).toLocaleDateString()}. This plan uses the glass you have left.</p>
+              ) : (
+                totalReal > 0 && <p className="hint">Keeps My glass up to date: used sheets come out, scraps go in.</p>
+              )}
+            </>
+          )}
         </section>
         <Section id="sheets-cutting" title="Cutting" defaultOpen={false} note={`${fmtIn(L.cuttingRoom)} between pieces`}>
           <label className="row">
@@ -260,7 +304,7 @@ export function LayoutMode() {
             ))}
           </div>
           <p className="hint">
-            Dashed green boxes are scraps big enough to keep. Dashed sheets are ones you would need to buy. Worked out in {Math.round(plan.ms)} ms.
+            Dashed green boxes are scraps big enough to keep. Dashed sheets are ones you would need to buy.
           </p>
         </section>
         <NextStep mode="layout" />
@@ -269,8 +313,9 @@ export function LayoutMode() {
         <Modal title="Record this cut?" onClose={() => setConfirm(false)}>
           <p>
             This takes the {totalReal} sheet{totalReal === 1 ? '' : 's'} shown here out of your glass library and adds {totalScraps} scrap{totalScraps === 1 ? '' : 's'} at least{' '}
-            {fmtIn(L.minScrap)} on a side. Do it once you have cut the glass.
+            {fmtIn(L.minScrap)} on a side. Do it once you have cut the glass. You can undo it straight after.
           </p>
+          {last && <p className="warn-text">You already recorded a cut for this project on {new Date(last.at).toLocaleDateString()}. Record another only if you’re cutting it again.</p>}
           {!allPlaced && <p className="warn-text">Some pieces aren't placed yet. Only the sheets you own are recorded.</p>}
           <p className="muted">Total glass in pieces: {fmtArea(plan.plans.reduce((t, p) => t + (p.withExtra ?? p.result).sheets.reduce((u, s) => u + s.usedArea, 0), 0))}</p>
           <div className="form-actions">

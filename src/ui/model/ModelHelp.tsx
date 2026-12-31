@@ -4,7 +4,7 @@ import { OPERATORS } from './operators'
 
 const KEYS: [string, [string, string][]][] = [
   ['View', [
-    ['Middle-drag, Alt-drag, or drag the axis ball', 'Orbit'],
+    ['Drag (while editing: Alt-drag or middle-drag), or drag the axis ball', 'Turn the view'],
     ['Shift-drag or right-drag', 'Pan'],
     ['Scroll, pinch', 'Zoom'],
     ['Numpad 1 / 3 / 7 (Ctrl: opposite side)', 'Front / side / top'],
@@ -30,7 +30,7 @@ const KEYS: [string, [string, string][]][] = [
   ['Modes', [
     ['Tab', 'Object mode ⇄ Edit mode'],
     ['1 / 2 / 3 (Edit mode)', 'Select corners / edges / faces'],
-    ['Q / D / X / P (Object mode)', 'Orbit / draw lead / erase / paint glass'],
+    ['Q / D / X / P (Object mode)', 'Turn the view / draw lead / erase / paint glass'],
   ]],
   ['Select', [
     ['Click, Shift-click', 'Select, add or remove'],

@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { symmetryGuides } from '../geometry/shapes'
 import { objectJoints } from '../geometry/assembly'
 import { fmtIn } from '../model/units'
+import { faceOfPoint } from '../geometry/camera3d'
 import { usePieces } from '../store/analysis'
+import { useReview } from '../store/problems'
 import { useStore } from '../store/store'
 import { Viewer3D, viewPieces, type ViewJump, type ViewName } from './Viewer3D'
 import { DesignToolbar, designKey, useDesignTool, type DesignMode } from './viewport/useDesignTool'
@@ -24,6 +27,8 @@ export function ObjectView() {
   const { pieces, assigned } = usePieces()
   const [big, setBig] = useState(false)
   const docked = useStore((s) => s.dock3d)
+  // Model has its own 3D view; Sheets and Print are about flat glass and paper
+  const inModel = useStore((s) => s.mode === 'model' || s.mode === 'layout' || s.mode === 'print')
   // docked, the view fills the width of its pane
   const holder = useRef<HTMLDivElement>(null)
   const [paneSize, setPaneSize] = useState(360)
@@ -33,7 +38,7 @@ export function ObjectView() {
     const ro = new ResizeObserver(() => setPaneSize(Math.max(200, Math.floor(Math.min(el.clientWidth, window.innerHeight * 0.6)))))
     ro.observe(el)
     return () => ro.disconnect()
-  }, [docked, object, open])
+  }, [docked, object, open, inModel])
   const [fold, setFold] = useState(1)
   const [playing, setPlaying] = useState(false)
   const labels = useStore((s) => s.seamLetters)
@@ -42,12 +47,38 @@ export function ObjectView() {
   const [mode, setMode] = useState<DesignMode>('orbit')
   const tool = useDesignTool(mode, () => setMode('orbit'))
   const lines = useStore((s) => s.project.lines)
-  // Model has its own 3D view; Sheets and Print are about flat glass and paper
-  const inModel = useStore((s) => s.mode === 'model' || s.mode === 'layout' || s.mode === 'print')
+  const copper = useStore((s) => s.project.copper)
+  const fittings = useStore((s) => s.project.fittings)
+  // in the Accessories step the drawing tools lay copper instead of lead
+  const what = useStore((s) => (s.mode === 'accessories' ? 'copper' : 'lead'))
   const vp = useMemo(() => {
     const lib = new Map(library.map((g) => [g.id, g]))
     return viewPieces(pieces, (id) => lib.get(assigned.get(id)?.glassId ?? '')?.color ?? null)
   }, [pieces, assigned, library])
+
+  // the flat drawing's mirror lines, where they fall on the object
+  const symmetry = useStore((s) => (s.mode === 'draw' || s.mode === 'accessories' ? s.symmetry : null))
+  const netW = useStore((s) => s.project.width)
+  const netH = useStore((s) => s.project.height)
+  const mirrors = useMemo(() => (symmetry ? symmetryGuides(symmetry, netW, netH).mirrors : undefined), [symmetry, netW, netH])
+
+  // the problem being looked at, and its fix, on the object; turned to face you
+  const { problem, change } = useReview()
+  const marks = useMemo(() => {
+    if (!problem) return undefined
+    const s = problem.show
+    const lines = [...(s.lines ?? []), ...(s.measure ? [{ p0: s.measure[0], p1: s.measure[1] }] : []), ...(s.corner ? [{ p0: s.corner[0], p1: s.corner[1] }, { p0: s.corner[1], p1: s.corner[2] }] : []), ...(s.area ? s.area.outer.map((p0, i, o) => ({ p0, p1: o[(i + 1) % o.length] })) : [])]
+    // what is wrong goes over the fix, so both show where a line only grows
+    return [...(problem.like ?? []).map((line) => ({ line, color: '#2f6fbf' })), ...(change?.come ?? []).map((line) => ({ line, color: '#1f9d4d' })), ...lines.map((line) => ({ line, color: '#c62f3e' }))]
+  }, [problem, change])
+  const problemFace = object && problem ? faceOfPoint(object, problem.at) : -1
+  const shownKey = problem?.key
+  useEffect(() => {
+    if (problemFace >= 0) setView((v) => ({ face: problemFace, n: (v?.n ?? 0) + 1 }))
+  }, [problemFace, shownKey])
+
+  // glass is painted in the other steps, hardware added in this one
+  useEffect(() => setMode((m) => (m === (what === 'copper' ? 'paint' : 'place') ? 'orbit' : m)), [what])
 
   // play: lay it flat, then fold it up
   const raf = useRef(0)
@@ -110,6 +141,10 @@ export function ObjectView() {
         object={object}
         pieces={vp}
         lines={lines}
+        copper={copper}
+        fittings={fittings}
+        mirrors={mirrors}
+        marks={marks}
         tool={tool}
         spin={mode === 'orbit'}
         size={docked ? paneSize : big ? 440 : 260}
@@ -178,12 +213,12 @@ export function ObjectView() {
       ) : (
         <p className="hint">
           {mode === 'draw'
-            ? 'Drag on a face to draw lead, or click start and end · Shift for 15° · Esc to stop'
+            ? `Drag on a face to draw ${what}, or click start and end · Shift for 15° · Esc to stop`
             : mode === 'erase'
-              ? 'Click a lead line to remove it'
+              ? `Click a ${what} line to remove it`
               : mode === 'paint'
                 ? 'Pick a glass, then click pieces on the object'
-                : 'Drag to orbit · Shift-drag to pan · scroll to zoom · click a face to find it'}
+                : 'Drag to turn · scroll to zoom · click a face to find it'}
         </p>
       )}
     </div>

@@ -13,7 +13,7 @@ export function AssemblySection({ object }: { object: Object3D }) {
   const groups = angleGroups(object)
   const tot = jointTotals(object)
   const seams = objectJoints(object).filter((j) => j.kind === 'seam')
-  const sharp = groups.filter((g) => g.angle < 60)
+  const sharp = objectJoints(object).filter((j) => j.b !== null && j.angle !== null && j.angle < 60)
   return (
     <section>
       <h3>Assembly</h3>
@@ -39,7 +39,21 @@ export function AssemblySection({ object }: { object: Object3D }) {
         </tbody>
       </table>
       <p className="hint">The angle inside the object between neighbouring panels. Prop panels at this angle while you tack-solder the corners.</p>
-      {sharp.length > 0 && <p className="warn-text">Some panels meet at under 60°. Those corners are hard to reach with the iron: tack them from outside first.</p>}
+      {sharp.length > 0 && (
+        <div className="warn-text">
+          Some panels meet at under 60°. Those corners are hard to reach with the iron: tack them from outside first.
+          <ul className="seam-list">
+            {sharp.slice(0, 12).map((j, i) => (
+              <li key={i} className={picked === j.a || picked === j.b ? 'on' : ''}>
+                <button className="link" onClick={() => set({ pickedFace: j.a, show3d: true })} title="Show it on the 3D view">
+                  {object.faces[j.a].name} ↔ {object.faces[j.b!].name}
+                </button>
+                <span className="num">{j.angle}°</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {seams.length > 0 && (
         <>
           <label className="row">

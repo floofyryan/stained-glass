@@ -8,13 +8,14 @@ import { faceTo3D } from '../../geometry/object3d'
 import { edgeEnds, edgeKey, edges, faceAsObjectFace, faceCentre, faceVerts, meshBounds, vertexFaces, type EdgeKey } from '../../mesh/mesh'
 import {
   bevelEdges, bevelVerts, deleteSel, dissolveEdges, dissolveFaces, dissolveVerts, duplicateFaces, edgeLoop, edgeRing, extrudeEdges, extrudeFaces, fillHole, flipFaces, growVerts,
-  insetFaces, knifeCut, loopCut, markSeams, mergeVerts, mirrorPartners, moveVerts, noSel, recalcNormals, regionNormal, selectLinked, selFrom, similarFaces, splitFace, triangulateFaces,
+  crossSection, insetFaces, knifeCut, loopCut, markSeams, mergeVerts, mirrorPartners, moveVerts, noSel, recalcNormals, regionNormal, selectLinked, selFrom, similarFaces, splitFace, triangulateFaces,
   edgesOfVerts, type KnifePoint, type Sel,
 } from '../../mesh/ops'
 import { rotateAbout, vadd, vdot, vlerp, vmean, vnorm, vscale, vsub } from '../../mesh/v3'
 import type { Mesh, Modifier, Pt, V3 } from '../../model/types'
 import { evalModifiers } from '../../mesh/modifiers'
 import { commitMesh, currentMesh, currentModifiers, repeatLast, runOp, useModel, type EditTool, type OpField, type PopupKind, type SelectMode } from '../../store/model'
+import { MIRROR, strokeMirror } from '../viewport/mirrorLine'
 import type { PointerInfo, ViewCtx, ViewTool } from '../viewport/types'
 
 type ModalKind = 'grab' | 'rotate' | 'scale' | 'inset' | 'bevel' | 'bevelv'
@@ -100,6 +101,46 @@ const visibleFaces = (ctx: ViewCtx) => {
   // copies made by modifiers come after the mesh's own faces: never picked
   const n = m ? m.faces.length : ctx.faces.length
   return ctx.faces.map((f, i) => i < n && !hid.has(i) && (f.facing || md().xray))
+}
+
+/** The planes the model is being mirrored across: live mirrors, and the Mirror switch while editing. */
+function mirrorPlanes(m: Mesh, edit: boolean): { axis: 0 | 1 | 2; at: number }[] {
+  const out: { axis: 0 | 1 | 2; at: number }[] = currentModifiers().flatMap((x) => (x.kind === 'mirror' && x.on ? [{ axis: x.axis, at: 0 }] : []))
+  if (edit && md().xMirror && m.verts.length) {
+    const at = meshBounds(m).centre[0]
+    if (!out.some((p) => p.axis === 0 && Math.abs(p.at - at) < 1e-6)) out.push({ axis: 0, at })
+  }
+  return out
+}
+
+/** A see-through sheet a little bigger than the model, and a bright line where it cuts the glass. */
+function drawMirrorPlane(g: CanvasRenderingContext2D, ctx: ViewCtx, { axis, at }: { axis: 0 | 1 | 2; at: number }) {
+  const pts = ctx.faces.flatMap((f) => f.f.xyz)
+  if (!pts.length) return
+  const lo = [0, 1, 2].map((k) => Math.min(...pts.map((p) => p[k])))
+  const hi = [0, 1, 2].map((k) => Math.max(...pts.map((p) => p[k])))
+  const room = Math.max(...hi.map((v, k) => v - lo[k])) * 0.14
+  const [a, b] = [0, 1, 2].filter((k) => k !== axis)
+  const S = (p: V3) => {
+    const s = ctx.toScreen(p)
+    return { x: s.x * ctx.dpr, y: s.y * ctx.dpr }
+  }
+  const corner = (x: number, y: number) => {
+    const p: V3 = [0, 0, 0]
+    p[axis] = at
+    p[a] = x ? hi[a] + room : lo[a] - room
+    p[b] = y ? hi[b] + room : lo[b] - room
+    return S(p)
+  }
+  g.beginPath()
+  for (const q of [corner(0, 0), corner(1, 0), corner(1, 1), corner(0, 1)]) g.lineTo(q.x, q.y)
+  g.closePath()
+  g.fillStyle = `${MIRROR}1f`
+  g.fill()
+  g.strokeStyle = `${MIRROR}99`
+  g.lineWidth = 1.5 * ctx.dpr
+  g.stroke()
+  for (const f of ctx.faces) for (const seg of crossSection(f.f.xyz, axis, at)) strokeMirror(g, seg.map(S), ctx.dpr, f.facing)
 }
 
 /** The shortest chain of corners from a to b along edges (Ctrl+click). */
@@ -996,6 +1037,8 @@ export function makeEditTool(opts: EditToolOpts): ViewTool {
         const s = ctx.toScreen(p)
         return { x: s.x * dpr, y: s.y * dpr }
       }
+      // while something moves, it mirrors about where it started
+      for (const pl of mirrorPlanes(modal?.base ?? m, edit)) drawMirrorPlane(g, ctx, pl)
       const vis = visibleFaces(ctx)
       const vf = vertexFaces(m)
       const s = md().sel
@@ -1272,7 +1315,7 @@ export function altClick(p: PointerInfo, ctx: ViewCtx): boolean {
   // nearest edge
   let best: EdgeKey | null = null
   let bd = 12
-  const vis = ctx.faces.map((f) => f.facing || md().xray)
+  const vis = visibleFaces(ctx)
   for (const [k, e] of edges(m)) {
     if (!e.faces.some((fi) => vis[fi])) continue
     const a = ctx.toScreen(m.verts[e.a]), b = ctx.toScreen(m.verts[e.b])

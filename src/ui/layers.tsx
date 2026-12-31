@@ -2,6 +2,8 @@ import type { ReactNode } from 'react'
 import { shapeToSvgPath } from '../geometry/polygon'
 import type { Piece } from '../geometry/regions'
 import { usePieces } from '../store/analysis'
+import { SymmetryMarks } from './ProblemLayer'
+import { SymmetryLayer } from './SymmetryLayer'
 import { useStore } from '../store/store'
 import { useView } from './viewContext'
 
@@ -25,9 +27,8 @@ export function PieceNumbers({ pieces, highlight }: { pieces: Piece[]; highlight
 }
 
 export function DrawOverlay() {
-  const { pieces, gaps, dangling, looseEnds } = usePieces()
+  const { pieces } = usePieces()
   const showNumbers = useStore((s) => s.showNumbers)
-  const { px } = useView()
   return (
     <g>
       <g className="piece-tints">
@@ -35,25 +36,20 @@ export function DrawOverlay() {
           <path key={p.id} d={shapeToSvgPath(p.outer, p.holes)} fill={tint(p.number)} fillRule="evenodd" />
         ))}
       </g>
-      <IssueMarks gaps={gaps} dangling={dangling} looseEnds={looseEnds} px={px} />
+      <IssueMarks />
+      <SymmetryLayer />
       {showNumbers && <PieceNumbers pieces={pieces} />}
     </g>
   )
 }
 
-export function IssueMarks({
-  gaps,
-  dangling,
-  looseEnds,
-  px,
-}: {
-  gaps: ReturnType<typeof usePieces>['gaps']
-  dangling: ReturnType<typeof usePieces>['dangling']
-  looseEnds: ReturnType<typeof usePieces>['looseEnds']
-  px: number
-}): ReactNode {
+/** Gaps, hanging lines and broken symmetry, marked on the drawing. ProblemLayer shows the one being looked at. */
+export function IssueMarks(): ReactNode {
+  const { gaps, dangling, looseEnds } = usePieces()
+  const { px } = useView()
   return (
     <g style={{ pointerEvents: 'none' }}>
+      <SymmetryMarks />
       {dangling.map(([a, b], i) => (
         <line key={i} x1={a.x} y1={a.y} x2={b.x} y2={b.y} className="dangling" />
       ))}

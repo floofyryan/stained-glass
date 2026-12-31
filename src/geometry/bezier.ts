@@ -120,3 +120,23 @@ export function lineToSvgPath(l: LeadLine): string {
     return `M${f(l.p0.x)} ${f(l.p0.y)}C${f(l.c1!.x)} ${f(l.c1!.y)} ${f(l.c2!.x)} ${f(l.c2!.y)} ${f(l.p1.x)} ${f(l.p1.y)}`
   return `M${f(l.p0.x)} ${f(l.p0.y)}L${f(l.p1.x)} ${f(l.p1.y)}`
 }
+
+/** Length along the line. */
+export function lineLength(l: LeadLine): number {
+  const pts = flattenLine(l)
+  let s = 0
+  for (let i = 1; i < pts.length; i++) s += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y)
+  return s
+}
+
+/** A straight line gently bent, ready to reshape; a curve made straight. */
+export function toggleCurve<T extends LeadLine>(l: T): T {
+  if (isCurve(l)) {
+    const { c1: _1, c2: _2, ...rest } = l
+    return rest as T
+  }
+  const dx = l.p1.x - l.p0.x
+  const dy = l.p1.y - l.p0.y
+  // the bend's control point sits 2/5 of the length out to the side
+  return { ...l, ...quadToCubic(l.p0, { x: l.p0.x + dx / 2 - dy * 0.4, y: l.p0.y + dy / 2 + dx * 0.4 }, l.p1) }
+}

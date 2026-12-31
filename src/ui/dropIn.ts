@@ -2,6 +2,7 @@
 import { uid } from '../model/defaults'
 import type { Pt, TraceImage } from '../model/types'
 import { useStore } from '../store/store'
+import { isProjectFile, openFile } from './openFile'
 
 const MAX_PX = 2400
 
@@ -60,7 +61,11 @@ export async function takeFiles(files: File[], at?: Pt): Promise<string | null> 
   let svgTaken = false
   for (const f of files) {
     try {
-      if (isSvgFile(f)) {
+      if (isProjectFile(f)) {
+        const r = await openFile(f)
+        if (r.bad) skipped.push(f.name)
+        else window.dispatchEvent(new CustomEvent('gs-toast', { detail: r.text }))
+      } else if (isSvgFile(f)) {
         if (svgTaken) {
           skipped.push(f.name)
           continue
@@ -73,5 +78,5 @@ export async function takeFiles(files: File[], at?: Pt): Promise<string | null> 
       skipped.push(f.name)
     }
   }
-  return skipped.length ? `Couldn't use: ${skipped.join(', ')}. Drop pictures (PNG, JPG…) to trace over, or one SVG drawing to turn into lines.` : null
+  return skipped.length ? `Couldn’t use ${skipped.join(', ')}. You can drop pictures (PNG, JPG…) to trace over, one SVG drawing to turn into lines, or a saved Glass Studio project.` : null
 }

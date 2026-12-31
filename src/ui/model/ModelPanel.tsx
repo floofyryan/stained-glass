@@ -1,17 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { buildObject } from '../../geometry/object3d'
-import { checkMesh, DEFAULT_CHECK, edgeEnds, edges, faceArea, faceBox, faceLabel, faceVerts, flatness, meshBounds, weld } from '../../mesh/mesh'
-import { moveVerts, noSel, selFrom } from '../../mesh/ops'
+import { edgeEnds, edges, faceArea, faceBox, faceLabel, faceVerts, flatness, meshBounds, weld } from '../../mesh/mesh'
+import { moveVerts, noSel } from '../../mesh/ops'
 import { parseOBJ, parseSTL, prepareImport, toOBJ, toSTL } from '../../mesh/io'
 import { buildSurface, primitive, PRIMITIVES, PROFILE_NAMES, radiusForSide, type PrimitiveName, type ProfileName, type SurfaceSpec } from '../../mesh/shapes'
 import { vadd, vdist, vmean, vsub } from '../../mesh/v3'
 import type { Mesh, V3 } from '../../model/types'
-import { fmtIn } from '../../model/units'
-import { adjustLast, applyModifiers, commitMesh, commitModifiers, runOp, useModel } from '../../store/model'
+import { fmtArea, fmtIn } from '../../model/units'
+import { adjustLast, applyModifiers, commitMesh, commitModifiers, currentMesh, runOp, useModel, type Pivot, type SnapMode } from '../../store/model'
 import { evalModifiers, MODIFIER_NAMES } from '../../mesh/modifiers'
 import type { Modifier } from '../../model/types'
+import { biggestSheet, showMeshProblem, useMeshProblems, useMeshReview } from '../../store/meshReview'
 import { useStore } from '../../store/store'
 import { InchInput } from '../InchInput'
+import { NumInput } from '../NumInput'
+import { saveFileOrWarn } from '../save'
 import { NextStep } from '../NextStep'
 import { Section } from '../Section'
 import { OPERATORS, type OpGroup } from './operators'
@@ -23,17 +26,16 @@ export function ModelPanel({ mesh, onFrame }: { mesh: Mesh; onFrame: (face: numb
   const md = useModel()
   const library = useStore((s) => s.library)
   const object = useStore((s) => s.project.shape?.object)
-  // the largest sheet you have (most are 6 × 4)
-  const sheet = useMemo<[number, number]>(() => {
-    const big = library.filter((g) => !g.isScrap).sort((a, b) => b.width * b.height - a.width * a.height)[0]
-    return big ? [Math.max(big.width, big.height), Math.min(big.width, big.height)] : [6, 4]
-  }, [library])
+  const sheet = biggestSheet(library)
   const mods = object?.params.kind === 'mesh' ? object.params.modifiers : undefined
   // the glass is checked as it will be made: with the live copies
   const full = useMemo(() => evalModifiers(mesh, mods), [mesh, mods])
   // until you change the shape itself, picking a starting shape is the first thing to do
   const untouched = useStore((s) => s.steps.slice(0, s.cursor).every((st) => st.label.startsWith('Shape') || st.label.startsWith('New')))
-  const issues = useMemo(() => checkMesh(full, { ...DEFAULT_CHECK, sheet }), [full, sheet])
+  const { all: found, left: undecided } = useMeshProblems()
+  // what can't be made still counts when you leave it; the rest goes quiet
+  const mustFix = found.filter((p) => p.severity === 'error').length
+  const checkNote = mustFix ? undefined : undecided.length ? `${undecided.length} to consider` : found.length ? `${found.length} left as ${found.length === 1 ? 'it is' : 'they are'}` : 'all good'
   const parts = useMemo(() => {
     if (object?.params.kind !== 'mesh') return null
     try {
@@ -58,11 +60,31 @@ export function ModelPanel({ mesh, onFrame }: { mesh: Mesh; onFrame: (face: numb
       <Section id="model-sel" title={md.edit ? 'Selection' : 'Size'}>
         {md.edit ? <SelectionInfo mesh={mesh} sheet={sheet} onFrame={onFrame} /> : <SizeInfo mesh={full} />}
       </Section>
+      {md.edit && (
+        <Section id="model-moving" title="Moving" defaultOpen={false} note={md.snap === 'off' ? 'free' : md.snap === 'vertex' ? 'snaps to corners' : 'snaps to 1/16"'}>
+          <div className="row">
+            <label htmlFor="model-snap">Snap to</label>
+            <select id="model-snap" value={md.snap} title="Hold Ctrl while moving to snap to 1/16&quot; steps any time" onChange={(e) => md.set({ snap: e.target.value as SnapMode })}>
+              <option value="off">Nothing</option>
+              <option value="increment">1/16" steps</option>
+              <option value="vertex">Other corners</option>
+            </select>
+          </div>
+          <div className="row">
+            <label htmlFor="model-pivot">Turn about</label>
+            <select id="model-pivot" value={md.pivot} title="The point things turn and scale about" onChange={(e) => md.set({ pivot: e.target.value as Pivot })}>
+              <option value="median">The middle</option>
+              <option value="active">The last one picked</option>
+              <option value="cursor">The 3D cursor</option>
+            </select>
+          </div>
+        </Section>
+      )}
       <Section id="model-live" title="Live changes" openWhen={!!mods?.length} badge={mods?.some((x) => x.on) ? <span className="tab-badge">{mods.filter((x) => x.on).length}</span> : undefined}>
         <LiveChanges mods={mods ?? []} />
       </Section>
-      <Section id="model-check" title="Glass check" openWhen={issues.some((i) => i.severity === 'error')} note={issues.some((i) => i.severity === 'error') ? undefined : issues.length ? `${issues.length} to consider` : 'all good'} badge={issues.filter((i) => i.severity === 'error').length ? <span className="tab-badge todo">{issues.filter((i) => i.severity === 'error').length}</span> : undefined}>
-        <GlassCheck mesh={full} issues={issues} sheet={sheet} />
+      <Section id="model-check" title="Glass check" openWhen={mustFix > 0 || !!md.review} note={checkNote} badge={mustFix ? <span className="tab-badge todo">{mustFix}</span> : undefined}>
+        <GlassCheck sheet={sheet} />
       </Section>
       <Section id="model-pattern" title="Pattern" defaultOpen={false}>
         <p className="small">
@@ -72,7 +94,7 @@ export function ModelPanel({ mesh, onFrame }: { mesh: Mesh; onFrame: (face: numb
         <p className="hint">The flat pattern is unfolded for you, folding along the longest edges. Mark seams (Edit mode, select edges, Ctrl+E) where you want it cut apart.</p>
       </Section>
       <Section id="model-file" title="Import and export" defaultOpen={false}>
-        <FileTools mesh={mesh} />
+        <FileTools mesh={full} />
       </Section>
       <NextStep mode="model" />
     </div>
@@ -92,8 +114,7 @@ function AddShapes() {
     const cur = useModel.getState()
     let next = m
     if (join) {
-      const base = useStore.getState().project.shape?.object
-      const old = base?.params.kind === 'mesh' ? base.params.mesh! : null
+      const old = currentMesh()
       if (old) {
         const off = old.verts.length
         let k = old.faces.reduce((a, f) => Math.max(a, Number(f.id.replace(/\D/g, '')) || 0), 0)
@@ -145,7 +166,7 @@ function SurfaceForm({ onMake }: { onMake: (m: Mesh, label: string) => void }) {
   const num = (label: string, key: string, step: number, min: number, max: number) => (
     <label className="field">
       <span>{label}</span>
-      <input type="number" step={step} min={min} max={max} value={(s as Record<string, unknown>)[key] as number} onChange={(e) => setS({ ...s, [key]: Math.max(min, Math.min(max, +e.target.value || 0)) } as SurfaceSpec)} />
+      <NumInput step={step} min={min} max={max} whole={step === 1} value={(s as Record<string, unknown>)[key] as number} onChange={(v) => setS({ ...s, [key]: v } as SurfaceSpec)} />
     </label>
   )
   return (
@@ -247,13 +268,6 @@ function Tools() {
 
 export function AdjustLast({ bare }: { bare?: boolean } = {}) {
   const op = useModel((s) => s.lastOp)!
-  const [vals, setVals] = useState(op.params)
-  const key = useRef(op)
-  if (key.current !== op) {
-    key.current = op
-    setVals(op.params)
-  }
-  const changed = () => op.fields.some((f) => vals[f.key] !== op.params[f.key])
   return (
     <div className={`adjust-last ${bare ? 'bare' : ''}`} role="group" aria-label="Adjust last operation">
       {!bare && <h4>Adjust: {op.label}</h4>}
@@ -263,16 +277,7 @@ export function AdjustLast({ bare }: { bare?: boolean } = {}) {
             {f.label}
             {f.unit ? ` (${f.unit === 'in' ? '"' : f.unit})` : ''}
           </span>
-          <input
-            type="number"
-            step={f.step}
-            min={f.min}
-            max={f.max}
-            value={r3(vals[f.key] ?? 0)}
-            onChange={(e) => setVals({ ...vals, [f.key]: +e.target.value })}
-            onBlur={() => changed() && adjustLast(vals)}
-            onKeyDown={(e) => e.key === 'Enter' && changed() && adjustLast(vals)}
-          />
+          <NumInput step={f.step} min={f.min} max={f.max} value={r3(op.params[f.key] ?? 0)} onChange={(v) => adjustLast({ ...op.params, [f.key]: v })} />
         </label>
       ))}
       <p className="hint">Change a number and press Enter: the step is redone with it.</p>
@@ -294,7 +299,7 @@ function SizeInfo({ mesh }: { mesh: Mesh }) {
         {['Width', 'Height', 'Depth'].map((l, i) => (
           <label key={l} className="field">
             <span>{l}</span>
-            <InchInput value={size[[0, 1, 2][i]]} onChange={(v) => scaleTo(i, v)} />
+            <InchInput value={size[i]} min={0.25} max={120} onChange={(v) => scaleTo(i, v)} />
           </label>
         ))}
       </div>
@@ -327,7 +332,7 @@ function SelectionInfo({ mesh, sheet, onFrame }: { mesh: Mesh; sheet: [number, n
         {(['X', 'Y (up)', 'Z'] as const).map((l, i) => (
           <label key={l} className="field">
             <span>{l}</span>
-            <input type="number" step={0.0625} value={r3(mid[i])} onChange={(e) => moveTo(i, +e.target.value)} />
+            <NumInput step={0.0625} value={r3(mid[i])} onChange={(v) => moveTo(i, v)} />
           </label>
         ))}
       </div>
@@ -358,7 +363,9 @@ function SelectionInfo({ mesh, sheet, onFrame }: { mesh: Mesh; sheet: [number, n
               </button>
             </div>
             <ul>
-              <li>{ps.length} corners · {fmtIn(faceArea(mesh, face), 8)}² … about {fmtIn(L, 8)} × {fmtIn(S, 8)}</li>
+              <li>
+                {ps.length} corners · about {fmtIn(L, 8)} × {fmtIn(S, 8)} · {fmtArea(faceArea(mesh, face))}
+              </li>
               <li className={fits ? '' : 'warn-text'}>{fits ? `Fits a ${sheet[0]}×${sheet[1]}" sheet` : `Bigger than your ${sheet[0]}×${sheet[1]}" sheets: cut it smaller`}</li>
               <li className={fl > 1 / 32 ? 'warn-text' : ''}>{fl > 1 / 32 ? `Not flat: ${fmtIn(fl, 32)} off` : 'Flat'}</li>
             </ul>
@@ -369,64 +376,66 @@ function SelectionInfo({ mesh, sheet, onFrame }: { mesh: Mesh; sheet: [number, n
   )
 }
 
-function GlassCheck({ mesh, issues, sheet }: { mesh: Mesh; issues: ReturnType<typeof checkMesh>; sheet: [number, number] }) {
-  const md = useModel()
-  const select = (i: (typeof issues)[number]) => {
-    if (i.faces) md.set({ edit: true, selectMode: 'face', sel: selFrom(mesh, 'face', { faces: i.faces }) })
-    else if (i.edges) md.set({ edit: true, selectMode: 'edge', sel: selFrom(mesh, 'edge', { edges: i.edges }) })
-  }
-  const fix = OPERATORS.filter((o) => o.group === 'Glass')
-  if (!issues.length)
+function GlassCheck({ sheet }: { sheet: [number, number] }) {
+  const { all, left, declined } = useMeshProblems()
+  const shown = useMeshReview().problem
+  const again = declined.length > 0 && (
+    <p className="hint">
+      {declined.length} left as {declined.length === 1 ? 'it is' : 'they are'}.{' '}
+      <button className="link" onClick={() => {
+          useStore.getState().decline(declined.map((p) => p.key), false)
+          const { review, set } = useModel.getState()
+          if (review) set({ review: { ...review, no: 0 } })
+        }}>
+        Ask me again
+      </button>
+    </p>
+  )
+  if (!all.length)
     return (
       <p className="ok-text small">
         Every face is flat glass that fits a {sheet[0]}×{sheet[1]}" sheet, and every joint can be soldered.
       </p>
     )
+  // one row for each kind of problem; the card in the view goes through them
+  const kinds = [...new Set(left.map((p) => p.title))].map((title) => left.filter((p) => p.title === title))
   return (
     <>
       <ul className="issue-list">
-        {issues.map((i, k) => (
-          <li key={k} className={i.severity}>
-            <span>{i.text}</span>
-            {(i.faces || i.edges) && (
-              <button className="link" onClick={() => select(i)}>
-                Show
-              </button>
-            )}
+        {kinds.map((ps) => (
+          <li key={ps[0].title} className={`${ps[0].severity} ${ps.some((p) => p.key === shown?.key) ? 'picked' : ''}`}>
+            <span>
+              {ps[0].title}
+              {ps.length > 1 && ` · ${ps.length}`}
+            </span>
+            <button className="link" onClick={() => showMeshProblem(ps[0], left)} title="Show it on the model, and what would fix it">
+              Show
+            </button>
           </li>
         ))}
       </ul>
-      <div className="op-buttons">
-        {fix.map((o) => (
-          <button key={o.id} onClick={o.run} title={o.hint}>
-            {o.label}
-          </button>
-        ))}
-        {issues.some((i) => i.kind === 'flipped') && <button onClick={OPERATORS.find((o) => o.id === 'recalc')!.run}>Recalculate normals</button>}
-      </div>
+      {left.length > 0 && (
+        <button className="small-btn" onClick={() => showMeshProblem(left[0], left, { yes: 0, no: 0 })} title="See each one on the model, and accept or decline its fix">
+          {left.length === 1 ? 'Show me' : `Go through all ${left.length}, one at a time`}
+        </button>
+      )}
+      {again}
     </>
   )
 }
 
+/** Export takes the whole object, live copies included; an import replaces it, so it starts without any. */
 function FileTools({ mesh }: { mesh: Mesh }) {
   const input = useRef<HTMLInputElement>(null)
   const [units, setUnits] = useState<'in' | 'mm' | 'cm' | 'fit'>('in')
   const name = useStore((s) => s.project.name)
-  const download = (data: BlobPart, file: string, type: string) => {
-    const url = URL.createObjectURL(new Blob([data], { type }))
-    const a = document.createElement('a')
-    a.href = url
-    a.download = file
-    a.click()
-    setTimeout(() => URL.revokeObjectURL(url), 1000)
-  }
+  const download = (data: BlobPart, file: string, type: string) => saveFileOrWarn(file, new Blob([data], { type }))
   const onFile = async (f: File) => {
     try {
       const raw = /\.stl$/i.test(f.name) ? parseSTL(await f.arrayBuffer()) : parseOBJ(await f.text())
       const m = prepareImport(raw, units === 'fit' ? { unitsToInches: 1, fitTo: 8 } : { unitsToInches: units === 'mm' ? 1 / 25.4 : units === 'cm' ? 1 / 2.54 : 1 })
       if (m.faces.length > 2000) throw new Error(`That model has ${m.faces.length} faces after merging flat areas: too many pieces of glass. Simplify it first.`)
-      commitMesh(m, `Import ${f.name}`)
-      useModel.getState().set({ sel: noSel(), lastOp: null })
+      if (commitMesh(m, `Import ${f.name}`, [])) useModel.getState().set({ sel: noSel(), lastOp: null, hidden: [] })
     } catch (e) {
       window.dispatchEvent(new CustomEvent('gs-toast', { detail: (e as Error).message }))
     }
@@ -460,7 +469,7 @@ function FileTools({ mesh }: { mesh: Mesh }) {
 export { vsub }
 
 const LIVE_HINT: Record<Modifier['kind'], string> = {
-  mirror: 'Edit one side; the other side copies it. Corners on the middle line stay on it.',
+  mirror: 'Edit one side; the other side copies it, flipped across the pink sheet. Corners on it stay on it.',
   radial: 'Edit one slice; the copies round the middle follow.',
   linear: 'Edit the first one; the copies in the row follow.',
 }
@@ -499,13 +508,13 @@ function LiveChanges({ mods }: { mods: Modifier[] }) {
           {x.kind === 'radial' && (
             <div className="row">
               <span className="small">Copies</span>
-              <input type="number" min={2} max={64} value={x.count} onChange={(e) => Number(e.target.value) >= 2 && set(i, { count: Math.min(64, Math.round(Number(e.target.value))) }, 'Repeat round copies')} style={{ width: 60 }} />
+              <NumInput min={2} max={64} whole value={x.count} onChange={(count) => set(i, { count }, 'Repeat round copies')} style={{ width: 60 }} />
             </div>
           )}
           {x.kind === 'linear' && (
             <div className="row">
               <span className="small">Copies</span>
-              <input type="number" min={2} max={40} value={x.count} onChange={(e) => Number(e.target.value) >= 2 && set(i, { count: Math.min(40, Math.round(Number(e.target.value))) }, 'Repeat copies')} style={{ width: 60 }} />
+              <NumInput min={2} max={40} whole value={x.count} onChange={(count) => set(i, { count }, 'Repeat copies')} style={{ width: 60 }} />
               <span className="small">Gap</span>
               <InchInput value={x.gap} onChange={(v) => set(i, { gap: v }, 'Repeat gap')} />
             </div>

@@ -7,6 +7,24 @@ import polylabel from 'polylabel'
 
 export type IssueKind = 'hinge-line' | 'hinge-point' | 'tiny' | 'narrow' | 'thin' | 'inside-curve' | 'inside-corner' | 'sharp' | 'too-big' | 'island'
 
+/** What to draw to show a problem: the parts at fault, and how far out they are. */
+export type Show = {
+  /** lead at fault */
+  lines?: { p0: Pt; p1: Pt; c1?: Pt; c2?: Pt }[]
+  /** a distance that is wrong */
+  measure?: [Pt, Pt]
+  /** a faint line to measure from */
+  across?: [Pt, Pt]
+  /** a corner: a point along one side, the corner, a point along the other */
+  corner?: [Pt, Pt, Pt]
+  /** the widest circle that fits */
+  circle?: { at: Pt; r: number }
+  /** a whole piece */
+  area?: { outer: Poly; holes: Poly[] }
+  /** a few words beside it */
+  note: string
+}
+
 export type Issue = {
   id: string
   pieceId: string
@@ -17,6 +35,7 @@ export type Issue = {
   at: Pt
   /** suggested split line (both ends on the piece outline) */
   split?: [Pt, Pt]
+  show: Show
 }
 
 export const ISSUE_LABEL: Record<IssueKind, string> = {
@@ -287,8 +306,9 @@ export function checkPieces(input: CheckInput): Issue[] {
   const cutById = new Map((input.cutting ?? []).map((c) => [c.pieceId, c]))
 
   for (const piece of pieces) {
-    const push = (kind: IssueKind, severity: Issue['severity'], message: string, at: Pt, split?: [Pt, Pt]) =>
-      issues.push({ id: `${piece.id}:${kind}:${issues.length}`, pieceId: piece.id, number: piece.number, kind, severity, message, at, split })
+    const push = (kind: IssueKind, severity: Issue['severity'], message: string, at: Pt, show: Show, split?: [Pt, Pt]) =>
+      issues.push({ id: `${piece.id}:${kind}:${issues.length}`, pieceId: piece.id, number: piece.number, kind, severity, message, at, show, split })
+    const whole = { outer: piece.outer, holes: piece.holes }
     const outer = ensureOrientation(piece.outer, true)
     const holes = piece.holes
     const rings = [outer, ...holes]
@@ -304,25 +324,25 @@ export function checkPieces(input: CheckInput): Issue[] {
           best = [p, c.point]
         }
       }
-      push('island', 'error', `Piece ${piece.number} wraps all the way around another piece, so it can't be cut. Add a line from the inner piece to the edge.`, best ? best[0] : piece.label, best)
+      push('island', 'error', `Piece ${piece.number} wraps all the way around another piece, so it can't be cut. Add a line from the inner piece to the edge.`, best ? best[0] : piece.label, { area: whole, note: 'Goes all the way round' }, best)
     }
 
     // tiny / narrow
-    const { width: inscribed } = inscribedWidth(outer, holes)
+    const { width: inscribed, at: widest } = inscribedWidth(outer, holes)
     let tooSmall = false
     if (piece.area < settings.minArea) {
       tooSmall = true
-      push('tiny', 'warning', `Only ${piece.area.toFixed(2)} sq in — hard to hold, grind and foil. Consider removing a line to merge it.`, piece.label)
+      push('tiny', 'warning', `Only ${piece.area.toFixed(2)} sq in — hard to hold, grind and foil. Consider removing a line to merge it.`, piece.label, { area: whole, note: `${piece.area.toFixed(2)} sq in` })
     } else if (inscribed < settings.minWidth) {
       tooSmall = true
-      push('narrow', 'warning', `Never wider than ${fmt(inscribed)} — likely to break when cut. Consider widening it or merging it.`, piece.label)
+      push('narrow', 'warning', `Never wider than ${fmt(inscribed)} — likely to break when cut. Consider widening it or merging it.`, piece.label, { area: whole, circle: { at: widest, r: inscribed / 2 }, note: `${fmt(inscribed)} at its widest` })
     }
 
     // thin points
     if (!tooSmall) {
       for (const neck of findNecks(outer, holes, settings.minWidth)) {
         const mid = { x: (neck.a.x + neck.b.x) / 2, y: (neck.a.y + neck.b.y) / 2 }
-        push('thin', 'warning', `Narrows to ${fmt(neck.width)} — the glass will likely snap here. Add a line across the narrow part.`, mid, [neck.a, neck.b])
+        push('thin', 'warning', `Narrows to ${fmt(neck.width)} — the glass will likely snap here. Add a line across the narrow part.`, mid, { measure: [neck.a, neck.b], note: `${fmt(neck.width)} wide` }, [neck.a, neck.b])
       }
     }
 
@@ -342,12 +362,17 @@ export function checkPieces(input: CheckInput): Issue[] {
           'warning',
           `Inside curve ${fmt(pk.depth)} deep with a ${fmt(pk.mouth)} opening — too deep to break out cleanly. Add a line from the deepest point.`,
           pk.deepest,
+          { measure: [footPt, pk.deepest], across: [pk.mouthA, pk.mouthB], note: `${fmt(pk.depth)} deep` },
           split,
         )
       }
     }
     const w = Math.min(0.12, per / 20)
     const reported: Pt[] = []
+    const arms = (i: number): [Pt, Pt, Pt] => {
+      const reach = Math.min(0.4, per / 8)
+      return [pointAtArc(ring, ring.cum[i] - reach), outer[i], pointAtArc(ring, ring.cum[i] + reach)]
+    }
     outer.forEach((v, i) => {
       const c = cornerAt(ring, i, w)
       if (reported.some((r) => dist(r, v) < 0.3)) return
@@ -357,10 +382,10 @@ export function checkPieces(input: CheckInput): Issue[] {
         const fwd = norm(sub(pointAtArc(ring, ring.cum[i] + w), v))
         const into = scale(add(back, fwd), -1)
         reported.push(v)
-        push('inside-corner', 'warning', `Sharp inside corner (${Math.round(360 - c.angle)}°) — glass can't be scored into a corner. Add a line from the corner.`, v, splitFrom(v, into, rings))
+        push('inside-corner', 'warning', `Sharp inside corner (${Math.round(360 - c.angle)}°) — glass can't be scored into a corner. Add a line from the corner.`, v, { corner: arms(i), note: `${Math.round(360 - c.angle)}° inside corner` }, splitFrom(v, into, rings))
       } else if (c.convex && c.angle < 20 && !tooSmall) {
         reported.push(v)
-        push('sharp', 'warning', `Very sharp point (${Math.round(c.angle)}°) — the tip is likely to snap off.`, v)
+        push('sharp', 'warning', `Very sharp point (${Math.round(c.angle)}°) — the tip is likely to snap off.`, v, { corner: arms(i), note: `${Math.round(c.angle)}° point` })
       }
     })
 
@@ -384,7 +409,7 @@ export function checkPieces(input: CheckInput): Issue[] {
         const through = pointInShape(r.center, outer, holes) ? r.center : piece.label
         const split = splitThrough(through, across, rings)
         const where = glass ? `${glass.name} (${fmt(glass.width)} × ${fmt(glass.height)})` : 'any sheet you own'
-        push('too-big', 'error', `Needs about ${fmt(long)} × ${fmt(short)} of glass — too big for ${where}${glass && glass.grain !== 'none' ? ' with its grain direction' : ''}. Add a line to split it.`, piece.label, split)
+        push('too-big', 'error', `Needs about ${fmt(long)} × ${fmt(short)} of glass — too big for ${where}${glass && glass.grain !== 'none' ? ' with its grain direction' : ''}. Add a line to split it.`, piece.label, { area: whole, note: `${fmt(long)} × ${fmt(short)}` }, split)
       }
     }
   }
@@ -478,7 +503,7 @@ export function checkStructure(
           severity: 'warning',
           message: `A straight lead line runs ${fmt(t1 - t0)} right across the panel. The panel can fold along it. Jog or curve part of the line, or add reinforcing bar or wire along it.`,
           at: mid,
-          split: undefined,
+          show: { lines: [{ p0: A, p1: B }], note: `${fmt(t1 - t0)} straight across` },
         })
       }
     }
@@ -506,6 +531,7 @@ export function checkStructure(
         severity: 'warning',
         message: 'Two lead lines cross straight through each other here. A four-way crossing is a weak hinge point. Offset one line so they meet as two T-joints.',
         at: p,
+        show: { lines: dirs.map((d, k) => ({ p0: p, p1: add(p, scale(d, Math.min(0.6, dist(p, graph.verts[adj[v][k]])))) })), note: 'Four lines meet' },
       })
   })
   return issues

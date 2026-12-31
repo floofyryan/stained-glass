@@ -6,11 +6,11 @@ import type { LeadLine, Pt } from '../model/types'
 import { cubicAt, flattenLine, isCurve, nearestOnLine, splitLine } from './bezier'
 import type { Panel } from './outline'
 import { facePoints } from './object3d'
-import type { Gap } from './regions'
+import { detectPieces, type Gap } from './regions'
 import { applyAffine, symmetryTransforms, type Symmetry } from './shapes'
 import { dist, segmentIntersection } from './vec'
 
-type IdFn = () => string
+export type IdFn = () => string
 const END_TOL = 1e-3
 
 /** Where a point lands under each symmetry copy (itself first), without repeats. */
@@ -56,6 +56,9 @@ function lineEndingAt(lines: LeadLine[], q: Pt): End | null {
   return null
 }
 
+/** Everything a line can end on besides other lines: the panel edge, and the folds of a 3D object. */
+const fixed = (panel: Panel) => [...panel.lines, ...panel.folds]
+
 /** Direction the line is heading as it reaches the end. */
 function headingAt({ line: l, atEnd }: End): Pt {
   const end = l[atEnd]
@@ -69,10 +72,10 @@ function headingAt({ line: l, atEnd }: End): Pt {
 }
 
 /** First thing a ray from `o` in direction `d` hits: another line or the panel edge, exactly on it. */
-function firstHit(o: Pt, d: Pt, lines: LeadLine[], skip: string, panel: Panel): Pt | null {
+export function firstHit(o: Pt, d: Pt, lines: LeadLine[], skip: string, panel: Panel): Pt | null {
   const far = { x: o.x + d.x * 1e4, y: o.y + d.y * 1e4 }
   let best: { t: number; p: Pt; on: LeadLine } | null = null
-  for (const l of [...lines.filter((x) => x.id !== skip), ...panel.lines]) {
+  for (const l of [...lines.filter((x) => x.id !== skip), ...fixed(panel)]) {
     const pts = flattenLine(l, 1e-3)
     for (let i = 0; i + 1 < pts.length; i++) {
       const h = segmentIntersection(o, far, pts[i], pts[i + 1])
@@ -94,15 +97,11 @@ export function extendEnd(lines: LeadLine[], q: Pt, panel: Panel, id: IdFn): Lea
   return [...lines, { id: id(), p0: e.line[e.atEnd], p1: hit }]
 }
 
-/** Cut a loose end back to where the line last meets other lead; a line that meets nothing is removed. */
-export function trimEnd(lines: LeadLine[], q: Pt, panel: Panel, id: IdFn): LeadLine[] {
-  const e = lineEndingAt(lines, q)
-  if (!e) return lines
-  const l = e.line
+/** Where the line last meets other lead or the edge before its end, as a position along `pts` (index + fraction). Null if it meets nothing on the way. */
+function lastMeeting({ line: l, atEnd }: End, lines: LeadLine[], panel: Panel): { pts: Pt[]; stop: number | null } {
   const pts = flattenLine(l, 1e-3)
-  // positions along the line (polyline index + fraction) where other lead touches it
   const stops: number[] = []
-  for (const o of [...lines.filter((x) => x.id !== l.id), ...panel.lines]) {
+  for (const o of [...lines.filter((x) => x.id !== l.id), ...fixed(panel)]) {
     const ops = flattenLine(o, 1e-3)
     for (let i = 0; i + 1 < pts.length; i++)
       for (let j = 0; j + 1 < ops.length; j++) {
@@ -116,10 +115,31 @@ export function trimEnd(lines: LeadLine[], q: Pt, panel: Panel, id: IdFn): LeadL
     }
   }
   const last = pts.length - 1
-  const fromEnd = (s: number) => (e.atEnd === 'p1' ? last - s : s)
+  const fromEnd = (s: number) => (atEnd === 'p1' ? last - s : s)
   const usable = stops.filter((s) => fromEnd(s) > 1e-3 * last && fromEnd(s) < last * (1 - 1e-6))
-  if (!usable.length) return lines.filter((x) => x.id !== l.id)
-  const stop = usable.reduce((a, b) => (fromEnd(b) < fromEnd(a) ? b : a))
+  return { pts, stop: usable.length ? usable.reduce((a, b) => (fromEnd(b) < fromEnd(a) ? b : a)) : null }
+}
+
+/** How far a hanging end sticks out past the last thing its line crosses. Null if it crosses nothing: the whole line hangs. */
+export function sticksOut(line: LeadLine, atEnd: 'p0' | 'p1', lines: LeadLine[], panel: Panel): number | null {
+  const { pts, stop } = lastMeeting({ line, atEnd }, lines, panel)
+  if (stop === null) return null
+  const i = Math.min(pts.length - 2, Math.floor(stop))
+  const seg = (k: number) => dist(pts[k], pts[k + 1])
+  let d = seg(i) * (atEnd === 'p1' ? 1 - (stop - i) : stop - i)
+  if (atEnd === 'p1') for (let k = i + 1; k + 1 < pts.length; k++) d += seg(k)
+  else for (let k = 0; k < i; k++) d += seg(k)
+  return d
+}
+
+/** Cut a loose end back to where the line last meets other lead; a line that meets nothing is removed. */
+export function trimEnd(lines: LeadLine[], q: Pt, panel: Panel, id: IdFn): LeadLine[] {
+  const e = lineEndingAt(lines, q)
+  if (!e) return lines
+  const l = e.line
+  const { pts, stop } = lastMeeting(e, lines, panel)
+  if (stop === null) return lines.filter((x) => x.id !== l.id)
+  const last = pts.length - 1
   // exact cut position on the line
   const i = Math.min(last - 1, Math.floor(stop))
   const approx = { x: pts[i].x + (pts[i + 1].x - pts[i].x) * (stop - i), y: pts[i].y + (pts[i + 1].y - pts[i].y) * (stop - i) }
@@ -127,6 +147,18 @@ export function trimEnd(lines: LeadLine[], q: Pt, panel: Panel, id: IdFn): LeadL
   const [a, b] = splitLine(l, t, id(), id())
   const keep = e.atEnd === 'p1' ? a : b
   return lines.map((x) => (x.id === l.id ? { ...keep, id: l.id } : x))
+}
+
+/** Trim every loose end, and whatever is left hanging once those are gone, until nothing hangs. */
+export function trimAll(lines: LeadLine[], panel: Panel, id: IdFn): LeadLine[] {
+  let out = lines
+  for (let round = 0; round <= lines.length; round++) {
+    const { looseEnds } = detectPieces(panel.width, panel.height, [...panel.folds, ...out], panel.rect ? {} : { outline: panel.lines })
+    const next = looseEnds.reduce((ls, q) => trimEnd(ls, q, panel, id), out)
+    if (next === out) break
+    out = next
+  }
+  return out
 }
 
 /** Apply a loose-end fix at `at`, and at each symmetric copy of it that is also a loose end. */

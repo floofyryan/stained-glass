@@ -15,6 +15,7 @@ import {
   shapeFromDrag,
   starLines,
   symmetricCopies,
+  symmetryGuides,
   symmetryTransforms,
   transformLine,
 } from '../shapes'
@@ -104,6 +105,20 @@ describe('symmetry', () => {
       [1, 14],
       [11, 14],
     ])
+  })
+
+  it('shows a mirror line for every flip, exactly where it flips', () => {
+    const cases = [['mirror-x', 0, false], ['mirror-y', 0, false], ['mirror-xy', 0, false], ['radial', 5, true], ['radial', 6, true], ['radial', 6, false], ['off', 0, false], ['faces', 0, false]] as const
+    for (const [mode, count, mirror] of cases) {
+      const s = { mode, count, mirror }
+      const { mirrors, turns } = symmetryGuides(s, 12, 16, 0.5)
+      const flips = symmetryTransforms(s, c).filter((m) => m[0] * m[3] - m[1] * m[2] < 0)
+      expect(mirrors).toHaveLength(flips.length)
+      expect(turns).toHaveLength(mode === 'radial' && !mirror ? count : 0)
+      // a flip leaves its own mirror line where it is
+      for (const m of flips) expect(mirrors.filter((l) => l.every((q) => Math.hypot(applyAffine(m, q).x - q.x, applyAffine(m, q).y - q.y) < 1e-9))).toHaveLength(1)
+    }
+    expect(symmetryGuides({ mode: 'mirror-x', count: 0, mirror: false }, 12, 16, 0.5).mirrors).toEqual([[P(6, -0.5), P(6, 16.5)]])
   })
 
   it('radial copies are rotations about the centre, kaleidoscope doubles them', () => {

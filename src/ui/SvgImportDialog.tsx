@@ -1,6 +1,7 @@
 import { outlinePath, panelOf } from '../geometry/outline'
 import { useMemo, useState } from 'react'
 import { lineToSvgPath } from '../geometry/bezier'
+import { hangingLines } from '../geometry/hanging'
 import { detectPieces } from '../geometry/regions'
 import { dedupeLines } from '../geometry/shapes'
 import { placeDrawing, readSvg, type PlaceOptions } from '../io/svgImport'
@@ -9,6 +10,7 @@ import { newLineId, useStore, type PendingSvg } from '../store/store'
 import { addPicture } from './dropIn'
 import { InchInput } from './InchInput'
 import { Modal } from './Modal'
+import { openText } from './workflow'
 
 export function SvgImportDialog({ pending }: { pending: PendingSvg }) {
   const project = useStore((s) => s.project)
@@ -41,7 +43,7 @@ export function SvgImportDialog({ pending }: { pending: PendingSvg }) {
     const all = keepLines ? [...project.lines, ...dedupeLines(placed, project.lines)] : placed
     try {
       const r = detectPieces(project.width, project.height, all, panel.rect ? {} : { outline: panel.lines })
-      return { pieces: r.pieces.length, gaps: r.gaps.length, loose: r.looseEnds.length }
+      return { pieces: r.pieces.length, gaps: r.gaps.length, hanging: hangingLines(all, r.looseEnds).length }
     } catch {
       return null
     }
@@ -87,7 +89,7 @@ export function SvgImportDialog({ pending }: { pending: PendingSvg }) {
             <p className="muted">
               {placed.length} line{placed.length === 1 ? '' : 's'} from the drawing ({fmtIn(read.ok!.width)} × {fmtIn(read.ok!.height)} as saved)
               {check && ` · ${check.pieces} pieces`}
-              {check && check.gaps + check.loose > 0 && ` · ${check.gaps} gaps, ${check.loose} loose ends to tidy`}
+              {check && check.gaps + check.hanging > 0 && ` · ${openText(check)} to tidy`}
             </p>
             {read.ok!.warnings.map((w) => (
               <p key={w} className="warn-text">

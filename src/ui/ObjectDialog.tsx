@@ -1,11 +1,13 @@
 import { useMemo, useState } from 'react'
-import { buildObject, defaultParams, OBJECT_LABELS, toCustom } from '../geometry/object3d'
+import { buildObject, defaultParams, OBJECT_LABELS, overlappingFaces, toCustom } from '../geometry/object3d'
 import { outlinePath } from '../geometry/outline'
+import { shapeToSvgPath } from '../geometry/polygon'
 import { newProject } from '../model/defaults'
 import type { ObjectKind, ObjectParams, Project } from '../model/types'
 import { fmtIn } from '../model/units'
 import { CustomObjectEditor } from './CustomObjectEditor'
-import { InchInput } from './InchInput'
+import { InchInput, justCorrected } from './InchInput'
+import { NumInput } from './NumInput'
 import { Modal } from './Modal'
 import { Viewer3D } from './Viewer3D'
 
@@ -27,7 +29,7 @@ export function ObjectDialog({ onCreate, onClose, initial }: { onCreate: (p: Pro
   const faces = b?.shape.object?.faces ?? []
   const s = b ? 260 / Math.max(b.width, b.height) : 1
   const create = () => {
-    if (!b) return
+    if (!b || justCorrected()) return
     const proj = newProject(name.trim() || OBJECT_LABELS[p.kind], b.width, b.height)
     onCreate({ ...proj, shape: b.shape })
   }
@@ -63,7 +65,7 @@ export function ObjectDialog({ onCreate, onClose, initial }: { onCreate: (p: Pro
               {b.parts > 1 ? `, in ${b.parts} separate parts (it doesn't lie flat in one piece)` : ''}. Fold lines are seams you solder; each face is designed in place and can be repeated on matching faces.
             </p>
           )}
-          {b?.overlaps && <p className="warn-text">Some faces overlap when laid flat. Try fewer sides or a lower height.</p>}
+          {b?.overlaps && <p className="warn-text">Some faces overlap when laid flat (red in the picture). Try fewer sides or a lower height.</p>}
           {built.error && <p className="warn-text">{built.error}</p>}
           <div className="row">
             <button className="primary" disabled={!b || b.overlaps} onClick={create}>
@@ -76,6 +78,11 @@ export function ObjectDialog({ onCreate, onClose, initial }: { onCreate: (p: Pro
           {b && (
             <svg width={b.width * s + 12} height={b.height * s + 12} viewBox={`${-6 / s} ${-6 / s} ${b.width + 12 / s} ${b.height + 12 / s}`} className="net-preview" aria-label="The object laid flat">
               <path d={outlinePath(b.shape.path ?? [])} fill="#f7f3ea" stroke="#2c2a28" strokeWidth={1.5 / s} />
+              {b.overlaps &&
+                b.shape.object &&
+                overlappingFaces(b.shape.object).map((i) => (
+                  <path key={'o' + i} d={shapeToSvgPath(b.shape.object!.faces[i].net)} fill="rgba(198,47,62,0.28)" stroke="#c62f3e" strokeWidth={2 / s} />
+                ))}
               {(b.shape.folds ?? []).map((f, i) => (
                 <line key={i} x1={f.p0.x} y1={f.p0.y} x2={f.p1.x} y2={f.p1.y} stroke="#2c2a28" strokeWidth={1 / s} strokeDasharray={`${4 / s} ${3 / s}`} />
               ))}
@@ -93,7 +100,7 @@ function TemplateFields({ p, set, onCustomise }: { p: ObjectParams; set: (patch:
       {p.kind !== 'box' && (
         <label className="row">
           <span>Sides</span>
-          <input type="number" min={3} max={12} value={p.sides} onChange={(e) => set({ sides: Math.max(3, Math.min(12, Math.round(+e.target.value) || 3)) })} />
+          <NumInput value={p.sides} min={3} max={12} whole onChange={(sides) => set({ sides })} />
         </label>
       )}
       <div className="row">

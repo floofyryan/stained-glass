@@ -1,8 +1,11 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { newProject } from '../model/defaults'
-import type { LeadLine } from '../model/types'
+import type { LeadLine, Mesh } from '../model/types'
+import { defaultParams } from '../geometry/object3d'
+import { insetFaces, noSel } from '../mesh/ops'
+import { adjustLast, currentMesh, runOp } from './model'
 import { useStore } from './store'
-import { applyBorder } from './features'
+import { applyBorder, applyObject } from './features'
 
 const L = (id: string, x: number): LeadLine => ({ id, p0: { x, y: 0 }, p1: { x, y: 16 } })
 const S = () => useStore.getState()
@@ -23,6 +26,16 @@ describe('store timeline', () => {
     expect(S().project.lines.length).toBe(2)
     S().rollTo(0)
     expect(S().project.lines.length).toBe(0)
+  })
+
+  it('drawing back over a line adds nothing', () => {
+    S().addLines([L('a', 3)])
+    S().addLines([{ id: 'b', p0: { x: 3, y: 12 }, p1: { x: 3, y: 4 } }])
+    expect(S().project.lines.map((l) => l.id)).toEqual(['a'])
+    expect(S().steps.length).toBe(1)
+    // but a line that only starts along it is kept
+    S().addLines([{ id: 'c', p0: { x: 3, y: 4 }, p1: { x: 9, y: 4 } }])
+    expect(S().project.lines.map((l) => l.id)).toEqual(['a', 'c'])
   })
 
   it('a gesture of many updates becomes one step; a gesture that changed nothing none', () => {
@@ -96,5 +109,46 @@ describe('3D object sizes on the timeline', () => {
     const ln = S().project.lines[0]
     expect(S().project.lines.length).toBe(1)
     expect(Math.hypot(ln.p1.x - ln.p0.x, ln.p1.y - ln.p0.y)).toBeCloseTo(10, 1)
+  })
+})
+
+describe('adjusting the last model step', () => {
+  beforeEach(() => {
+    // messages are sent to the window
+    vi.stubGlobal('window', new EventTarget())
+    return () => vi.unstubAllGlobals()
+  })
+  const start = () => {
+    const p = applyObject(newProject(), defaultParams('mesh'))
+    if ('error' in p) throw new Error(p.error)
+    S().loadProject(p)
+    const id = currentMesh()!.faces[0].id
+    const run = (m: Mesh, v: Record<string, number>) => {
+      if (v.t > 1) throw new Error('too far')
+      if (v.t < 0) return { mesh: { verts: [], faces: [] }, sel: noSel() }
+      return insetFaces(m, [id], v.t)
+    }
+    runOp('Inset', (m) => run(m, { t: 0.5 }), { params: { t: 0.5 }, fields: [{ key: 't', label: 'By', step: 0.1 }], run })
+  }
+
+  it('redoes the step with the new number', () => {
+    start()
+    expect(S().steps.length).toBe(1)
+    const before = currentMesh()
+    adjustLast({ t: 0.25 })
+    expect(S().steps.length).toBe(1)
+    expect(currentMesh()).not.toEqual(before)
+  })
+
+  it('keeps the step when the number can’t be used', () => {
+    start()
+    const before = { project: S().project, steps: S().steps }
+    // the first can't be worked out, the second gives something that can't be made
+    for (const t of [5, -1]) {
+      adjustLast({ t })
+      expect(S().project).toBe(before.project)
+      expect(S().steps).toBe(before.steps)
+      expect(S().cursor).toBe(1)
+    }
   })
 })

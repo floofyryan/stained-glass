@@ -348,7 +348,9 @@ export function ViewPopup({ w, h }: { w: number; h: number }) {
     )
   }
   const items = kind === 'add' ? addItems() : contextItems()
-  const left = Math.max(4, Math.min(w - 240, popup.x)), top = Math.max(4, Math.min(h - 40, popup.y))
+  // near the bottom the menu opens upwards, so all of it can be read
+  const tall = Math.min(h - 16, items.length * 27 + 16)
+  const left = Math.max(4, Math.min(w - 240, popup.x)), top = Math.max(4, Math.min(h - tall - 8, popup.y))
   return (
     <div className="popup-backdrop" onPointerDown={(e) => e.target === e.currentTarget && close()} onContextMenu={(e) => e.preventDefault()}>
       <MenuList items={items} label={kind === 'add' ? 'Add' : 'Selection'} onDone={close} style={{ position: 'absolute', left, top, maxHeight: h - top - 8 }} />
@@ -498,16 +500,16 @@ export function QuickStart() {
       <h4>Quick start</h4>
       <ul>
         <li>
-          <b>Look around:</b> drag with the middle button, or Alt + drag, or drag the axis ball. Scroll to zoom, Shift + drag to pan. <kbd>`</kbd> picks a view.
+          <b>Look around:</b> drag to turn it, scroll to zoom, <kbd>Shift</kbd> + drag to slide it.
         </li>
         <li>
-          <b>Change the shape:</b> double-click a face (or press <kbd>Tab</kbd> and click one), then drag it with the <b>Move</b> tool on the left (or press <kbd>G</kbd>).
+          <b>Change the shape:</b> double-click a face, then drag its arrows with the <b>Move</b> tool on the left.
         </li>
         <li>
-          <b>What can I do?</b> Right-click for a menu of what fits what you’ve selected. <kbd>Shift A</kbd> adds a shape. <kbd>F3</kbd> finds any command.
+          <b>See what you can do:</b> right-click anything for a menu. The <b>?</b> at the top lists every key.
         </li>
         <li>
-          <b>Oops:</b> <kbd>Ctrl Z</kbd>. Every change is on the timeline below.
+          <b>Oops:</b> Undo takes back any step.
         </li>
       </ul>
       <button className="primary" onClick={done}>

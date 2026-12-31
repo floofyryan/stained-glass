@@ -1,12 +1,21 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useStore } from '../store/store'
 
 /** A short start guide on an empty panel: how to get the first lines down. Goes once anything is drawn. */
 export function EmptyGuide() {
   const empty = useStore((s) => s.project.lines.length === 0 && !(s.project.traces ?? []).length)
   const is3d = useStore((s) => !!s.project.shape?.object)
+  const writing = useStore((s) => s.tool === 'text')
   const [hidden, setHidden] = useState(false)
-  if (!empty || hidden) return null
+  // it makes way as soon as you start on the canvas
+  useEffect(() => {
+    if (!empty || hidden) return
+    const on = (e: PointerEvent) => (e.target as Element | null)?.closest?.('.canvas') && setHidden(true)
+    window.addEventListener('pointerdown', on)
+    return () => window.removeEventListener('pointerdown', on)
+  }, [empty, hidden])
+  // the text tool says what to do itself, and shows the words where this would be
+  if (!empty || hidden || writing) return null
   const { set } = useStore.getState()
   return (
     <div className="empty-guide" role="note">
@@ -16,19 +25,20 @@ export function EmptyGuide() {
       <h3>{is3d ? 'Design each face' : 'Start your design'}</h3>
       <ol>
         <li>
-          <b>Draw lead lines</b> across the {is3d ? 'faces' : 'panel'}: <kbd>L</kbd> straight, <kbd>C</kbd> curve, <kbd>P</kbd> pen for Bézier paths, <kbd>S</kbd> shapes. Ends snap together and to the edge.
+          <b>Click to start a line</b>, then click where it ends. Ends snap to other lines and to the edge.
         </li>
         <li>
-          Or <button className="link" onClick={() => set({ tool: 'image' })}>trace a picture</button>: drop one on the canvas, or an SVG drawing to turn straight into lead.
+          Lines that meet make <b>pieces</b>. Each one gets a number, ready for its glass.
         </li>
         <li>
-          Every closed area becomes a numbered piece. Then follow the steps along the top: glass, check, seams, sheets, print.
+          Got a picture? <b>Drop it here</b> to{' '}
+          <button className="link" onClick={() => set({ tool: 'image' })}>
+            trace over it
+          </button>
+          .
         </li>
       </ol>
-      <p className="hint">
-        {is3d ? 'Turn on Symmetry › Faces to repeat each line on every matching face. ' : ''}
-        Made a mistake? Every change is on the timeline below; click any step to go back to it.
-      </p>
+      <p className="hint">{is3d ? 'Lines repeat on every matching face: see Symmetry on the right. ' : ''}Changed your mind? Undo takes back any step.</p>
       {!is3d && (
         <button className="link" onClick={() => set({ projectsOpen: true })}>
           Or open a sample to see how one is put together

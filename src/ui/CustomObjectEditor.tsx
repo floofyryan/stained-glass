@@ -3,6 +3,7 @@ import { PROFILE_LABELS, profileTiers, regularFootprint, type ProfileKind } from
 import type { ObjectParams, ObjectTier, Pt } from '../model/types'
 import { fmtIn } from '../model/units'
 import { InchInput } from './InchInput'
+import { NumInput } from './NumInput'
 
 const SNAP = 1 / 8
 const snap = (v: number) => Math.round(v / SNAP) * SNAP
@@ -166,7 +167,7 @@ function FootprintEditor({ footprint, onChange }: { footprint: Pt[]; onChange: (
       <div className="fp-starts">
         <span>Start from:</span>
         <div className="row small">
-          <input type="number" min={3} max={48} value={n} aria-label="Number of sides" onChange={(e) => setN(Math.max(3, Math.min(48, Math.round(+e.target.value) || 3)))} />
+          <NumInput value={n} min={3} max={48} whole label="Number of sides" onChange={setN} />
           <span>sides of</span>
           <InchInput value={side} min={0.25} max={40} onChange={setSide} />
           <button onClick={() => replace(regularFootprint(n, side))}>Regular</button>
@@ -215,7 +216,7 @@ function SidesEditor({ p, onChange }: { p: ObjectParams; onChange: (patch: Parti
       </div>
       <div className="row">
         <label>Rows</label>
-        <input type="number" min={1} max={24} value={rows} onChange={(e) => setRows(Math.max(1, Math.min(24, Math.round(+e.target.value) || 1)))} />
+        <NumInput value={rows} min={1} max={24} whole onChange={setRows} />
       </div>
       <div className="row">
         <label>Height</label>
@@ -224,7 +225,7 @@ function SidesEditor({ p, onChange }: { p: ObjectParams; onChange: (patch: Parti
       {kind !== 'drum' && (
         <div className="row">
           <label title="Width at the top compared with the bottom">Top width</label>
-          <input type="number" min={5} max={400} step={5} value={Math.round(top * 100)} onChange={(e) => setTop(Math.max(0.05, (+e.target.value || 5) / 100))} />
+          <NumInput value={Math.round(top * 100)} min={5} max={400} step={5} onChange={(v) => setTop(v / 100)} />
           <span className="unit">%</span>
         </div>
       )}
@@ -253,10 +254,10 @@ function SidesEditor({ p, onChange }: { p: ObjectParams; onChange: (patch: Parti
                 <InchInput value={t.height} min={0.1} max={120} onChange={(h) => setTier(i, { height: h })} />
               </td>
               <td>
-                <input type="number" min={5} max={2000} step={5} value={Math.round(t.scale * 1000) / 10} onChange={(e) => setTier(i, { scale: Math.max(0.05, (+e.target.value || 5) / 100) })} />
+                <NumInput value={Math.round(t.scale * 1000) / 10} min={5} max={2000} step={5} onChange={(v) => setTier(i, { scale: v / 100 })} />
               </td>
               <td>
-                <input type="number" min={-180} max={180} step={half} value={t.twist ?? 0} onChange={(e) => setTier(i, { twist: +e.target.value || 0 })} />
+                <NumInput value={t.twist ?? 0} min={-180} max={180} step={half} onChange={(twist) => setTier(i, { twist })} />
               </td>
               <td>
                 <button className="link" aria-label={`Remove row ${i + 1}`} onClick={() => onChange({ tiers: tiers.filter((_, j) => j !== i) })}>

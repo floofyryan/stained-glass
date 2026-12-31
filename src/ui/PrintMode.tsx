@@ -1,16 +1,20 @@
 import { Section } from './Section'
 import { NextStep } from './NextStep'
-import { useMemo, useState } from 'react'
-import { assemblyPages, defaultPageSpec, PAPERS, patternDrawing, templatePages, tiledPages, type Drawing, type Page, type PrintSource } from '../print/layout'
+import { PieceLinks } from './PieceLinks'
+import { useMemo, useState, type ReactNode } from 'react'
+import { assemblyPages, defaultPageSpec, PAPERS, patternDrawing, withOverhang, templatePages, tiledPages, tilePages, type Drawing, type Page, type PrintSource } from '../print/layout'
 import { makePdf, toSvg } from '../print/render'
 import { useCutting, usePieces } from '../store/analysis'
+import { reviewIn } from '../store/problems'
 import { useStore } from '../store/store'
 import { leadWidth } from './glassLayers'
 import { InchInput } from './InchInput'
 import { panelOf } from '../geometry/outline'
 import { hosted, saveFileOrWarn } from './save'
 import { angleGroups, jointTotals, objectJoints, seamTags } from '../geometry/assembly'
-import { fmtIn } from '../model/units'
+import { copperSize, copperTotals, eachCopper, onGlass } from '../geometry/copper'
+import { countText, fittingTotals, placedShapes } from '../geometry/fittings'
+import { fmtFeet, fmtIn } from '../model/units'
 
 const safeName = (s: string) => s.replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-') || 'glass-pattern'
 
@@ -44,12 +48,23 @@ export function PrintMode() {
   const seamLetters = useStore((s) => s.seamLetters)
   const object = project.shape?.object
   const [withAssembly, setWithAssembly] = useState(true)
+  const [withCopper, setWithCopper] = useState(true)
+  const copper = useMemo(() => {
+    const panel = panelOf(project.width, project.height, project.shape)
+    const cu = project.copper ?? []
+    return { lines: eachCopper(cu, (ls) => onGlass(ls, panel, () => '')), totals: copperTotals(cu, panel) }
+  }, [project.copper, project.width, project.height, project.shape])
+  const fittings = useMemo(() => {
+    const fs = project.fittings ?? []
+    return { shapes: placedShapes(fs, project.shape?.object), counts: fittingTotals(fs) }
+  }, [project.fittings, project.shape])
+  const needs = [...copper.totals.map((t) => `${fmtFeet(t.length)} of ${copperSize(t.kind, t.width)} ${t.kind}`), ...fittings.counts.map(countText)]
 
   const paper = PAPERS.find((p) => p.id === paperId) ?? PAPERS[0]
   const spec = useMemo(() => ({ ...defaultPageSpec(paper), overlap }), [paper, overlap])
   const src: PrintSource = useMemo(
-    () => ({ width: project.width, height: project.height, outline: project.shape && project.shape.kind !== 'rect' ? panelOf(project.width, project.height, project.shape).lines : undefined, lines: [...panelOf(project.width, project.height, project.shape).folds, ...project.lines], pieces, cutting, assigned, library, leadWidth: leadWidth(project.seams.method), seamTags: project.shape?.object && seamLetters ? seamTags(project.shape.object, 0.3) : undefined }),
-    [project.width, project.height, project.shape, project.lines, project.seams.method, pieces, cutting, assigned, library, seamLetters],
+    () => ({ width: project.width, height: project.height, outline: project.shape && project.shape.kind !== 'rect' ? panelOf(project.width, project.height, project.shape).lines : undefined, lines: [...panelOf(project.width, project.height, project.shape).folds, ...project.lines], copper: withCopper ? copper.lines : [], fittings: withCopper ? fittings.shapes : [], pieces, cutting, assigned, library, leadWidth: leadWidth(project.seams.method), seamTags: project.shape?.object && seamLetters ? seamTags(project.shape.object, 0.3) : undefined }),
+    [project.width, project.height, project.shape, project.lines, copper, fittings, withCopper, project.seams.method, pieces, cutting, assigned, library, seamLetters],
   )
   const o = useMemo(() => ({ tint, glassNames, grain }), [tint, glassNames, grain])
   const pattern: Drawing = useMemo(() => patternDrawing(src, o), [src, o])
@@ -67,12 +82,16 @@ export function PrintMode() {
     return out
   }, [pattern, src, o, spec, withPattern, withTemplates, project.name, object, withAssembly])
   const patternPages = withPattern ? tiledPages(pattern, spec, '').length : 0
+  const skipped = withPattern ? tilePages(pattern.width, pattern.height, spec).length - patternPages : 0
 
   const print = () => {
+    // anything left from a print that never reported back
+    document.querySelectorAll('.print-root, .print-style').forEach((x) => x.remove())
     const root = document.createElement('div')
     root.className = 'print-root'
     root.innerHTML = pages.map((p) => `<div class="print-page">${toSvg(p)}</div>`).join('')
     const style = document.createElement('style')
+    style.className = 'print-style'
     style.textContent = `@page { size: ${paper.width}in ${paper.height}in; margin: 0 }`
     document.body.append(root, style)
     document.body.classList.add('printing')
@@ -82,20 +101,22 @@ export function PrintMode() {
       document.body.classList.remove('printing')
       window.removeEventListener('afterprint', done)
     }
+    // some browsers carry on at once and print later, so the pages stay until the print is over
     window.addEventListener('afterprint', done)
     window.print()
-    setTimeout(done, 1000)
   }
   const pdf = async () => {
     setBusy(true)
     try {
       const doc = await makePdf(pages)
       download(`${safeName(project.name)}.pdf`, doc.output('blob'))
+    } catch (e) {
+      window.dispatchEvent(new CustomEvent('gs-toast', { detail: `The PDF couldn’t be made: ${(e as Error).message}` }))
     } finally {
       setBusy(false)
     }
   }
-  const svgPattern = () => download(`${safeName(project.name)}-pattern.svg`, new Blob([toSvg(pattern, { background: true })], { type: 'image/svg+xml' }))
+  const svgPattern = () => download(`${safeName(project.name)}-pattern.svg`, new Blob([toSvg(withOverhang(pattern, src.fittings), { background: true })], { type: 'image/svg+xml' }))
   const svgTemplates = () => {
     const tp = templatePages(src, o, spec)
     const gap = 0.5
@@ -112,12 +133,22 @@ export function PrintMode() {
     download(`${safeName(project.name)}-templates.svg`, new Blob([`<svg xmlns="http://www.w3.org/2000/svg" width="${w}in" height="${h}in" viewBox="0 0 ${w} ${h}"><rect width="${w}" height="${h}" fill="#fff"/>${body}</svg>`], { type: 'image/svg+xml' }))
   }
 
-  const warnings: string[] = []
-  if (gaps.length || dangling.length) warnings.push('The design has gaps or loose lines; fix them in Draw so every piece is closed.')
-  const unassigned = pieces.filter((p) => !assigned.get(p.id)?.glassId).length
-  if (unassigned) warnings.push(`${unassigned} piece${unassigned === 1 ? ' has' : 's have'} no glass, so their labels show only the number.`)
-  const collapsed = cutting.filter((c) => c.collapsed).length
-  if (collapsed) warnings.push(`${collapsed} piece${collapsed === 1 ? ' is' : 's are'} too small to cut after the seam allowance and are left off the templates.`)
+  const warnings: [string, ReactNode][] = []
+  if (gaps.length || dangling.length)
+    warnings.push([
+      'open',
+      <>
+        The design has gaps or hanging lines, so some pieces aren’t closed.{' '}
+        <button className="link" onClick={() => reviewIn('draw')}>
+          Show me
+        </button>
+      </>,
+    ])
+  const have = new Set(library.map((g) => g.id))
+  const bare = pieces.filter((p) => !have.has(assigned.get(p.id)?.glassId ?? ''))
+  if (bare.length) warnings.push(['glass', <>{bare.length} piece{bare.length === 1 ? ' has' : 's have'} no glass, so {bare.length === 1 ? 'its label shows' : 'their labels show'} only the number: <PieceLinks pieces={bare} mode="glass" /></>])
+  const lost = pieces.filter((p) => cutting.some((c) => c.collapsed && c.pieceId === p.id))
+  if (lost.length) warnings.push(['small', <>{lost.length} piece{lost.length === 1 ? ' is' : 's are'} too small to cut after the seam allowance and {lost.length === 1 ? 'is' : 'are'} left off the templates: <PieceLinks pieces={lost} mode="seams" /></>])
 
   return (
     <>
@@ -158,9 +189,9 @@ export function PrintMode() {
             <button onClick={svgTemplates}>Templates SVG</button>
           </div>
           {hosted && <p className="hint">Save the PDF, then print it from your PDF viewer.</p>}
-          <p className="hint">Print at 100% or “Actual size”, not “Fit to page”. Check that the square on each page measures 1 in before you cut.</p>
-          {warnings.map((w) => (
-            <p key={w} className="warn-text">
+          <p className="hint">Print at 100% or “Actual size”, not “Fit to page”. Check that the square on each page measures 1 in before you cut.{skipped > 0 && ` ${skipped === 1 ? 'A pattern page with nothing on it is' : `${skipped} pattern pages with nothing on them are`} left out.`}</p>
+          {warnings.map(([k, w]) => (
+            <p key={k} className="warn-text">
               {w}
             </p>
           ))}
@@ -172,6 +203,15 @@ export function PrintMode() {
             <span>Full-size pattern</span>
           </label>
           <p className="hint">Numbered layout to build on. Lines are drawn at the finished {project.seams.method === 'foil' ? 'foil' : 'lead'} width.</p>
+          {needs.length > 0 && (
+            <>
+              <label className="row">
+                <input type="checkbox" checked={withCopper} disabled={!withPattern} onChange={(e) => setWithCopper(e.target.checked)} />
+                <span>Accessories on the pattern</span>
+              </label>
+              <p className="hint">Drawn in brown at full size, to show where each one goes. You need {needs.join('; ')}.</p>
+            </>
+          )}
           <label className="row">
             <input type="checkbox" checked={withTemplates} onChange={(e) => setWithTemplates(e.target.checked)} />
             <span>Cut-apart templates</span>

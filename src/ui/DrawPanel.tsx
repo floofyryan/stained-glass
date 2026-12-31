@@ -1,28 +1,24 @@
-import { insidePanel, loopFromLines, outlineLines, outlinePath, panelOf, shapeParams, SHAPE_LABELS } from '../geometry/outline'
+import { insidePanel, nearestOnEdge, loopFromLines, outlineLines, outlinePath, panelOf, shapeParams, SHAPE_LABELS } from '../geometry/outline'
 import type { PanelShape } from '../model/types'
-import { flattenLine, isCurve, quadToCubic, splitLine } from '../geometry/bezier'
-import { dist, lerp, perp, sub, norm, add, scale } from '../geometry/vec'
+import { flattenLine, isCurve, lineLength, splitLine, toggleCurve } from '../geometry/bezier'
+import { eachCopper, mapCopper, onGlass } from '../geometry/copper'
+import { shiftFittings } from '../geometry/fittings'
 import type { LeadLine } from '../model/types'
 import { fmtIn } from '../model/units'
+import { TextOptions } from './TextOptions'
 import { usePieces } from '../store/analysis'
 import { newLineId, useStore } from '../store/store'
-import { InchInput } from './InchInput'
+import { InchInput, justCorrected } from './InchInput'
+import { NumInput } from './NumInput'
 import { clipLinesToPanel, refitLines, type BorderDesign, type ShapeKind, type SymmetryMode } from '../geometry/shapes'
 import { copyFaceDesign, matchingFaceMaps, OBJECT_LABELS, repeatCopies } from '../geometry/object3d'
 import { ObjectDialog } from './ObjectDialog'
 import { Section } from './Section'
 import { NextStep } from './NextStep'
-import { applyBorder, applyObject, applyShape } from '../store/features'
+import { applyBorder, applyObject, applyShape, copperPatch, fittingPatch, refitAccessories } from '../store/features'
 import { useMemo, useState } from 'react'
 import { takeFiles } from './dropIn'
 import { OpenLead } from './OpenLead'
-
-const lineLength = (l: LeadLine) => {
-  const pts = flattenLine(l)
-  let s = 0
-  for (let i = 1; i < pts.length; i++) s += dist(pts[i - 1], pts[i])
-  return s
-}
 
 /** Nothing drawn yet: the panel's size, symmetry and pictures are what you want first. */
 const useFresh = () => useStore((s) => s.project.lines.length === 0 && !(s.project.traces ?? []).length)
@@ -31,9 +27,6 @@ export function DrawPanel() {
   const fresh = useFresh()
   const project = useStore((s) => s.project)
   const selection = useStore((s) => s.selection)
-  const snapGrid = useStore((s) => s.snapGrid)
-  const gridSize = useStore((s) => s.gridSize)
-  const showNumbers = useStore((s) => s.showNumbers)
   const { update, set, deleteLines } = useStore.getState()
   const [scaleTo, setScaleTo] = useState<number | null>(null)
   const { pieces } = usePieces()
@@ -41,19 +34,17 @@ export function DrawPanel() {
   const symmetry = useStore((s) => s.symmetry)
 
   const resize = (w: number, h: number, scaleLines: boolean) => {
+    if (!scaleLines) {
+      const from = panelOf(project.width, project.height, project.shape)
+      const to = panelOf(w, h, project.shape)
+      // lines that reached the old edge reach the new one; anything past it is cut off
+      const lines = refitLines(project.lines, from, to, newLineId)
+      const cut = (w < project.width - 1e-9 || h < project.height - 1e-9) && JSON.stringify(lines) !== JSON.stringify(project.lines)
+      update((p) => ({ ...p, ...refitAccessories(p, to), width: w, height: h, lines, assignments: p.assignments.filter((a) => insidePanel(to, a.seed)) }), { label: `Size ${fmtIn(w)} × ${fmtIn(h)}`, kind: 'settings' })
+      if (cut) window.dispatchEvent(new CustomEvent('gs-toast', { detail: 'Lines past the new edge were cut off. Undo brings them back, or use “Scale design” to resize it all.' }))
+      return
+    }
     update((p) => {
-      if (!scaleLines) {
-        const from = panelOf(p.width, p.height, p.shape)
-        const to = panelOf(w, h, p.shape)
-        if (from.rect && to.rect) return { ...p, width: w, height: h }
-        return {
-          ...p,
-          width: w,
-          height: h,
-          lines: refitLines(p.lines, from, to, newLineId),
-          assignments: p.assignments.filter((a) => insidePanel(to, a.seed)),
-        }
-      }
       const sx = w / p.width
       const sy = h / p.height
       const f = <T extends { x: number; y: number } | undefined>(q: T): T => (q ? ({ x: q.x * sx, y: q.y * sy } as T) : q)
@@ -67,7 +58,7 @@ export function DrawPanel() {
               object: {
                 ...p.shape.object,
                 faces: p.shape.object.faces.map((fc) => ({ ...fc, net: fc.net.map((q) => f(q)), xyz: fc.xyz.map((q) => q.map((c) => c * sx) as typeof q) })),
-                params: { ...p.shape.object.params, ...(p.shape.object.params.footprint ? { footprint: p.shape.object.params.footprint.map((q) => ({ x: q.x * sx, y: q.y * sx })) } : {}), ...(p.shape.object.params.tiers ? { tiers: p.shape.object.params.tiers.map((t) => ({ ...t, height: t.height * sx })) } : {}), width: p.shape.object.params.width * sx, depth: p.shape.object.params.depth * sx, height: p.shape.object.params.height * sx, topWidth: p.shape.object.params.topWidth * sx, roofHeight: p.shape.object.params.roofHeight * sx },
+                params: { ...p.shape.object.params, ...(p.shape.object.params.footprint ? { footprint: p.shape.object.params.footprint.map((q) => ({ x: q.x * sx, y: q.y * sx })) } : {}), ...(p.shape.object.params.tiers ? { tiers: p.shape.object.params.tiers.map((t) => ({ ...t, height: t.height * sx })) } : {}), ...(p.shape.object.params.mesh ? { mesh: { ...p.shape.object.params.mesh, verts: p.shape.object.params.mesh.verts.map((v) => v.map((c) => c * sx) as typeof v) } } : {}), ...(p.shape.object.params.modifiers ? { modifiers: p.shape.object.params.modifiers.map((m) => (m.kind === 'linear' ? { ...m, gap: m.gap * sx } : m)) } : {}), width: p.shape.object.params.width * sx, depth: p.shape.object.params.depth * sx, height: p.shape.object.params.height * sx, topWidth: p.shape.object.params.topWidth * sx, roofHeight: p.shape.object.params.roofHeight * sx },
               },
             }
           : {}),
@@ -87,23 +78,20 @@ export function DrawPanel() {
           c2: f(l.c2),
         })),
         assignments: p.assignments.map((a) => ({ ...a, seed: f(a.seed) })),
+        ...copperPatch(p, (cu) => mapCopper(cu, f)),
+        ...fittingPatch(p, (fs) => shiftFittings(fs, f)),
+        ...(p.traces ? { traces: p.traces.map((t) => ({ ...t, x: t.x * sx, y: t.y * sy, width: t.width * sx })) } : {}),
       }
-    })
+    }, { label: 'Scaled the design', kind: 'settings' })
   }
 
   const sel = project.lines.filter((l) => selection.includes(l.id))
   const one = sel.length === 1 ? sel[0] : null
 
-  const toggleCurve = (l: LeadLine) => {
+  const bend = (l: LeadLine) => {
     update((p) => ({
       ...p,
-      lines: p.lines.map((x) => {
-        if (x.id !== l.id) return x
-        if (isCurve(x)) return { id: x.id, p0: x.p0, p1: x.p1 }
-        const m = lerp(x.p0, x.p1, 0.5)
-        const off = scale(perp(norm(sub(x.p1, x.p0))), dist(x.p0, x.p1) * 0.2)
-        return { ...x, ...quadToCubic(x.p0, add(m, scale(off, 2)), x.p1) }
-      }),
+      lines: p.lines.map((x) => (x.id === l.id ? toggleCurve(x) : x)),
     }))
   }
 
@@ -123,7 +111,7 @@ export function DrawPanel() {
           <h3>Selected {isCurve(one) ? 'curve' : 'line'}</h3>
           <p className="stat">Length {fmtIn(lineLength(one))}</p>
           <div className="row small">
-            <button onClick={() => toggleCurve(one)}>{isCurve(one) ? 'Make straight' : 'Make curve'}</button>
+            <button onClick={() => bend(one)}>{isCurve(one) ? 'Make straight' : 'Make curve'}</button>
             <button onClick={() => split(one)}>Split</button>
             <button className="danger" onClick={() => deleteLines([one.id])}>
               Delete
@@ -147,6 +135,7 @@ export function DrawPanel() {
         </section>
       )}
 
+      {tool === 'text' && <TextOptions />}
       {tool === 'shape' && <ShapeOptions />}
       <section>
         <h3>Pieces</h3>
@@ -174,7 +163,7 @@ export function DrawPanel() {
           </>
         )}
         <div className="row small">
-          {project.shape?.kind !== 'custom' && <button onClick={() => resize(project.height, project.width, false)}>Swap</button>}
+          {project.shape?.kind !== 'custom' && <button onClick={() => resize(project.height, project.width, false)} title="Turn a tall panel into a wide one, or back">Swap width and height</button>}
           <button title="Scale the drawing to a new size" onClick={() => setScaleTo(scaleTo === null ? project.width : null)}>
             Scale design…
           </button>
@@ -190,6 +179,7 @@ export function DrawPanel() {
               <button
                 className="primary"
                 onClick={() => {
+                  if (justCorrected()) return
                   resize(scaleTo, (project.height * scaleTo) / project.width, true)
                   setScaleTo(null)
                 }}
@@ -204,23 +194,33 @@ export function DrawPanel() {
       <SymmetrySection />
       <PicturesSection />
       <BorderSection />
-      <Section id="snap" title="Snapping & view" defaultOpen={false}>
-        <label className="check">
-          <input type="checkbox" checked={snapGrid} onChange={(e) => set({ snapGrid: e.target.checked })} /> Snap to grid
-        </label>
-        {snapGrid && (
-          <div className="row">
-            <label>Grid</label>
-            <InchInput value={gridSize} min={1 / 32} max={4} onChange={(v) => set({ gridSize: v })} />
-          </div>
-        )}
-        <label className="check">
-          <input type="checkbox" checked={showNumbers} onChange={(e) => set({ showNumbers: e.target.checked })} /> Show piece numbers
-        </label>
-        <p className="hint">Line ends always snap to other ends, to lines and to the panel edge.</p>
-      </Section>
+      <SnapSection />
       <NextStep mode="draw" />
     </div>
+  )
+}
+
+export function SnapSection() {
+  const snapGrid = useStore((s) => s.snapGrid)
+  const gridSize = useStore((s) => s.gridSize)
+  const showNumbers = useStore((s) => s.showNumbers)
+  const { set } = useStore.getState()
+  return (
+    <Section id="snap" title="Snapping & view" defaultOpen={false}>
+      <label className="check">
+        <input type="checkbox" checked={snapGrid} onChange={(e) => set({ snapGrid: e.target.checked })} /> Snap to grid
+      </label>
+      {snapGrid && (
+        <div className="row">
+          <label>Grid</label>
+          <InchInput value={gridSize} min={1 / 32} max={4} onChange={(v) => set({ gridSize: v })} />
+        </div>
+      )}
+      <label className="check">
+        <input type="checkbox" checked={showNumbers} onChange={(e) => set({ showNumbers: e.target.checked })} /> Show piece numbers
+      </label>
+      <p className="hint">Line ends always snap to other ends, to lines and to the panel edge.</p>
+    </Section>
   )
 }
 
@@ -250,7 +250,8 @@ const SHAPES: { id: ShapeKind; label: string; icon: string }[] = [
   },
 ]
 
-function ShapeOptions() {
+export function ShapeOptions() {
+  const copper = useStore((s) => s.mode === 'accessories')
   const shape = useStore((s) => s.shape)
   const { set } = useStore.getState()
   const setShape = (patch: Partial<typeof shape>) => set({ shape: { ...shape, ...patch } })
@@ -269,17 +270,7 @@ function ShapeOptions() {
       {(shape.kind === 'polygon' || shape.kind === 'star') && (
         <div className="row">
           <label>{shape.kind === 'star' ? 'Points' : 'Sides'}</label>
-          <input
-            type="number"
-            min={3}
-            max={24}
-            value={shape.sides}
-            onChange={(e) =>
-              setShape({
-                sides: Math.max(3, Math.min(24, Math.round(+e.target.value) || 3)),
-              })
-            }
-          />
+          <NumInput value={shape.sides} min={3} max={24} whole onChange={(sides) => setShape({ sides })} />
         </div>
       )}
       {shape.kind === 'star' && (
@@ -288,7 +279,7 @@ function ShapeOptions() {
           <input type="range" min={0.2} max={0.85} step={0.05} value={1.05 - shape.innerRatio} onChange={(e) => setShape({ innerRatio: 1.05 - +e.target.value })} />
         </div>
       )}
-      <p className="hint">Shapes join up with the lines they cross. Symmetry copies them too.</p>
+      <p className="hint">{copper ? 'Symmetry copies shapes too.' : 'Shapes join up with the lines they cross. Symmetry copies them too.'}</p>
     </section>
   )
 }
@@ -301,18 +292,19 @@ const SYM_MODES: { id: SymmetryMode; label: string; title: string }[] = [
   { id: 'radial', label: '✳', title: 'Rotate around the centre' },
 ]
 
-function SymmetrySection() {
+export function SymmetrySection() {
   const fresh = useFresh()
   const symmetry = useStore((s) => s.symmetry)
   const is3d = useStore((s) => !!s.project.shape?.object)
   const { set } = useStore.getState()
   const setSym = (patch: Partial<typeof symmetry>) => set({ symmetry: { ...symmetry, ...patch } })
+  const flips = symmetry.mode.startsWith('mirror') || (symmetry.mode === 'radial' && symmetry.mirror)
   const modes = is3d ? [...SYM_MODES, { id: 'faces' as const, label: 'Faces', title: 'Repeat on every matching face of the 3D object' }] : SYM_MODES
   return (
-    <Section id="symmetry" title="Symmetry" openWhen={fresh} badge={symmetry.mode !== 'off' ? <span className="fold-badge">On</span> : null}>
+    <Section id="symmetry" title="Symmetry" openWhen={fresh || !['off', 'faces'].includes(symmetry.mode)} badge={symmetry.mode !== 'off' ? <span className="fold-badge">On</span> : null}>
       <div className="seg">
         {modes.map((m) => (
-          <button key={m.id} className={symmetry.mode === m.id ? 'active' : ''} title={m.title} onClick={() => setSym({ mode: m.id })}>
+          <button key={m.id} className={symmetry.mode === m.id ? 'active' : ''} title={m.title} aria-label={m.title} aria-pressed={symmetry.mode === m.id} onClick={() => setSym({ mode: m.id })}>
             {m.label}
           </button>
         ))}
@@ -321,17 +313,7 @@ function SymmetrySection() {
         <>
           <div className="row">
             <label>Copies</label>
-            <input
-              type="number"
-              min={2}
-              max={36}
-              value={symmetry.count}
-              onChange={(e) =>
-                setSym({
-                  count: Math.max(2, Math.min(36, Math.round(+e.target.value) || 2)),
-                })
-              }
-            />
+            <NumInput value={symmetry.count} min={2} max={36} whole onChange={(count) => setSym({ count })} />
           </div>
           <label className="check">
             <input type="checkbox" checked={symmetry.mirror} onChange={(e) => setSym({ mirror: e.target.checked })} /> Mirror each copy (kaleidoscope)
@@ -343,7 +325,15 @@ function SymmetrySection() {
           ? 'Turn on to repeat every line you draw around the centre of the panel.'
           : symmetry.mode === 'faces'
             ? 'Every new line is repeated on each face the same shape as the one you draw on, in the same place. Fixes are repeated the same way.'
-            : 'Every new line, curve and shape is repeated around the panel centre. Copies stop at the panel edge and lines drawn to the edge reach it in every copy.'}
+            : `${modes.find((m) => m.id === symmetry.mode)?.title}: every new line, curve and shape is copied to match.`}
+        {flips ? (
+          <>
+            {' '}
+            <span className="mirror-key">The pink line{symmetry.mode === 'mirror-xy' || symmetry.mode === 'radial' ? 's show' : ' shows'} where it flips over.</span>
+          </>
+        ) : (
+          symmetry.mode === 'radial' && ' The dashed lines mark each turn; nothing is flipped.'
+        )}
       </p>
     </Section>
   )
@@ -501,7 +491,7 @@ function BorderSection() {
       {curved && (
         <div className="row">
           <label title="How many pieces the curved part of the border is cut into">Pieces on curves</label>
-          <input type="number" min={1} max={64} placeholder="auto" value={pieces ?? ''} onChange={(e) => setPieces(e.target.value ? Math.max(1, Math.round(+e.target.value)) : null)} />
+          <input type="number" min={1} max={64} placeholder="auto" value={pieces ?? ''} onChange={(e) => setPieces(e.target.value ? Math.max(1, Math.min(64, Math.round(+e.target.value))) : null)} />
         </div>
       )}
       {shapeKind === 'rect' && (
@@ -608,29 +598,17 @@ function PanelShapePicker() {
       {shape.kind === 'polygon' && (
         <div className="row">
           <label>Sides</label>
-          <input
-            type="number"
-            min={3}
-            max={16}
-            value={prm.sides}
-            onChange={(e) =>
-              setShape({
-                ...shape,
-                sides: Math.max(3, Math.min(16, Math.round(+e.target.value) || 3)),
-              })
-            }
-          />
+          <NumInput value={prm.sides} min={3} max={16} whole onChange={(sides) => setShape({ ...shape, sides })} />
         </div>
       )}
       {shape.kind === 'oval' && Math.abs(W - H) > 1e-6 && (
         <div className="row small">
           <button
             onClick={() =>
-              useStore.getState().update((p) => ({
-                ...p,
-                height: p.width,
-                lines: refitLines(p.lines, panelOf(p.width, p.height, p.shape), panelOf(p.width, p.width, p.shape), newLineId),
-              }))
+              useStore.getState().update((p) => {
+                const to = panelOf(p.width, p.width, p.shape)
+                return { ...p, height: p.width, ...refitAccessories(p, to), lines: refitLines(p.lines, panelOf(p.width, p.height, p.shape), to, newLineId) }
+              })
             }
           >
             Make it a circle
@@ -671,6 +649,8 @@ function applySelectionAsEdge(): string | null {
     height: H,
     shape,
     lines: clipLinesToPanel(p.lines.filter((l) => !ids.has(l.id)).map(tl), panel, 'inside', newLineId),
+    ...copperPatch(p, (cu) => eachCopper(mapCopper(cu, T), (ls) => onGlass(ls, panel, newLineId))),
+    ...fittingPatch(p, (fs) => shiftFittings(fs, T).filter((f) => insidePanel(panel, f.at) || nearestOnEdge(panel, f.at).d < 0.05)),
     assignments: p.assignments.map((a) => ({ ...a, seed: T(a.seed) })).filter((a) => insidePanel(panel, a.seed)),
     traces: p.traces?.map((t) => ({ ...t, x: t.x - minX, y: t.y - minY })),
   }))
@@ -692,7 +672,7 @@ function CustomEdgeHelp({ selected, onDone }: { selected: number; onDone: () => 
   return (
     <div className="custom-help">
       <p className="hint">
-        Draw the edge you want with any tool (pen, curves, shapes, or an imported drawing), so its lines join into one closed loop. Select all of them, then:
+        Draw the edge you want with any tool (lines, curves, shapes, or an imported drawing), so its lines join into one closed loop. Select all of them, then:
       </p>
       <button
         className="primary"
@@ -720,12 +700,12 @@ function ObjectSection() {
   const copy = () =>
     useStore.getState().update((p) => {
       const r = copyFaceDesign(p.lines, p.assignments, object, from, newLineId)
-      return { ...p, lines: r.lines, assignments: r.assignments }
+      return { ...p, ...copperPatch(p, (cu) => eachCopper(cu, (ls) => copyFaceDesign(ls, [], object, from, newLineId).lines)), lines: r.lines, assignments: r.assignments }
     })
   return (
     <>
       <p className="object-summary">
-        <b>{OBJECT_LABELS[pr.kind]}</b> · {object.faces.length} faces{pr.kind !== 'box' ? ` · ${pr.sides} sides` : ''}
+        <b>{OBJECT_LABELS[pr.kind]}</b> · {object.faces.length} faces{pr.kind !== 'box' && pr.kind !== 'mesh' ? ` · ${pr.sides} sides` : ''}
       </p>
       <div className="row">
         <label>Copy design of</label>

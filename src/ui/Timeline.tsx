@@ -1,3 +1,5 @@
+import { TEXT_SIZES } from '../geometry/text'
+import type { TextSettings } from '../store/features'
 import { useEffect, useRef, useState } from 'react'
 import { OBJECT_LABELS } from '../geometry/object3d'
 import { SHAPE_LABELS, shapeParams } from '../geometry/outline'
@@ -7,6 +9,7 @@ import { fmtIn } from '../model/units'
 import { useStore } from '../store/store'
 import type { Step, StepEdit, StepKind } from '../store/timeline'
 import { InchInput } from './InchInput'
+import { NumInput } from './NumInput'
 import { ObjectDialog } from './ObjectDialog'
 
 /** Small icons per kind of step. */
@@ -23,6 +26,9 @@ const ICONS: Record<StepKind | 'start', string> = {
   import: 'M12 3v12M7 10l5 5 5-5M4 19h16',
   settings: 'M4 7h10M18 7h2M4 17h4M12 17h8M16 5v4M10 15v4',
   picture: 'M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 6',
+  copper: 'M3 16c3-10 6-10 6-4s4 8 6 0 3-6 6-4',
+  fitting: 'M4 5h6v14H4zM14 5h6v14h-6zM12 4v16',
+  text: 'M5 8V5h14v3M12 5v14M9 19h6',
   other: 'M5 12h14',
 }
 
@@ -46,7 +52,8 @@ export function Timeline() {
   const start = useStore((s) => s.start)
   const pending = useStore((s) => !!s.pendingBase)
   const [open, setOpen] = useState<string | null>(null)
-  const [collapsed, setCollapsed] = useState(false)
+  // on a phone the room is needed for the drawing
+  const [collapsed, setCollapsed] = useState(() => window.matchMedia?.('(max-width: 760px), (max-height: 520px)').matches ?? false)
   const strip = useRef<HTMLDivElement>(null)
   const { rollTo } = useStore.getState()
 
@@ -56,8 +63,18 @@ export function Timeline() {
     el?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
   }, [cursor, steps.length])
 
+  // Esc closes the open step's settings
+  useEffect(() => {
+    if (!open || open === '__start') return
+    const on = (e: KeyboardEvent) => e.key === 'Escape' && !document.querySelector('.modal-backdrop') && setOpen(null)
+    window.addEventListener('keydown', on)
+    return () => window.removeEventListener('keydown', on)
+  }, [open])
+
   const later = steps.length - cursor
   const startObj = start.shape?.object
+  // a modelled shape has no sizes to change, so its first step works like any other start
+  const startSizes = !!startObj && startObj.params.kind !== 'mesh'
   const startLabel = startObj ? `${OBJECT_LABELS[startObj.params.kind]}` : 'Start'
   const openStep = open === '__start' ? null : steps.find((s) => s.id === open)
 
@@ -83,7 +100,7 @@ export function Timeline() {
             </button>
           </div>
           <div className="tl-strip" ref={strip}>
-            <button className={`tl-step start ${open === '__start' ? 'open' : ''}`} title={startObj ? 'The object as first made. Click to change its sizes.' : 'The design before any step'} onClick={() => (startObj ? setOpen(open === '__start' ? null : '__start') : rollTo(0))}>
+            <button className={`tl-step start ${open === '__start' ? 'open' : ''}`} title={startSizes ? 'The object as first made. Click to change its sizes.' : 'The design before any step. Click to go back to it.'} onClick={() => (startSizes ? setOpen(open === '__start' ? null : '__start') : (setOpen(null), rollTo(0)))}>
               <StepIcon kind={startObj ? 'object' : 'start'} />
               <span>{startLabel}</span>
             </button>
@@ -109,7 +126,7 @@ export function Timeline() {
           )}
         </>
       )}
-      {open === '__start' && startObj && <StartEditor onClose={() => setOpen(null)} />}
+      {open === '__start' && startSizes && <StartEditor onClose={() => setOpen(null)} />}
       {openStep && !collapsed && <StepPopover step={openStep} onClose={() => setOpen(null)} />}
     </div>
   )
@@ -143,6 +160,7 @@ function StepPopover({ step, onClose }: { step: Step; onClose: () => void }) {
       <p className="hint">The design is shown as it was just after this step. Steps after it are greyed until you move forward.</p>
       {step.edit?.kind === 'shape' && <ShapeEdit value={step.edit.shape ?? { kind: 'rect' }} onApply={(shape) => apply({ kind: 'shape', shape })} />}
       {step.edit?.kind === 'border' && <BorderEdit value={step.edit} onApply={apply} />}
+      {step.edit?.kind === 'text' && <TextEdit value={step.edit.text} onApply={(text) => apply({ kind: 'text', text })} />}
       {step.edit?.kind === 'object' && step.edit.params.kind !== 'mesh' && <button onClick={() => setObjOpen(true)}>Change sizes…</button>}
       {step.edit?.kind === 'object' && step.edit.params.kind === 'mesh' && <p className="hint">A change made in the Model step. Undo it, or delete the step, to take it out.</p>}
       {objOpen && step.edit?.kind === 'object' && (
@@ -223,7 +241,7 @@ function ShapeEdit({ value, onApply }: { value: PanelShape; onApply: (s: PanelSh
       {v.kind === 'polygon' && (
         <div className="row">
           <label>Sides</label>
-          <input type="number" min={3} max={16} value={prm.sides} onChange={(e) => setV({ ...v, sides: Math.max(3, Math.min(16, Math.round(+e.target.value) || 3)) })} />
+          <NumInput value={prm.sides} min={3} max={16} whole onChange={(sides) => setV({ ...v, sides })} />
         </div>
       )}
       <button className="primary" onClick={() => onApply(v)}>
@@ -260,6 +278,72 @@ function BorderEdit({ value, onApply }: { value: Extract<StepEdit, { kind: 'bord
         Apply and replay
       </button>
       <p className="hint">Border {fmtIn(value.width)} now.</p>
+    </>
+  )
+}
+
+function TextEdit({ value, onApply }: { value: TextSettings; onApply: (t: TextSettings) => void }) {
+  const [v, setV] = useState(value)
+  const library = useStore((s) => s.library)
+  const project = useStore((s) => s.project)
+  const lead = v.on === 'lead'
+  const size = TEXT_SIZES[v.on]
+  return (
+    <>
+      <div className="row">
+        <label htmlFor="tl-words">Words</label>
+        <input id="tl-words" type="text" maxLength={60} value={v.value} onChange={(e) => setV({ ...v, value: e.target.value })} />
+      </div>
+      <div className="row">
+        <label>Height</label>
+        <InchInput value={v.height} min={size.min} max={size.max} onChange={(height) => setV({ ...v, height })} />
+      </div>
+      <div className="row">
+        <label>Turn</label>
+        <NumInput value={v.turn} min={-180} max={180} step={15} onChange={(turn) => setV({ ...v, turn })} />
+        <span>°</span>
+      </div>
+      <div className="row" title="The middle of the text, measured from the left edge">
+        <label>From left</label>
+        <InchInput value={v.at.x} min={0} max={project.width} onChange={(x) => setV({ ...v, at: { ...v.at, x } })} />
+      </div>
+      <div className="row" title="The middle of the text, measured from the top edge">
+        <label>From top</label>
+        <InchInput value={v.at.y} min={0} max={project.height} onChange={(y) => setV({ ...v, at: { ...v.at, y } })} />
+      </div>
+      {lead ? (
+        <>
+          <div className="row">
+            <label htmlFor="tl-around">Letters go</label>
+            <select id="tl-around" value={v.around} onChange={(e) => setV({ ...v, around: e.target.value as TextSettings['around'] })}>
+              <option value="box">In a box</option>
+              <option value="strip">In a strip</option>
+            </select>
+          </div>
+          <div className="row">
+            <label htmlFor="tl-glass">Letter glass</label>
+            <select id="tl-glass" value={library.some((g) => g.id === v.glassId) ? v.glassId : ''} onChange={(e) => setV({ ...v, glassId: e.target.value || undefined })}>
+              <option value="">None</option>
+              {library.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        </>
+      ) : (
+        <div className="row">
+          <label htmlFor="tl-style">Lettering</label>
+          <select id="tl-style" value={v.style} onChange={(e) => setV({ ...v, style: e.target.value as TextSettings['style'] })}>
+            <option value="script">Joined-up</option>
+            <option value="plain">Plain</option>
+          </select>
+        </div>
+      )}
+      <button className="primary" onClick={() => onApply(v)}>
+        Apply and replay
+      </button>
     </>
   )
 }

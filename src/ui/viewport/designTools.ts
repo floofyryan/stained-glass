@@ -10,9 +10,10 @@ import { faceTo3D } from '../../geometry/object3d'
 import { pointInPolygon } from '../../geometry/polygon'
 import { constrainAngle, snapPoint, type SnapKind } from '../snap'
 import type { LeadLine, Object3D, Pt } from '../../model/types'
+import type { PlacedShape } from '../../geometry/fittings'
 import type { ViewTool, ViewCtx } from './types'
 
-export type DesignToolKind = 'draw' | 'erase' | 'paint'
+export type DesignToolKind = 'draw' | 'erase' | 'paint' | 'place'
 
 export type DesignDeps = {
   object: () => Object3D | null
@@ -24,6 +25,11 @@ export type DesignDeps = {
   onLine: (p0: Pt, p1: Pt) => void
   onErase: (id: string) => void
   onPaint: (pieceId: string) => void
+  /** the hardware in hand, as it would land here */
+  placing: (p: Pt, reach: number) => PlacedShape[]
+  onPlace: (p: Pt, reach: number) => void
+  /** hardware under this point, for the eraser */
+  fittingAt: (p: Pt, reach: number) => { id: string; shapes: PlacedShape[] } | null
   /** Escape with nothing in progress */
   onExit?: () => void
 }
@@ -37,6 +43,7 @@ export function makeDesignTool(kind: DesignToolKind, deps: DesignDeps): ViewTool
   let hover: { face: number; p: Pt; kind: SnapKind } | null = null
   let hoverLine: string | null = null
   let hoverPiece: string | null = null
+  let ghost: PlacedShape[] = []
 
   const snap = (p: Pt, ctx: ViewCtx, face: number, q: Pt) => {
     const g = deps.guides()
@@ -91,8 +98,17 @@ export function makeDesignTool(kind: DesignToolKind, deps: DesignDeps): ViewTool
     return best
   }
 
+  const reachAt = (ctx: ViewCtx, face: number, q: Pt) => ctx.inchPerPx(face, q) * SNAP_PX * 2
+  /** Hardware is on top, so it goes before the lines. */
+  const eraseHit = (ctx: ViewCtx, q: Pt): string | null => {
+    const hit = ctx.hit(q)
+    const f = hit && deps.fittingAt(hit.net, ctx.inchPerPx(hit.face, q) * 4)
+    ghost = f?.shapes ?? []
+    return f ? f.id : lineHit(ctx, q)
+  }
+
   const tool: ViewTool = {
-    cursor: () => (kind === 'draw' ? 'crosshair' : kind === 'erase' ? (hoverLine ? 'pointer' : 'default') : hoverPiece ? 'copy' : 'default'),
+    cursor: () => (kind === 'draw' ? 'crosshair' : kind === 'place' ? 'copy' : kind === 'erase' ? (hoverLine ? 'pointer' : 'default') : hoverPiece ? 'copy' : 'default'),
     down: (p, ctx) => {
       if (p.button !== 0) return false
       if (kind === 'draw') {
@@ -109,14 +125,20 @@ export function makeDesignTool(kind: DesignToolKind, deps: DesignDeps): ViewTool
         return true
       }
       if (kind === 'erase') {
-        const id = lineHit(ctx, p.q)
+        const id = eraseHit(ctx, p.q)
         if (!id) return false
         deps.onErase(id)
         hoverLine = null
+        ghost = []
         return true
       }
       const hit = ctx.hit(p.q)
       if (!hit) return false
+      if (kind === 'place') {
+        deps.onPlace(hit.net, reachAt(ctx, hit.face, p.q))
+        ghost = []
+        return true
+      }
       const piece = deps.pieces().find((pc) => pc.id && pointInPolygon(hit.net, pc.outer))
       if (!piece?.id) return false
       deps.onPaint(piece.id)
@@ -137,10 +159,14 @@ export function makeDesignTool(kind: DesignToolKind, deps: DesignDeps): ViewTool
         return false
       }
       if (kind === 'erase') {
-        hoverLine = lineHit(ctx, p.q)
+        hoverLine = eraseHit(ctx, p.q)
         return false
       }
       const hit = ctx.hit(p.q)
+      if (kind === 'place') {
+        ghost = hit ? deps.placing(hit.net, reachAt(ctx, hit.face, p.q)) : []
+        return false
+      }
       hoverPiece = hit ? (deps.pieces().find((pc) => pc.id && pointInPolygon(hit.net, pc.outer))?.id ?? null) : null
       return false
     },
@@ -163,6 +189,7 @@ export function makeDesignTool(kind: DesignToolKind, deps: DesignDeps): ViewTool
       hover = null
       hoverLine = null
       hoverPiece = null
+      ghost = []
     },
     draw: (g, ctx) => {
       const o = deps.object()
@@ -204,6 +231,13 @@ export function makeDesignTool(kind: DesignToolKind, deps: DesignDeps): ViewTool
           const ef = splitByFace(o, { p0: draft.p0, p1: draft.end }).pop()?.face ?? draft.face
           dot(ef, draft.end, draft.kind)
         } else if (hover) dot(hover.face, hover.p, hover.kind)
+      }
+      for (const s of ghost) {
+        if (s.face < 0) continue
+        polyline(s.face, s.closed ? [...s.pts, s.pts[0]] : s.pts)
+        g.strokeStyle = kind === 'erase' ? '#d9534f' : '#e08a14'
+        g.lineWidth = 2 * dpr
+        g.stroke()
       }
       if (kind === 'erase' && hoverLine) {
         const l = deps.lines().find((x) => x.id === hoverLine)

@@ -38,6 +38,8 @@ type ModelState = {
   sel: Sel
   /** the mesh while an operation is in progress (shown instead of the saved one) */
   preview: Mesh | null
+  /** going through the glass check one problem at a time */
+  review: { key: string; place: number; pick: number; yes: number; no: number } | null
   tool: EditTool
   /** the tool picked on the shelf; one-off tools (Ctrl+R, K) go back to it */
   shelfTool: EditTool
@@ -77,6 +79,7 @@ export const useModel = create<ModelState>((set) => ({
   selectMode: 'face',
   sel: noSel(),
   preview: null,
+  review: null,
   tool: 'select',
   shelfTool: 'select',
   xray: false,
@@ -174,10 +177,18 @@ export function adjustLast(params: Record<string, number>) {
     md.set({ lastOp: null })
     return
   }
+  let r: OpResult
+  try {
+    r = op.run(op.before, params)
+  } catch {
+    return toast(`${op.label} can’t be done with that number.`)
+  }
+  const { project, steps, cursor } = st
   st.undo()
   useStore.getState().discardAfterMarker()
-  const r = op.run(op.before, params)
   const id = commitMesh(r.mesh, op.label)
+  // it couldn't be made with those numbers: put the step back as it was
+  if (!id) return void useStore.setState({ project, steps, cursor })
   md.set({ sel: r.sel, lastOp: { ...op, params, stepId: id } })
 }
 

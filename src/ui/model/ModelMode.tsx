@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { symmetryGuides } from '../../geometry/shapes'
 import { edgeEnds, edges, faceAsObjectFace } from '../../mesh/mesh'
 import { noSel, selFrom } from '../../mesh/ops'
 import { usePieces } from '../../store/analysis'
-import { currentMesh, useModel, type Pivot, type SelectMode, type SnapMode } from '../../store/model'
+import { currentMesh, useModel, type SelectMode } from '../../store/model'
+import { acceptMeshFix, declineMeshFix, showMeshProblem, useMeshReview } from '../../store/meshReview'
 import { useStore } from '../../store/store'
+import { FixCard, ReviewDone } from '../ReviewCard'
 import { Viewer3D, viewPieces, type ViewJump, type ViewName } from '../Viewer3D'
 import { DesignToolbar, designKey, useDesignTool, type DesignMode } from '../viewport/useDesignTool'
 import { makeEditTool, meshDisplay } from './editTool'
@@ -11,6 +14,7 @@ import { AdjustLast, ModelPanel } from './ModelPanel'
 import { MenuBar, QuickStart, ToolShelf, ViewPopup, toolName } from './Menus'
 import { opById } from './operators'
 import { fmtIn } from '../../model/units'
+import { takesLetters } from '../keys'
 import { HelpOverlay, OpSearch } from './ModelHelp'
 
 const VIEW_BUTTONS: { name: ViewName; label: string; key: string }[] = [
@@ -37,6 +41,11 @@ const SELECT_MODES: { id: SelectMode; label: string; key: string }[] = [
 export function ModelMode() {
   const object = useStore((s) => s.project.shape?.object)
   const lines = useStore((s) => s.project.lines)
+  const copper = useStore((s) => s.project.copper)
+  const fittings = useStore((s) => s.project.fittings)
+  const symmetry = useStore((s) => s.symmetry)
+  const netW = useStore((s) => s.project.width)
+  const netH = useStore((s) => s.project.height)
   const library = useStore((s) => s.library)
   const pickedFace = useStore((s) => s.pickedFace)
   const hoverFace = useStore((s) => s.hoverFace)
@@ -65,7 +74,7 @@ export function ModelMode() {
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement
-      if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement) return
+      if (takesLetters(t)) return
       if (t.closest?.('.viewer3d-canvas, [role="dialog"], [role="menu"], .modal') || document.querySelector('.modal-backdrop')) return
       if ((e.ctrlKey || e.metaKey) && /^[zy]$/i.test(e.key)) return
       if (['Tab', 'Enter', ' ', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) return
@@ -113,6 +122,17 @@ export function ModelMode() {
   )
   const objectTool = useMemo(() => makeEditTool({ edit: false }), [])
   const designTool = useDesignTool(design, () => setDesign('orbit'))
+  // the problem being looked at: what is wrong in red, what the fix would put there in green
+  const { review, problem, left, fixes, fix, pick, put } = useMeshReview()
+  const marks3 = useMemo(() => problem ? [...problem.faces.map((pts) => ({ pts, fill: true, color: '#c62f3e' })), ...problem.edges.map((pts) => ({ pts, color: '#c62f3e' })), ...(put ?? []).map((pts) => ({ pts, color: '#1f9d4d' }))] : undefined, [problem, put])
+  const lookKey = problem?.key
+  const look = problem?.look ?? -1
+  useEffect(() => {
+    if (lookKey && look >= 0) setView((v) => ({ face: look, n: (v?.n ?? 0) + 1 }))
+  }, [lookKey, look])
+  useEffect(() => () => useModel.getState().set({ review: null }), [])
+  // lines drawn here repeat with the Draw step's symmetry too
+  const mirrors = useMemo(() => (design === 'draw' ? symmetryGuides(symmetry, netW, netH).mirrors : undefined), [design, symmetry, netW, netH])
   const tool = md.edit ? editTool : design !== 'orbit' ? designTool : objectTool
 
   const showMesh = md.edit || !!md.preview
@@ -149,10 +169,10 @@ export function ModelMode() {
   }
   const toolHints: [string, string][] = !md.edit
     ? design !== 'orbit'
-      ? [['Q', 'back to orbiting']]
+      ? [['Q', 'back to turning the view']]
       : md.tool === 'cursor'
-        ? [['Click', 'place the 3D cursor'], ['Middle drag', 'orbit'], ['Right-click', 'menu']]
-        : [['Middle drag / Alt drag', 'orbit'], ['Shift drag', 'pan'], ['Wheel', 'zoom'], ['Tab', 'edit the shape'], ['Right-click', 'menu'], ['Shift A', 'add a shape'], ['G R S', 'move, turn, scale']]
+        ? [['Click', 'place the 3D cursor'], ['Right-click', 'menu']]
+        : [['Drag', 'turn the view'], ['Shift drag', 'slide it'], ['Wheel', 'zoom'], ['Double-click a face', 'edit the shape'], ['Right-click', 'menu']]
     : md.tool === 'loopcut'
       ? [['Point at an edge', 'preview'], ['Click', 'cut'], ['Esc', 'stop']]
       : md.tool === 'knife'
@@ -160,7 +180,7 @@ export function ModelMode() {
         : md.tool === 'cursor'
           ? [['Click', 'place the 3D cursor'], ['Right-click', 'menu']]
           : md.tool === 'select'
-            ? [['Click', 'select'], ['Shift click', 'add'], ['Drag', 'box select'], ['Alt click', 'loop'], ['Middle drag', 'orbit'], ['Right-click', 'menu'], ['Tab', 'object mode']]
+            ? [['Click', 'select'], ['Shift click', 'add'], ['Drag', 'box select'], ['Alt drag', 'turn the view'], ['Right-click', 'menu'], ['Tab', 'object mode']]
             : [['Drag', `${toolName(md.tool).toLowerCase()} what you press on`], ['Click', 'select'], ['Shift click', 'add'], ['Right-click', 'menu'], ['Tab', 'object mode']]
   const hints = md.hints.length ? md.hints : toolHints
   const stats = (() => {
@@ -192,7 +212,7 @@ export function ModelMode() {
               Object
             </button>
             <button role="radio" aria-checked={md.edit} className={md.edit ? 'active' : ''} onClick={() => switchMode(true)} title="Edit mode: change the shape corner by corner (Tab)">
-              Edit
+              Edit shape
             </button>
           </div>
           {md.edit ? (
@@ -209,22 +229,12 @@ export function ModelMode() {
                 ))}
               </div>
               {toggle(md.xray, 'X-ray', 'See and select through the object (Alt+Z)', () => md.set({ xray: !md.xray }))}
-              {toggle(md.xMirror, 'Mirror', 'Moves on one side are copied to the other side (left–right)', () => md.set({ xMirror: !md.xMirror }))}
+              {toggle(md.xMirror, 'Mirror', 'Moves on one side are copied to the other side (left–right), across the pink sheet', () => md.set({ xMirror: !md.xMirror }))}
               {toggle(md.prop, md.prop ? `Prop. ${fmtIn(md.propSize, 8)}` : 'Proportional', 'Proportional editing (O): nearby corners follow, less the further they are. Scroll while moving to change how far.', () => md.set({ prop: !md.prop }))}
             </>
           ) : (
             <DesignToolbar mode={design} setMode={setDesign} />
           )}
-          <select className="compact" value={md.snap} aria-label="Snapping" title="Snapping while moving (hold Ctrl to snap to 1/16&quot; steps any time)" onChange={(e) => md.set({ snap: e.target.value as SnapMode })}>
-            <option value="off">Snap: off</option>
-            <option value="increment">Snap: 1/16"</option>
-            <option value="vertex">Snap: corners</option>
-          </select>
-          <select className="compact" value={md.pivot} aria-label="Pivot" title="The point things turn and scale about" onChange={(e) => md.set({ pivot: e.target.value as Pivot })}>
-            <option value="median">Pivot: middle</option>
-            <option value="active">Pivot: last picked</option>
-            <option value="cursor">Pivot: 3D cursor</option>
-          </select>
           <span className="spacer" />
           <button title="All keys (?) · search commands with F3" aria-label="All keys" onClick={() => md.set({ helpOpen: true })}>
             ?
@@ -259,10 +269,15 @@ export function ModelMode() {
             object={showMesh ? undefined : object}
             pieces={vp}
             lines={lines}
+            copper={copper}
+            fittings={fittings}
+            mirrors={mirrors}
+            marks3={marks3}
             display={display}
             frameFaces={frameFaces}
             width={box.w}
-            height={box.h}
+            // the card sits below the object, not on it (on a phone it is over the panel)
+            height={review && problem && window.innerWidth > 760 ? Math.max(220, box.h - 236) : box.h}
             seamLabels={!showMesh && seamLetters}
             highlight={showMesh ? null : hoverFace}
             picked={showMesh ? null : pickedFace}
@@ -272,8 +287,25 @@ export function ModelMode() {
             tool={tool}
             digitViews={!md.edit}
             spin={false}
-            label="Model view. Middle-drag or drag the axis ball to orbit, Shift-drag to pan, scroll to zoom. Tab switches object and edit mode. Right-click for a menu. Press ? for every key."
+            label="Model view. Drag to turn it (Alt-drag or middle-drag while editing), Shift-drag to slide it, scroll to zoom. Tab switches object and edit mode. Right-click for a menu. Press ? for every key."
           />
+          {review && !problem && <ReviewDone yes={review.yes} no={review.no} onClose={() => md.set({ review: null })} />}
+          {review && problem && (
+            <FixCard
+              left={left.length}
+              severity={problem.severity}
+              title={problem.title}
+              text={problem.text}
+              fixes={fixes}
+              pick={pick}
+              byHand={problem.kind === 'open' ? undefined : 'This one needs changing by hand in Edit shape.'}
+              onPick={(i) => md.set({ review: { ...review, key: problem.key, pick: i } })}
+              onAccept={() => fix && acceptMeshFix(problem, fix, left)}
+              onDecline={() => declineMeshFix(problem, left)}
+              onStep={(by) => showMeshProblem(left[(left.indexOf(problem) + by + left.length) % left.length], left)}
+              onClose={() => md.set({ review: null })}
+            />
+          )}
           {md.lastOp && lastStepId === md.lastOp.stepId && opFresh && (
             <div className={`redo-panel ${md.redoOpen ? 'open' : ''}`}>
               <button className="redo-head" aria-expanded={md.redoOpen} onClick={() => md.set({ redoOpen: !md.redoOpen })} title="Adjust last operation (F9)">
@@ -307,7 +339,7 @@ export function ModelMode() {
             </div>
           )}
           <ViewPopup w={box.w} h={box.h} />
-          <QuickStart />
+          {!review && <QuickStart />}
           {md.helpOpen && <HelpOverlay onClose={() => md.set({ helpOpen: false })} />}
           {md.searchOpen && <OpSearch onClose={() => md.set({ searchOpen: false })} />}
         </div>

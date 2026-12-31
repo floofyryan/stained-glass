@@ -9,12 +9,14 @@ import {
 } from 'three'
 import type { Camera } from '../../geometry/camera3d'
 import { faceTo3D } from '../../geometry/object3d'
-import type { Pt, V3 } from '../../model/types'
+import type { FittingKind, Pt, V3 } from '../../model/types'
 import { newell, vcross, vdot, vnorm, vsub } from '../../mesh/v3'
 
 export type ScenePiece = { outer: Pt[]; holes?: Pt[][]; color: string | null }
 /** One face: where it is (net and 3D corners), its pieces, and lead lines on it (net polylines). */
-export type SceneFace = { net: Pt[]; xyz: V3[]; pieces: ScenePiece[]; lines: Pt[][]; tint?: string | null }
+/** Part of a hinge, ring or other hardware lying in a face's plane; feet, knobs and gems stand out from it. */
+export type FaceShape = { pts: Pt[]; closed: boolean; wire?: number; color: string; kind: FittingKind; /** the body of it, not a detail */ main: boolean }
+export type SceneFace = { net: Pt[]; xyz: V3[]; pieces: ScenePiece[]; lines: Pt[][]; /** copper on it, at its own width */ copper?: { pts: Pt[]; width: number }[]; hardware?: FaceShape[]; tint?: string | null }
 export type SceneData = { faces: SceneFace[]; lead: number; edge: number; clear?: string }
 
 const CLEAR = '#dfe8ea'
@@ -24,6 +26,31 @@ export type GlassScene = {
   setData: (d: SceneData) => void
   render: (cam: Camera, W: number, H: number) => void
   dispose: () => void
+}
+
+/** A shaded ball, squashed along `n` for a gem. */
+function ball(c: V3, r: number, n: V3, tall: number, color: string, pos: number[], col: number[]) {
+  const base = new Color(color)
+  const u = vnorm(vcross(Math.abs(n[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0], n))
+  const v = vcross(n, u)
+  const at = (i: number, j: number): V3 => {
+    const a = (i / 16) * Math.PI * 2
+    const b = (j / 10) * Math.PI
+    const [x, y, z] = [Math.sin(b) * Math.cos(a), Math.sin(b) * Math.sin(a), Math.cos(b)]
+    return [0, 1, 2].map((k) => u[k] * x + v[k] * y + n[k] * z) as V3
+  }
+  const put = (d: V3) => {
+    const up = vdot(d, n)
+    pos.push(...([0, 1, 2].map((k) => c[k] + r * (d[k] + n[k] * up * (tall - 1))) as V3))
+    const m = 0.5 + 0.5 * Math.max(0, vdot(d, LIGHT))
+    const shine = Math.max(0, vdot(d, LIGHT)) ** 14 * 0.5
+    col.push(Math.min(1, base.r * m + shine), Math.min(1, base.g * m + shine), Math.min(1, base.b * m + shine), 1)
+  }
+  for (let i = 0; i < 16; i++)
+    for (let j = 0; j < 10; j++) {
+      const q = [at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)]
+      for (const k of [0, 1, 2, 0, 2, 3]) put(q[k])
+    }
 }
 
 /** Make the WebGL scene, or null where WebGL isn't available. */
@@ -45,6 +72,8 @@ export function createGlassScene(canvas: HTMLCanvasElement): GlassScene | null {
   const front = new MeshBasicMaterial({ vertexColors: true, transparent: true, side: FrontSide, depthWrite: false })
   const back = new MeshBasicMaterial({ vertexColors: true, transparent: true, side: BackSide, depthWrite: false })
   const leadMat = new MeshBasicMaterial({ color: new Color('#2a2725'), side: DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4 })
+  const copperMat = new MeshBasicMaterial({ color: new Color('#b8642f'), side: DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8 })
+  const hardMat = new MeshBasicMaterial({ vertexColors: true, side: DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -12 })
   const tintMat = new MeshBasicMaterial({ vertexColors: true, transparent: true, side: DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8 })
   let geoms: BufferGeometry[] = []
 
@@ -53,8 +82,9 @@ export function createGlassScene(canvas: HTMLCanvasElement): GlassScene | null {
     geoms.forEach((g) => g.dispose())
     geoms = []
     const fp: number[] = [], fc: number[] = [], bc: number[] = []
-    const lp: number[] = []
+    const lp: number[] = [], cp: number[] = []
     const tp: number[] = [], tc: number[] = []
+    const hp: number[] = [], hc: number[] = []
     for (const f of d.faces) {
       if (f.net.length < 3) continue
       // a face squashed flat (an extrude just started) has no area to draw
@@ -98,7 +128,7 @@ export function createGlassScene(canvas: HTMLCanvasElement): GlassScene | null {
         }
       }
       // lead: ribbons in the face's plane, laid out flat then carried up
-      const ribbon = (a: Pt, b: Pt, w: number) => {
+      const ribbon = (a: Pt, b: Pt, w: number, to = lp) => {
         const dx = b.x - a.x, dy = b.y - a.y
         const l = Math.hypot(dx, dy)
         if (l < 1e-9) return
@@ -112,9 +142,44 @@ export function createGlassScene(canvas: HTMLCanvasElement): GlassScene | null {
           { x: b2.x - px, y: b2.y - py },
           { x: a2.x - px, y: a2.y - py },
         ].map(to3)
-        lp.push(...q[0], ...q[1], ...q[2], ...q[0], ...q[2], ...q[3])
+        to.push(...q[0], ...q[1], ...q[2], ...q[0], ...q[2], ...q[3])
       }
       for (const line of f.lines) for (let i = 0; i < line.length - 1; i++) ribbon(line[i], line[i + 1], d.lead)
+      for (const c of f.copper ?? []) for (let i = 0; i < c.pts.length - 1; i++) ribbon(c.pts[i], c.pts[i + 1], Math.max(c.width, d.lead * 0.6), cp)
+      // hardware: solid balls for feet, knobs and gems; the rest flat, each part a hair above the one before
+      const nn = vnorm(n)
+      const lift = (p: Pt, h: number): V3 => {
+        const q = to3(p)
+        return [q[0] + nn[0] * h, q[1] + nn[1] * h, q[2] + nn[2] * h]
+      }
+      const shade = (color: string, m: number, count: number) => {
+        const c = new Color(color)
+        for (let k = 0; k < count; k++) hc.push(c.r * m, c.g * m, c.b * m, 1)
+      }
+      f.hardware?.forEach((s, layer) => {
+        const h = 0.01 + (layer % 24) * 0.0015
+        if (s.kind === 'foot' || s.kind === 'knob' || s.kind === 'gem') {
+          if (!s.main) return
+          const cx = s.pts.reduce((a, p) => a + p.x / s.pts.length, 0)
+          const cy = s.pts.reduce((a, p) => a + p.y / s.pts.length, 0)
+          const r = Math.hypot(s.pts[0].x - cx, s.pts[0].y - cy)
+          // a foot is centred on the edge's plane; a knob stands on the glass; a gem lies flat on it
+          const tall = s.kind === 'gem' ? 0.45 : 1
+          ball(lift({ x: cx, y: cy }, s.kind === 'knob' ? r * 0.9 : 0), r, nn, tall, s.color, hp, hc)
+          return
+        }
+        if (s.wire) {
+          const pts = s.closed ? [...s.pts, s.pts[0]] : s.pts
+          const from = hp.length
+          for (let i = 0; i < pts.length - 1; i++) ribbon(pts[i], pts[i + 1], s.wire, hp)
+          for (let i = from; i < hp.length; i += 3) for (let k = 0; k < 3; k++) hp[i + k] += nn[k] * h
+          shade(s.color, 0.92, (hp.length - from) / 3)
+          return
+        }
+        const tris = ShapeUtils.triangulateShape(s.pts.map((q) => new Vector2(q.x, q.y)), [])
+        for (const t of tris) pushTri(hp, lift(s.pts[t[0]], h), lift(s.pts[t[1]], h), lift(s.pts[t[2]], h))
+        shade(s.color, 0.75 + 0.25 * lit, tris.length * 3)
+      })
       f.net.forEach((a, i) => ribbon(a, f.net[(i + 1) % f.net.length], d.edge))
     }
     const make = (pos: number[], col: number[] | null, mat: MeshBasicMaterial, order: number) => {
@@ -129,6 +194,8 @@ export function createGlassScene(canvas: HTMLCanvasElement): GlassScene | null {
       group.add(m)
     }
     make(lp, null, leadMat, 0)
+    make(cp, null, copperMat, 0)
+    make(hp, hc, hardMat, 0)
     make(fp, bc, back, 1)
     make(fp, fc, front, 2)
     make(tp, tc, tintMat, 3)
@@ -152,6 +219,8 @@ export function createGlassScene(canvas: HTMLCanvasElement): GlassScene | null {
     front.dispose()
     back.dispose()
     leadMat.dispose()
+    copperMat.dispose()
+    hardMat.dispose()
     tintMat.dispose()
     renderer.dispose()
   }
