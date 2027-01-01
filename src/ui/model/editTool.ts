@@ -226,6 +226,8 @@ export type LengthPill = { edge: EdgeKey; x: number; y: number; w: number; h: nu
 export type EditTool3D = ViewTool & {
   /** an operation is following the pointer, or the knife or loop cut is out */
   busy: () => boolean
+  /** take back what is half done; false if nothing is */
+  takeBack: () => boolean
   /** start an operation that follows the pointer, by the key that used to start it */
   start: (code: string, ctx: ViewCtx, mods?: { ctrl?: boolean; shift?: boolean }) => boolean
   pickVert: (ctx: ViewCtx, m: Mesh, q: Pt, r?: number) => number | null
@@ -1238,6 +1240,12 @@ export function makeEditTool(opts: EditToolOpts): EditTool3D {
   }
   return Object.assign(tool, {
     busy: () => !!modal || md().tool === 'knife' || md().tool === 'loopcut',
+    takeBack: () => {
+      if (modal) cancel()
+      else if (md().tool === 'knife' && (knife.pts.length || md().preview)) knifeEnd(false)
+      else return false
+      return true
+    },
     start: (code: string, ctx: ViewCtx, mods: { ctrl?: boolean; shift?: boolean } = {}) => opKey({ code, ctrlKey: !!mods.ctrl, shiftKey: !!mods.shift, altKey: false, metaKey: false } as React.KeyboardEvent, ctx),
     pickVert, pickEdge, pickFace,
     pills: () => pills,

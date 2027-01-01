@@ -84,7 +84,7 @@ setGuides(() => {
   md().set({ edit: true, tool: 'line', shelfTool: 'line' })
 })
 
-export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string) => boolean } {
+export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string) => boolean; takeBack: () => boolean } {
   let lead: Lead | null = null
   let q: Pt = { x: 0, y: 0 }
   let ctxNow: ViewCtx | null = null
@@ -377,6 +377,19 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
     lead = null
     queued = null
     cancel()
+  }
+
+  /** Undo with something half done takes that back (a line point by point) and leaves the saved steps alone. */
+  const takeBack = (): boolean => {
+    if (sizing) endSize(false)
+    else if (path.length > 1) {
+      if (typed) typed = ''
+      else path = path.slice(0, -1)
+      md().set({})
+    } else if (drawing()) stopDrawing()
+    else if (md().session?.live) drop()
+    else return base.takeBack()
+    return true
   }
 
   // ---- drawing ----------------------------------------------------------------
@@ -1429,11 +1442,11 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
       const k = e.code
       const m = working()
       if (!m) return false
+      if (k === 'KeyZ' && (e.ctrlKey || e.metaKey)) return !e.shiftKey && takeBack()
       if (k === 'ShiftLeft' || k === 'ShiftRight' || k === 'ControlLeft' || k === 'ControlRight') return false
       if (lead) {
         const s = md().session
-        const ctrl = e.ctrlKey || e.metaKey
-        if (k === 'Escape' || (k === 'KeyZ' && ctrl)) return drop(), true
+        if (k === 'Escape') return drop(), true
         if ((k === 'Enter' || k === 'NumpadEnter') && !s?.typed?.text) return finish(), true
         if (k === 'Tab' && s?.feature.kind === 'pull') {
           flush()
@@ -1727,7 +1740,7 @@ export function makeFormTool(opts: FormToolOpts): ViewTool & { exec: (id: string
       if (session?.live) opts.card?.(q)
     },
   }
-  return { ...tool, exec }
+  return { ...tool, exec, takeBack }
 }
 
 const edgeLength = (m: Mesh, k: string) => {

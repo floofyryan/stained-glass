@@ -2,7 +2,7 @@
 import { newProject } from '../model/defaults'
 import { readGlass, readMotifs, readProject, type Motif } from '../model/fileFormat'
 import type { GlassSheet, Project } from '../model/types'
-import { dbAll, dbDelete, dbGet, dbPut } from './db'
+import { dbAll, dbDelete, dbGet, dbPut, dbPutAll } from './db'
 import { useStore, type Mode } from './store'
 import { readDiff, rebase, sameDesign, type Step } from './timeline'
 
@@ -46,15 +46,20 @@ export async function deleteProject(id: string) {
 
 // ---- the timeline is kept beside each project, so steps can still be revisited after a reload
 
-type SavedTimeline = { v: 1; projectId: string; start: unknown; steps: Omit<Step, 'after'>[]; cursor: number }
+type SavedTimeline = { v: 1; projectId: string; start: unknown; steps: Omit<Step, 'after'>[]; cursor: number; undone?: boolean }
 
 const timelineKey = (id: string) => `timeline:${id}`
 
-export async function saveTimeline() {
-  const { project, start, steps, cursor } = useStore.getState()
-  if (!worthSaving(project)) return
-  const t: SavedTimeline = { v: 1, projectId: project.id, start, steps: steps.map(({ after: _a, ...rest }) => rest), cursor }
-  await dbPut('meta', timelineKey(project.id), t)
+/** Save the open project with its timeline, in one go: if only one of them were kept, a step that was undone could come back. */
+async function saveOpen() {
+  const { project, start, steps, cursor, undone } = useStore.getState()
+  const t: SavedTimeline = { v: 1, projectId: project.id, start, steps: steps.map(({ after: _a, ...rest }) => rest), cursor, undone }
+  await dbPutAll([
+    { store: 'projects', key: project.id, value: project },
+    { store: 'meta', key: 'current', value: project.id },
+    { store: 'meta', key: timelineKey(project.id), value: t },
+  ])
+  stored.add(project.id)
 }
 
 /** Bring back the open project's timeline, if one was saved and it still leads to the project as saved. */
@@ -65,15 +70,18 @@ export async function loadTimeline() {
     if (!t || t.v !== 1 || t.projectId !== project.id || !Array.isArray(t.steps)) return
     const start = readProject(t.start)
     const steps = rebase(t.steps.map((s) => ({ ...s, diff: readDiff(s.diff), after: start })), start)
-    const cursor = Math.max(0, Math.min(steps.length, Math.round(Number(t.cursor) || 0)))
-    const at = cursor ? steps[cursor - 1].after : start
+    const last = Math.max(0, Math.min(steps.length, Math.round(Number(t.cursor) || 0)))
+    const saved = readProject(project)
     // a project changed elsewhere (an import over it, an older version) no longer matches its timeline
     // (compared as they'd be read from a save, since replayed steps can list a line's points in another order)
-    const was = readProject(at)
-    if (!sameDesign(was, readProject(project))) return
+    // the marker can be a step out (saved before an undo, by a version that saved the two apart): the nearest step that matches is where the project is
+    const at = (n: number) => readProject(n ? steps[n - 1].after : start)
+    const cursor = Array.from({ length: 41 }, (_, i) => last + (i % 2 ? -(i + 1) / 2 : i / 2)).find((n) => n >= 0 && n <= steps.length && sameDesign(at(n), saved))
+    if (cursor === undefined) return
+    const was = at(cursor)
     const now = withObject(project, was)
     if (cursor) steps[cursor - 1] = { ...steps[cursor - 1], after: now }
-    if (useStore.getState().project.id === project.id) useStore.setState({ start, steps, cursor, project: now })
+    if (useStore.getState().project.id === project.id) useStore.setState({ start, steps, cursor, undone: (t.undone === true || cursor < last) && cursor < steps.length, project: now })
   } catch {
     /* an unreadable timeline is simply not restored */
   }
@@ -128,7 +136,7 @@ export async function flush() {
   const jobs: Promise<unknown>[] = [saveLibrary(library)]
   // never before the saved ones have been read
   if (loaded) jobs.push(saveShapes(motifs))
-  if (worthSaving(project)) jobs.push(saveProject(project), dbPut('meta', 'current', project.id), saveTimeline())
+  if (worthSaving(project)) jobs.push(saveOpen())
   await Promise.all(jobs)
 }
 
@@ -186,7 +194,7 @@ export async function initPersistence() {
     const { project, library, motifs } = useStore.getState()
     const jobs: Promise<unknown>[] = []
     if (motifs !== last.motifs) jobs.push(saveShapes(motifs))
-    if (project !== last.project && worthSaving(project)) jobs.push(saveProject(project), dbPut('meta', 'current', project.id), saveTimeline())
+    if (project !== last.project && worthSaving(project)) jobs.push(saveOpen())
     if (library !== last.library) jobs.push(saveLibrary(library))
     last = { project, library, motifs }
     if (!jobs.length) {

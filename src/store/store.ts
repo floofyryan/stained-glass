@@ -196,14 +196,25 @@ const projectAt = (start: Project, steps: Step[], n: number): Project => {
   return now.id === p.id && now.declined !== p.declined ? { ...p, declined: now.declined } : p
 }
 
-/** Insert a step made from `before` → `after` at the marker; later steps replay on top. */
-function insertStep(st: { start: Project; steps: Step[]; cursor: number }, before: Project, after: Project, meta: StepMeta) {
+/** Something half done that isn't in the project yet, such as a push/pull being made in Model: takes it back, or returns false. */
+let halfDone: (() => boolean) | null = null
+export const setHalfDone = (fn: (() => boolean) | null) => void (halfDone = fn)
+/** The design is about to change under what is half done: drop all of it. */
+const dropHalfDone = () => {
+  for (let i = 0; i < 1000 && halfDone?.(); i++);
+}
+
+/**
+ * Insert a step made from `before` → `after` at the marker. Later steps replay on top if an earlier step was
+ * chosen on the timeline; steps that were undone go, so they can't come back into the design in another stage.
+ */
+function insertStep(st: { start: Project; steps: Step[]; cursor: number; undone: boolean }, before: Project, after: Project, meta: StepMeta) {
   const diff = diffProjects(before, after)
   if (isEmpty(diff)) return null
   const d = describe(diff)
   const step: Step = { id: uid('st_'), label: meta.label ?? d.label, kind: meta.kind ?? d.kind, edit: meta.edit, at: Date.now(), diff, after }
   const head = st.steps.slice(0, st.cursor)
-  const tail = replay(st.steps.slice(st.cursor), before, after, { start: st.start, steps: [...head, step] })
+  const tail = replay(st.undone ? [] : st.steps.slice(st.cursor), before, after, { start: st.start, steps: [...head, step] })
   let steps = [...head, step, ...tail]
   let start = st.start
   let cursor = st.cursor + 1
@@ -214,7 +225,7 @@ function insertStep(st: { start: Project; steps: Step[]; cursor: number }, befor
     steps = steps.slice(k)
     cursor = Math.max(0, cursor - k)
   }
-  return { start, steps, cursor }
+  return { start, steps, cursor, undone: false }
 }
 
 export const useStore = create<State & Actions>((set, get) => ({
@@ -298,6 +309,7 @@ export const useStore = create<State & Actions>((set, get) => ({
     set({ ...(r ?? {}), pendingBase: null, pendingMeta: null })
   },
   undo: () => {
+    if (halfDone?.()) return
     get().commitPending()
     if (get().cursor > 0) {
       get().rollTo(get().cursor - 1)
@@ -305,6 +317,7 @@ export const useStore = create<State & Actions>((set, get) => ({
     }
   },
   redo: () => {
+    dropHalfDone()
     get().commitPending()
     if (get().cursor < get().steps.length) {
       const was = get().undone
@@ -313,6 +326,7 @@ export const useStore = create<State & Actions>((set, get) => ({
     }
   },
   rollTo: (n) => {
+    dropHalfDone()
     get().commitPending()
     const { start, steps } = get()
     const c = Math.max(0, Math.min(steps.length, n))
@@ -343,6 +357,7 @@ export const useStore = create<State & Actions>((set, get) => ({
     return null
   },
   editStart: (edit) => {
+    dropHalfDone()
     get().commitPending()
     const { start, steps, cursor } = get()
     const r = runEdit(start, edit)
@@ -352,6 +367,7 @@ export const useStore = create<State & Actions>((set, get) => ({
     return null
   },
   deleteStep: (id) => {
+    dropHalfDone()
     get().commitPending()
     const { start, steps, cursor } = get()
     const i = steps.findIndex((s) => s.id === id)
@@ -365,7 +381,10 @@ export const useStore = create<State & Actions>((set, get) => ({
     get().commitPending()
     set({ steps: get().steps.slice(0, get().cursor) })
   },
-  loadProject: (p) => set({ project: p, start: p, steps: [], cursor: 0, undone: false, pendingBase: null, pendingMeta: null, editingStep: null, selection: [], loose: [], selectedPiece: null, activeGlass: null, selectedTrace: null, cut: null, review: null }),
+  loadProject: (p) => {
+    dropHalfDone()
+    set({ project: p, start: p, steps: [], cursor: 0, undone: false, pendingBase: null, pendingMeta: null, editingStep: null, selection: [], loose: [], selectedPiece: null, activeGlass: null, selectedTrace: null, cut: null, review: null })
+  },
   setLibrary: (fn) => set({ library: fn(get().library) }),
   set: (partial) => {
     // picked lead means nothing among the accessories, and the other way round

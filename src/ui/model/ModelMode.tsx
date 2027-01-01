@@ -10,14 +10,13 @@ import { fmtIn } from '../../model/units'
 import { gapsOf } from '../../mesh/gaps'
 import { doorsOf } from '../../hardware/hardware'
 import { findRegion } from '../../features/regions'
-import { edgeEnds, edges, faceAsObjectFace, faceLabel, faceVerts, unitNormal } from '../../mesh/mesh'
+import { faceAsObjectFace, faceLabel, faceVerts, unitNormal } from '../../mesh/mesh'
 import { evalModifiers } from '../../mesh/modifiers'
-import { selFrom } from '../../mesh/ops'
 import { loadSolid } from '../../solid/engine'
 import { usePieces } from '../../store/analysis'
 import { currentMesh, useModel, type Pivot, type SnapMode } from '../../store/model'
 import { closeCard } from '../../store/session'
-import { useStore } from '../../store/store'
+import { setHalfDone, useStore } from '../../store/store'
 import { Viewer3D, viewPieces, type ViewJump } from '../Viewer3D'
 import { designHint, DesignOptions, DesignToolbar, designKey, useDesignTool, type DesignMode } from '../viewport/useDesignTool'
 import { meshDisplay } from './editTool'
@@ -119,16 +118,6 @@ export function ModelMode() {
     setView((v) => ({ ...(md.sketch ? { face: on, keep: true } : { back: true }), n: (v?.n ?? 0) + 1 }))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [md.sketch, on, md.edit])
-  // keep the selection valid when the mesh changes under it (undo, a new shape)
-  useEffect(() => {
-    if (!saved) return
-    const s = md.sel
-    const ids = new Set(saved.faces.map((f) => f.id))
-    const E = edges(saved)
-    const ok = s.verts.every((v) => v < saved.verts.length) && s.faces.every((f) => ids.has(f)) && s.edges.every((k) => E.has(k))
-    if (!ok) md.set({ sel: selFrom(saved, md.selectMode, { verts: s.verts.filter((v) => v < saved.verts.length), faces: s.faces.filter((f) => ids.has(f)), edges: s.edges.filter((k) => E.has(k) && edgeEnds(k).every((v) => v < saved.verts.length)) }) })
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [saved])
 
   // the action bar that follows the selection: moved straight from the view's drawing, not through React
   const selBar = useRef<HTMLDivElement>(null)
@@ -172,7 +161,13 @@ export function ModelMode() {
   const mirrors = useMemo(() => (design === 'draw' || design === 'curve' || design === 'shape' ? symmetryGuides(symmetry, netW, netH).mirrors : undefined), [design, symmetry, netW, netH])
   useEffect(() => {
     setCommander(formTool.exec)
-    return () => setCommander(null)
+    setHalfDone(formTool.takeBack)
+    return () => {
+      setCommander(null)
+      setHalfDone(null)
+      // leaving with something half done: it goes, so every step shows the same shape
+      for (let i = 0; i < 1000 && formTool.takeBack(); i++);
+    }
   }, [formTool])
   const session = md.session
   // after a button or menu, keys go to the view again: a typed size must never land anywhere else

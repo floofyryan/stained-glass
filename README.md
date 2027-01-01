@@ -317,7 +317,9 @@ move.
   be edited, and everything after them is replayed: change an arch to an
   octagon after drawing on it, or make a lantern taller and its side designs
   stretch to fit. Steps can be deleted. Undo and redo step along the timeline,
-  which is saved with the project.
+  which is saved with the project. An undone step can be brought back until your
+  next change in any step, which replaces it. Undo in the middle of a push/pull
+  or a drawing takes that back first.
 - **Glass**: keep a library of your sheets (photo, colour, type, size, quantity,
   grain, price). Pick a glass, then click the pieces to fill, or pick a piece first and
   then its glass. Preview the panel lit from behind.

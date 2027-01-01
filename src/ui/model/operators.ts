@@ -234,7 +234,12 @@ OPERATORS.push(
       return { mesh: moveVerts(m, m.verts.map((_, i) => i), (p) => [p[0], p[1] - y, p[2]] as V3), sel: s }
     }),
   },
-  { id: 'select-invert', label: 'Invert selection', group: 'Select', edit: true, run: () => viewKey('KeyI', { ctrlKey: true }) },
+  { id: 'select-invert', label: 'Invert selection', group: 'Select', edit: true, run: () => {
+    const m = currentMesh()
+    if (!m) return
+    const { selectMode, sel: s } = md()
+    md().set({ sel: selFrom(m, selectMode, { verts: m.verts.map((_, i) => i).filter((v) => !s.verts.includes(v)), edges: [...edges(m).keys()].filter((k) => !s.edges.includes(k)), faces: m.faces.map((f) => f.id).filter((f) => !s.faces.includes(f)) }) })
+  } },
   { id: 'select-more', label: 'Select more', group: 'Select', edit: true, run: () => {
     const m = currentMesh()
     if (m) selectVerts(m, growVerts(m, selectedVerts(m), true))

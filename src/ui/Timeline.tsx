@@ -73,6 +73,7 @@ export function Timeline() {
   }, [open])
 
   const later = steps.length - cursor
+  const undone = useStore((s) => s.undone)
   const startObj = start.shape?.object
   // a modelled shape has no sizes to change, so its first step works like any other start
   const startSizes = !!startObj && startObj.params.kind !== 'mesh'
@@ -121,9 +122,9 @@ export function Timeline() {
           </div>
           {later > 0 && (
             <div className="tl-later">
-              {later} later step{later > 1 ? 's' : ''} rolled back.
+              {undone ? `${later} step${later > 1 ? 's' : ''} undone. Your next change replaces ${later > 1 ? 'them' : 'it'}.` : `${later} later step${later > 1 ? 's' : ''} rolled back.`}
               <button className="link" onClick={() => rollTo(steps.length)}>
-                Replay
+                {undone ? `Bring ${later > 1 ? 'them' : 'it'} back` : 'Replay'}
               </button>
               <button className="link" onClick={() => useStore.getState().discardAfterMarker()}>
                 Discard

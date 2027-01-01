@@ -34,6 +34,19 @@ function tx<T>(store: StoreName, mode: IDBTransactionMode, fn: (s: IDBObjectStor
 
 export const dbGet = <T>(store: StoreName, key: string) => tx<T | undefined>(store, 'readonly', (s) => s.get(key))
 export const dbPut = <T>(store: StoreName, key: string, value: T) => tx(store, 'readwrite', (s) => s.put(value, key))
+/** Save several things at once: all of them are kept, or none. */
+export const dbPutAll = (items: { store: StoreName; key: string; value: unknown }[]) =>
+  open().then(
+    (db) =>
+      new Promise<void>((resolve, reject) => {
+        const t = db.transaction([...new Set(items.map((x) => x.store))], 'readwrite')
+        for (const x of items) t.objectStore(x.store).put(x.value, x.key)
+        // don't wait for the answers: a page being closed may not be there to get them
+        t.commit?.()
+        t.oncomplete = () => resolve()
+        t.onerror = t.onabort = () => reject(t.error)
+      }),
+  )
 export const dbDelete = (store: StoreName, key: string) => tx(store, 'readwrite', (s) => s.delete(key))
 export const dbAll = <T>(store: StoreName) => tx<T[]>(store, 'readonly', (s) => s.getAll())
 export const dbClear = (store: StoreName) => tx(store, 'readwrite', (s) => s.clear())

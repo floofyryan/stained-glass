@@ -5,7 +5,8 @@
  */
 import { NO_JIGS, type Jigs } from '../geometry/jigs'
 import { create } from 'zustand'
-import { noSel, type OpResult, type Sel } from '../mesh/ops'
+import { edges } from '../mesh/mesh'
+import { noSel, selFrom, type OpResult, type Sel } from '../mesh/ops'
 import type { HardwareKind, Mesh, Modifier, Project, V3 } from '../model/types'
 import { evalModifiers } from '../mesh/modifiers'
 import { featureName } from '../features/describe'
@@ -234,7 +235,6 @@ export function commitMesh(mesh: Mesh, label: string, modifiers?: Modifier[], ca
 function save(fn: (p: Project) => Project | { error: string }, meta: StepMeta): string | null {
   const s0 = useStore.getState()
   s0.commitPending()
-  if (useStore.getState().undone && useStore.getState().cursor < useStore.getState().steps.length) useStore.getState().discardAfterMarker()
   const st = useStore.getState()
   const r = fn(st.project)
   if ('error' in r) {
@@ -304,7 +304,7 @@ export function adjustLast(params: Record<string, number>) {
     return toast(`${op.label} can’t be done with that number.`)
   }
   const { project, steps, cursor } = st
-  st.undo()
+  st.rollTo(cursor - 1)
   useStore.getState().discardAfterMarker()
   const id = commitMesh(r.mesh, op.label)
   // it couldn't be made with those numbers: put the step back as it was
@@ -359,3 +359,18 @@ export function applyModifiers(): boolean {
   if (id) useModel.getState().set({ sel: noSel(), lastOp: null })
   return !!id
 }
+
+/**
+ * What's selected can only be what the shape still has. This runs as the shape changes (an undo can take
+ * corners away) or a preview goes, before anything is drawn from the selection.
+ */
+function keepSelection() {
+  const { sel: s, selectMode, preview, set } = useModel.getState()
+  const m = preview ?? currentMesh()
+  if (!m) return
+  const ids = new Set(m.faces.map((f) => f.id)), E = edges(m), n = m.verts.length
+  if (s.verts.every((v) => v < n) && s.faces.every((f) => ids.has(f)) && s.edges.every((k) => E.has(k))) return
+  set({ sel: selFrom(m, selectMode, { verts: s.verts.filter((v) => v < n), faces: s.faces.filter((f) => ids.has(f)), edges: s.edges.filter((k) => E.has(k)) }) })
+}
+useStore.subscribe((s, was) => s.project.shape?.object !== was.project.shape?.object && keepSelection())
+useModel.subscribe((s, was) => s.preview !== was.preview && !s.preview && keepSelection())

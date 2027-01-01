@@ -100,7 +100,10 @@ describe('copper in the project', () => {
     expect(store().steps.map((s) => [s.label, s.kind])).toEqual([['Added 1 copper line', 'copper'], ['Added 1 copper line', 'copper']])
     store().undo()
     expect(store().project.copper).toHaveLength(1)
-    // a change made while rolled back: the later copper is laid again on top
+    store().redo()
+    expect(store().project.copper).toHaveLength(2)
+    // a change made at an earlier step chosen on the timeline: the later copper is laid again on top
+    store().rollTo(1)
     store().addLines([L(5, 0, 5, 5)])
     store().redo()
     expect(store().project.lines).toHaveLength(2)

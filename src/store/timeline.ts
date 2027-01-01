@@ -142,7 +142,15 @@ export function readDiff(d: Diff & Partial<Record<'copper' | 'fittings', ById<{ 
 export const sameDesign = (a: Project, b: Project): boolean => {
   const sorted = (xs: { id: string }[] = []) => [...xs].sort((x, y) => (x.id < y.id ? -1 : x.id > y.id ? 1 : 0))
   const text = (p: Project) => JSON.stringify([p.lines, p.assignments, p.bars, p.breaks, p.sectionNames, p.copper, p.fittings].map(sorted))
-  return text(a) === text(b)
+  return sameShape(a, b) && text(a) === text(b)
+}
+
+/** The same panel, or the same 3D shape. A project saved without its 3D shape (as early versions did) can only be compared by its outline. */
+const sameShape = (a: Project, b: Project): boolean => {
+  const tidy = (x: unknown) => JSON.stringify(x, (_, v: unknown) => (typeof v === 'number' ? Math.round(v * 1e6) / 1e6 : v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([p], [q]) => (p < q ? -1 : 1))) : v))
+  const both = a.shape?.object && b.shape?.object
+  const of = (p: Project) => tidy([p.width, p.height, p.shape?.kind ?? 'rect', p.shape?.path, both ? p.shape?.object?.params : null])
+  return of(a) === of(b)
 }
 
 /** Re-apply steps on top of a new starting point. */
