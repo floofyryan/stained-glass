@@ -4,7 +4,8 @@ import { evalModifiers } from '../mesh/modifiers'
 import { DEFAULT_CHECK } from '../mesh/mesh'
 import { noSel } from '../mesh/ops'
 import { meshProblems, newEdges, type MeshFix, type MeshProblem } from '../mesh/problems'
-import type { GlassSheet, Mesh, Modifier } from '../model/types'
+import type { CheckSettings, GlassSheet, Mesh, Modifier } from '../model/types'
+import { checksOf, type SizeLimit } from '../model/workshop'
 import { memoLast } from './analysis'
 import { commitMesh, currentMesh, useModel } from './model'
 import { useStore } from './store'
@@ -15,20 +16,32 @@ export const biggestSheet = memoLast((library: GlassSheet[]): [number, number] =
   return big ? [Math.max(big.width, big.height), Math.min(big.width, big.height)] : [6, 4]
 })
 
-const find = memoLast((mesh: Mesh, mods: Modifier[] | undefined, sheet: [number, number]) => meshProblems(mesh, evalModifiers(mesh, mods), { ...DEFAULT_CHECK, sheet }))
+/** The biggest face you can make: what your sheets allow, or the limit you set if that is less. */
+export type FaceLimit = { size: [number, number]; by: 'sheet' | 'limit' }
+export const faceLimit = memoLast((library: GlassSheet[], max: SizeLimit | null): FaceLimit => {
+  const sheet = biggestSheet(library)
+  if (!max) return { size: sheet, by: 'sheet' }
+  const size: [number, number] = [Math.min(sheet[0], Math.max(max.width, max.height)), Math.min(sheet[1], Math.min(max.width, max.height))]
+  return { size, by: size[0] < sheet[0] || size[1] < sheet[1] ? 'limit' : 'sheet' }
+})
+
+const find = memoLast((mesh: Mesh, mods: Modifier[] | undefined, most: FaceLimit, checks: CheckSettings, sharpJoint: number) =>
+  meshProblems(mesh, evalModifiers(mesh, mods), { ...DEFAULT_CHECK, sheet: most.size, limited: most.by === 'limit', minPiece: checks.minWidth, sharpJoint }),
+)
 const split = memoLast((all: MeshProblem[], declined: string[] | undefined) => ({ all, left: all.filter((p) => !declined?.includes(p.key)), declined: all.filter((p) => declined?.includes(p.key)) }))
 const NONE: MeshProblem[] = []
 
 function meshProblemsNow() {
-  const { project, library } = useStore.getState()
+  const { project, library, workshop } = useStore.getState()
   const mesh = currentMesh()
   const o = project.shape?.object
-  return split(mesh && o ? find(mesh, o.params.kind === 'mesh' ? o.params.modifiers : undefined, biggestSheet(library)) : NONE, project.declined)
+  return split(mesh && o ? find(mesh, o.params.kind === 'mesh' ? o.params.modifiers : undefined, faceLimit(library, workshop.maxPiece), checksOf(project, workshop), workshop.minJoint) : NONE, project.declined)
 }
 
 export function useMeshProblems() {
   useStore((s) => s.project)
   useStore((s) => s.library)
+  useStore((s) => s.workshop)
   return meshProblemsNow()
 }
 

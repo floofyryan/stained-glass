@@ -6,7 +6,8 @@ export const defaultSeams = (): SeamSettings => ({ method: 'foil', foilGap: 1 / 
 export const defaultLayout = (): LayoutSettings => ({ cuttingRoom: 1 / 8, edgeTrim: 1 / 16, minScrap: 1.5, allowRotation: true })
 export const defaultChecks = (): CheckSettings => ({ minArea: 0.5, minWidth: 3 / 8, maxCurveDepth: 0.6, hingeLength: 12 })
 
-export function newProject(name = 'Untitled panel', width = 12, height = 16): Project {
+/** A blank project. `from`: the workshop, for the seams and sheet settings it starts with. */
+export function newProject(name = 'Untitled panel', width = 12, height = 16, from?: Pick<Project, 'seams' | 'layout'>): Project {
   const now = Date.now()
   return {
     id: uid('prj_'),
@@ -15,9 +16,8 @@ export function newProject(name = 'Untitled panel', width = 12, height = 16): Pr
     height,
     lines: [],
     assignments: [],
-    seams: defaultSeams(),
-    layout: defaultLayout(),
-    checks: defaultChecks(),
+    seams: from ? { ...from.seams } : defaultSeams(),
+    layout: from ? { ...from.layout } : defaultLayout(),
     createdAt: now,
     updatedAt: now,
   }

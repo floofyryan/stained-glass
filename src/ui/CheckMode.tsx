@@ -5,6 +5,8 @@ import { ISSUE_LABEL, type IssueKind } from '../geometry/checks'
 import type { Problem } from '../geometry/problems'
 import { shapeToSvgPath } from '../geometry/polygon'
 import { usePieces } from '../store/analysis'
+import { checksOf } from '../model/workshop'
+import type { CheckSettings } from '../model/types'
 import { showProblem, useProblems, useShown } from '../store/problems'
 import { useStore } from '../store/store'
 import { Canvas } from './Canvas'
@@ -56,9 +58,13 @@ export function CheckMode() {
   const { pieces } = usePieces()
   const { all, left } = useProblems()
   const { problem } = useShown()
-  const checks = useStore((s) => s.project.checks)
+  const workshop = useStore((s) => s.workshop)
+  const own = useStore((s) => !!s.project.checks)
+  const checks = checksOf({ checks: useStore((s) => s.project.checks) }, workshop)
   const selPiece = useStore((s) => s.selectedPiece)
   const { update, set } = useStore.getState()
+  // a limit changed here is for this project alone
+  const setChecks = (patch: Partial<CheckSettings>, history = true) => update((p) => ({ ...p, checks: { ...checks, ...patch, own: true } }), history)
 
   const cut = all.filter((p) => p.group === 'cut')
   const open = left.filter((p) => p.group === 'cut')
@@ -109,7 +115,7 @@ export function CheckMode() {
               )}
               <div className="kind-chips">
                 {[...byKind.entries()].map(([k, { n, first }]) => (
-                  <button key={k} className={`chip ${k === 'too-big' || k === 'island' ? 'error' : k.startsWith('hinge') ? 'structure' : 'warning'}`} onClick={() => showProblem(first, left)} title="Show the first of these">
+                  <button key={k} className={`chip ${k === 'too-big' || k === 'over-limit' || k === 'island' ? 'error' : k.startsWith('hinge') || k === 'panel-big' ? 'structure' : 'warning'}`} onClick={() => showProblem(first, left)} title="Show the first of these">
                     {ISSUE_LABEL[k]} · {n}
                   </button>
                 ))}
@@ -143,38 +149,47 @@ export function CheckMode() {
             </button>
           ))}
         </section>}
-        <Section id="check-limits" title="Limits" defaultOpen={false} note="what counts as a problem">
+        <Section id="check-limits" title="Limits" defaultOpen={false} note={own ? 'this project’s own' : 'from your workshop'}>
+          <p className="hint">
+            {own ? 'This project has limits of its own.' : 'These are your workshop’s limits. Changing one here changes it for this project only.'}{' '}
+            {own && (
+              <>
+                <button className="link" onClick={() => update((p) => ({ ...p, checks: undefined }), { label: 'Workshop limits', kind: 'settings' })}>
+                  Go back to my workshop’s
+                </button>{' '}
+                ·{' '}
+              </>
+            )}
+            <button className="link" onClick={() => set({ settingsAt: 'sizes' })}>
+              Settings
+            </button>
+          </p>
           <div className="row">
             <label>Min area</label>
-            <NumInput value={checks.minArea} min={0} max={100} step={0.05} onChange={(minArea) => update((p) => ({ ...p, checks: { ...p.checks, minArea } }))} style={{ width: 80 }} />
+            <NumInput value={checks.minArea} min={0} max={100} step={0.05} onChange={(minArea) => setChecks({ minArea })} style={{ width: 80 }} />
             <span className="num">sq in</span>
           </div>
           <div className="row">
             <label>Min width</label>
-            <InchInput value={checks.minWidth} min={0.05} max={3} onChange={(v) => update((p) => ({ ...p, checks: { ...p.checks, minWidth: v } }))} />
+            <InchInput value={checks.minWidth} min={0.05} max={3} onChange={(minWidth) => setChecks({ minWidth })} />
           </div>
-          <div className="row">
-            <label>Curve depth</label>
-            <input
-              type="range"
-              min={0.3}
-              max={1.5}
-              step={0.05}
-              value={checks.maxCurveDepth}
-              onChange={(e) => update((p) => ({ ...p, checks: { ...p.checks, maxCurveDepth: +e.target.value } }), false)}
-            />
-            <span className="num">{checks.maxCurveDepth.toFixed(2)}×</span>
-          </div>
+          {!workshop.saw && (
+            <div className="row">
+              <label>Curve depth</label>
+              <input type="range" min={0.3} max={1.5} step={0.05} value={checks.maxCurveDepth} onChange={(e) => setChecks({ maxCurveDepth: +e.target.value }, false)} />
+              <span className="num">{checks.maxCurveDepth.toFixed(2)}×</span>
+            </div>
+          )}
           <div className="row">
             <label>Hinge run</label>
-            <InchInput value={checks.hingeLength ?? 12} min={1} max={200} onChange={(v) => update((p) => ({ ...p, checks: { ...p.checks, hingeLength: v } }))} />
+            <InchInput value={checks.hingeLength ?? 12} min={1} max={200} onChange={(hingeLength) => setChecks({ hingeLength })} />
           </div>
           <p className="hint">
             Straight lead lines at least this long that cross the panel edge to edge are flagged as hinge lines, and so are four-way crossings.
           </p>
           <p className="hint">
-            An inside curve is flagged when it is deeper than {checks.maxCurveDepth.toFixed(2)}× its opening. A half circle is 0.5×. Size checks use
-            your glass library and the Sheets cutting room.
+            {workshop.saw ? 'Inside curves and corners aren’t flagged, since you have a saw.' : `An inside curve is flagged when it is deeper than ${checks.maxCurveDepth.toFixed(2)}× its opening. A half circle is 0.5×.`} Size checks use
+            your glass library and the Sheets cutting room{workshop.maxPiece ? ', and the biggest piece set in Settings' : ''}.
           </p>
         </Section>
         <NextStep mode="check" />

@@ -3,11 +3,12 @@
  * other hardware. None of it divides a piece or changes what is cut.
  */
 import { isCurve, lineLength, toggleCurve } from '../geometry/bezier'
-import { COPPER_SIZES, copperSize, copperTotals } from '../geometry/copper'
+import { copperSize, copperTotals } from '../geometry/copper'
 import { countText, FITTING_KINDS, FITTINGS, fittingBox, fittingShapes, fittingSize, fittingTotals, METALS } from '../geometry/fittings'
 import { panelOf } from '../geometry/outline'
 import type { CopperKind, CopperLine, Fitting, FittingKind } from '../model/types'
 import { fmtFeet } from '../model/units'
+import { copperChoices } from '../model/workshop'
 import { useStore } from '../store/store'
 import { Canvas } from './Canvas'
 import { ShapeOptions, SnapSection, SymmetrySection } from './DrawPanel'
@@ -119,6 +120,7 @@ function PickedActions({ children }: { children?: React.ReactNode }) {
 function CopperSection({ picked: sel }: { picked: CopperLine[] }) {
   const selection = useStore((s) => s.selection)
   const pen = useStore((s) => s.copperPen)
+  const workshop = useStore((s) => s.workshop)
   const { update, set } = useStore.getState()
   const one = sel.length === 1 ? sel[0] : null
   const grouped = sel.filter((c) => c.group)
@@ -135,7 +137,7 @@ function CopperSection({ picked: sel }: { picked: CopperLine[] }) {
     const ids = new Set(sel.map((c) => c.id))
     update((p) => ({ ...p, copper: (p.copper ?? []).map((c) => (ids.has(c.id) ? { ...c, kind: k, width: w } : c)) }), { label: `Copper: ${copperSize(k, w)} ${k}`, kind: 'copper' })
   }
-  const sizes = kind ? COPPER_SIZES[kind] : []
+  const sizes = kind ? copperChoices(workshop, kind) : []
   const listed = width !== null && sizes.some((s) => s.width === width)
   return (
     <section>

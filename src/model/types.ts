@@ -162,7 +162,8 @@ export type Project = {
   traces?: TraceImage[]
   seams: SeamSettings
   layout: LayoutSettings
-  checks: CheckSettings
+  /** limits for this project alone; absent when it goes by the workshop's. `own` tells them from the ones older versions put in every project */
+  checks?: CheckSettings & { own?: true }
   /** problems you chose to leave as they are */
   declined?: string[]
   createdAt: number

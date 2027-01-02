@@ -7,7 +7,7 @@ import { FITTING_KINDS, FITTINGS } from '../geometry/fittings'
 import type { Project } from '../model/types'
 import { listProjects, openProject } from '../store/persist'
 import { useModel } from '../store/model'
-import { useStore, type AccessoryTool, type Mode, type Tool } from '../store/store'
+import { useStore, type AccessoryTool, type Mode, type SettingsPart, type Tool } from '../store/store'
 import { OPERATORS } from './model/operators'
 import { STEP_LABELS, stepsFor } from './workflow'
 
@@ -30,6 +30,17 @@ const ACCESSORY_NAMES: [AccessoryTool, string, string][] = [
   ['shape', 'Shapes', 'S'],
   ['text', 'Text', 'T'],
   ['fitting', 'Hardware', 'A'],
+]
+
+const SETTINGS: [SettingsPart, string, string][] = [
+  ['top', 'Settings…', 'my workshop options preferences tools'],
+  ['jigs', 'Settings: angle jigs', 'soldering joint degrees'],
+  ['sizes', 'Settings: glass size limits', 'biggest smallest piece maximum minimum'],
+  ['tools', 'Settings: cutting, soldering and bench', 'ring saw iron tools panel'],
+  ['copper', 'Settings: copper wire and tape', 'gauge sizes'],
+  ['print', 'Settings: printing', 'paper overlap labels'],
+  ['seams', 'Settings: seams for new projects', 'foil came default'],
+  ['sheets', 'Settings: laying out sheets for new projects', 'cutting room scrap default'],
 ]
 
 const STEP_WORDS: Record<Mode, string> = {
@@ -66,12 +77,13 @@ export function CommandPalette({ onClose, onLibrary }: { onClose: () => void; on
     out.push(
       { id: 'projects', label: 'Projects…', group: 'App', words: 'new open sample backup import', run: () => set({ projectsOpen: true }) },
       { id: 'library', label: 'My glass…', group: 'App', words: 'library sheets colours', run: onLibrary },
+      ...SETTINGS.map(([id, label, words]) => ({ id: `settings-${id}`, label, group: 'App', words, run: () => set({ settingsAt: id }) })),
       { id: 'undo', label: 'Undo', group: 'App', key: 'Ctrl Z', run: () => useStore.getState().undo() },
       { id: 'redo', label: 'Redo', group: 'App', key: 'Ctrl Shift Z', run: () => useStore.getState().redo() },
       { id: 'fit', label: 'Fit to screen', group: 'View', key: 'F', run: () => window.dispatchEvent(new Event('gs-fit')) },
     )
     if (is3d) out.push({ id: '3d', label: st.show3d ? 'Hide the 3D view' : 'Show the 3D view', group: 'View', run: () => set({ show3d: !useStore.getState().show3d }) })
-    if (st.mode === 'model') for (const o of OPERATORS) if (md.edit || !o.edit) out.push({ id: `op-${o.id}`, label: o.label, group: `Model · ${o.group}`, key: o.key, words: o.hint, run: o.run })
+    if (st.mode === 'model' && !st.settingsAt) for (const o of OPERATORS) if (md.edit || !o.edit) out.push({ id: `op-${o.id}`, label: o.label, group: `Model · ${o.group}`, key: o.key, words: o.hint, run: o.run })
     for (const p of projects.slice(0, 12))
       if (p.id !== st.project.id)
         out.push({
@@ -81,7 +93,7 @@ export function CommandPalette({ onClose, onLibrary }: { onClose: () => void; on
           run: () => void openProject(p),
         })
     return out
-  }, [st.project, st.mode, st.show3d, md.edit, projects, onLibrary])
+  }, [st.project, st.mode, st.show3d, st.settingsAt, md.edit, projects, onLibrary])
 
   const list = useMemo(() => {
     const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean)

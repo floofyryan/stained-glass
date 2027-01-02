@@ -22,6 +22,7 @@ import { useState } from 'react'
 import { CheckMode } from './ui/CheckMode'
 import { AccessoriesMode } from './ui/AccessoriesMode'
 import { SeamsMode } from './ui/SeamsMode'
+import { SettingsPage } from './ui/SettingsPage'
 import { CommandPalette } from './ui/CommandPalette'
 import { isTextBox, takesLetters } from './ui/keys'
 import { takeFiles } from './ui/dropIn'
@@ -132,6 +133,12 @@ function useShortcuts() {
       if (t.closest?.('[role="dialog"], .modal') || document.querySelector('.modal-backdrop')) return
       const st = useStore.getState()
       const mod = e.ctrlKey || e.metaKey
+      // the drawing is out of sight behind the settings: only the keys that go to a step do anything
+      if (st.settingsAt && (mod || !/^[1-8]$/.test(e.key))) {
+        // the browser's own undo would jump back into the last box typed in
+        if (mod && /^[zy]$/i.test(e.key)) e.preventDefault()
+        return
+      }
       if (mod && e.key.toLowerCase() === 'z') {
         e.preventDefault()
         if (e.shiftKey) st.redo()
@@ -253,8 +260,11 @@ export default function App() {
   const mode = useStore((s) => s.mode)
   const tool = useStore((s) => (s.mode === 'accessories' ? s.accessoryTool : s.tool))
   const name = useStore((s) => s.project.name)
-  const canUndo = useStore((s) => s.cursor > 0 || !!s.pendingBase)
-  const canRedo = useStore((s) => s.cursor < s.steps.length)
+  const canUndo = useStore((s) => !s.settingsAt && (s.cursor > 0 || !!s.pendingBase))
+  const canRedo = useStore((s) => !s.settingsAt && s.cursor < s.steps.length)
+  const settings = useStore((s) => !!s.settingsAt)
+  // the step on screen: none while the settings cover it
+  const step = settings ? null : mode
   const { set, undo, redo, update } = useStore.getState()
   const [libOpen, setLibOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
@@ -315,7 +325,7 @@ export default function App() {
         </span>
         <nav className="modes">
           {(has3d ? MODES : MODES.slice(1)).map((m, i) => (
-            <button key={m.id} className={mode === m.id ? 'active' : ''} onClick={() => set({ mode: m.id, selectedPiece: null })} title={`Step ${i + 1}: ${m.label} (key ${i + 1})`} aria-label={m.label} aria-description={m.id === 'draw' && quick.open ? openText(quick) : m.id === 'glass' && quick.unassigned && quick.pieces > 1 ? `${quick.unassigned} ${quick.unassigned === 1 ? 'piece' : 'pieces'} without glass` : undefined} aria-current={mode === m.id ? 'step' : undefined}>
+            <button key={m.id} className={step === m.id ? 'active' : ''} onClick={() => set({ mode: m.id, selectedPiece: null })} title={`Step ${i + 1}: ${m.label} (key ${i + 1})`} aria-label={m.label} aria-description={m.id === 'draw' && quick.open ? openText(quick) : m.id === 'glass' && quick.unassigned && quick.pieces > 1 ? `${quick.unassigned} ${quick.unassigned === 1 ? 'piece' : 'pieces'} without glass` : undefined} aria-current={step === m.id ? 'step' : undefined}>
               <span className="step-num" aria-hidden>
                 {i + 1}
               </span>
@@ -348,12 +358,20 @@ export default function App() {
             <span>Search</span>
             <kbd>Ctrl K</kbd>
           </button>
-          {has3d && mode !== 'model' && mode !== 'layout' && mode !== 'print' && (
+          {has3d && step && step !== 'model' && step !== 'layout' && step !== 'print' && (
             <button className={show3d ? 'active' : ''} onClick={() => set({ show3d: !show3d })}>
               3D view
             </button>
           )}
           <button onClick={() => setLibOpen(true)}>My glass</button>
+          <button className={`icon-text ${settings ? 'active' : ''}`} aria-pressed={settings} onClick={() => set({ settingsAt: settings ? null : 'top' })} title="Settings: your jigs, size limits, tools and defaults" aria-label="Settings">
+            <Icon>
+              <path d="M4 7h9M17 7h3M4 17h3M11 17h9" />
+              <circle cx="15" cy="7" r="2.2" />
+              <circle cx="9" cy="17" r="2.2" />
+            </Icon>
+            <span>Settings</span>
+          </button>
           <button className="icon-text" onClick={undo} disabled={!canUndo} title="Undo (Ctrl+Z)" aria-label="Undo">
             <Icon>
               <path d="M8 5L4 9l4 4M4 9h10a6 6 0 010 12h-3" />
@@ -369,10 +387,11 @@ export default function App() {
         </div>
       </header>
       <main className="workspace">
-        {mode === 'model' && <ModelMode />}
-        {mode !== 'print' && mode !== 'layout' && mode !== 'model' && (
+        {settings && <SettingsPage onLibrary={() => setLibOpen(true)} />}
+        {step === 'model' && <ModelMode />}
+        {step && step !== 'print' && step !== 'layout' && step !== 'model' && (
           <aside className="toolbar">
-            {toolsOf(mode).map((t) => (
+            {toolsOf(step).map((t) => (
                 <button key={t.id} className={tool === t.id ? 'active' : ''} title={`${t.label} (${t.key})`} aria-pressed={tool === t.id} onClick={t.pick}>
                   <Icon>{t.icon}</Icon>
                   <span>{t.short}</span>
@@ -399,7 +418,7 @@ export default function App() {
             </button>
           </aside>
         )}
-        {mode === 'draw' && (
+        {step === 'draw' && (
           <>
             <Canvas overlay={<EmptyGuide />}>
               <DrawOverlay />
@@ -407,15 +426,15 @@ export default function App() {
             <DrawPanel />
           </>
         )}
-        {mode === 'glass' && <GlassMode />}
-        {mode === 'accessories' && <AccessoriesMode />}
-        {mode === 'check' && <CheckMode />}
-        {mode === 'seams' && <SeamsMode />}
-        {mode === 'layout' && <LayoutMode />}
-        {mode === 'print' && <PrintMode />}
-        <ObjectView />
+        {step === 'glass' && <GlassMode />}
+        {step === 'accessories' && <AccessoriesMode />}
+        {step === 'check' && <CheckMode />}
+        {step === 'seams' && <SeamsMode />}
+        {step === 'layout' && <LayoutMode />}
+        {step === 'print' && <PrintMode />}
+        {step && <ObjectView />}
       </main>
-      <Timeline />
+      {step && <Timeline />}
       {libOpen && <LibraryDialog onClose={() => setLibOpen(false)} />}
       {projectsOpen && <ProjectsDialog onClose={() => set({ projectsOpen: false })} />}
       {pendingSvg && <SvgImportDialog pending={pendingSvg} />}

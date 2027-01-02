@@ -43,7 +43,9 @@ export function usePieces() {
   return useMemo(() => ({ ...result, assigned, hanging }), [result, assigned, hanging])
 }
 
-import { checkPieces, checkStructure, type Issue } from '../geometry/checks'
+import { checkPanelSize, checkPieces, checkStructure, type Issue } from '../geometry/checks'
+import { flattenLoops } from '../geometry/loops'
+import { checksOf, type SizeLimit, type Workshop } from '../model/workshop'
 import { cuttingPieces, type CuttingPiece } from '../geometry/seams'
 import { grainAngleOf } from '../model/glass'
 import type { CheckSettings, GlassSheet, LayoutSettings, LeadLine, PanelShape, PieceAssignment, Project, SeamSettings } from '../model/types'
@@ -67,20 +69,24 @@ export const grainFn = (assigned: Map<string, PieceAssignment>, library: GlassSh
 }
 
 const issuesMemo = memoLast(
-  (pieces: Piece[], cutting: CuttingPiece[], assigned: Map<string, PieceAssignment>, library: GlassSheet[], settings: CheckSettings, layout: LayoutSettings): Issue[] =>
-    checkPieces({ pieces, cutting, assigned, library, settings, layout, grainOf: grainFn(assigned, library) }),
+  (pieces: Piece[], cutting: CuttingPiece[], assigned: Map<string, PieceAssignment>, library: GlassSheet[], settings: CheckSettings, layout: LayoutSettings, maxPiece: SizeLimit | null, saw: boolean): Issue[] =>
+    checkPieces({ pieces, cutting, assigned, library, settings, layout, maxPiece, saw, grainOf: grainFn(assigned, library) }),
 )
 const structureMemo = memoLast((w: number, h: number, lines: LeadLine[], graph: DetectResult['graph'], settings: CheckSettings, shape?: PanelShape) => {
   const panel = panelOf(w, h, shape)
   return checkStructure(w, h, lines, graph, settings, panel.rect ? undefined : (p) => nearestOnEdge(panel, p).d < 0.02)
 })
-const allMemo = memoLast((a: Issue[], b: Issue[]) => [...b, ...a])
+/** A 3D object is built standing up, so only a flat panel has to fit the bench. */
+const benchMemo = memoLast((w: number, h: number, shape: PanelShape | undefined, max: SizeLimit | null) => (shape?.object ? [] : checkPanelSize(w, h, flattenLoops(panelOf(w, h, shape).lines)[0] ?? [], max)))
+const allMemo = memoLast((a: Issue[], b: Issue[], c: Issue[]) => [...c, ...b, ...a])
 
 /** Everything that would be hard to cut or weak in the panel. */
-export function issuesOf(project: Project, library: GlassSheet[]): Issue[] {
+export function issuesOf(project: Project, library: GlassSheet[], workshop: Workshop): Issue[] {
   const { result, assigned } = piecesOf(project)
-  const structural = structureMemo(project.width, project.height, project.lines, result.graph, project.checks, project.shape)
-  return allMemo(issuesMemo(result.pieces, cuttingMemo(result.pieces, project.seams), assigned, library, project.checks, project.layout), structural)
+  const checks = checksOf(project, workshop)
+  const structural = structureMemo(project.width, project.height, project.lines, result.graph, checks, project.shape)
+  const pieces = issuesMemo(result.pieces, cuttingMemo(result.pieces, project.seams), assigned, library, checks, project.layout, workshop.maxPiece, workshop.saw)
+  return allMemo(pieces, structural, benchMemo(project.width, project.height, project.shape, workshop.maxPanel))
 }
 
 import { planLayout, type GlassPlan, type NestPiece } from '../geometry/nesting'

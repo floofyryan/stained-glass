@@ -1,5 +1,5 @@
 import { cubicAt } from '../geometry/bezier'
-import { defaultChecks, defaultLayout, defaultSeams, uid } from './defaults'
+import { defaultLayout, defaultSeams, uid } from './defaults'
 import type { LeadLine, PieceAssignment, Project, Pt } from './types'
 
 // ---- small construction helpers -------------------------------------------
@@ -34,7 +34,6 @@ function project(name: string, width: number, height: number, lines: LeadLine[],
     assignments,
     seams: defaultSeams(),
     layout: defaultLayout(),
-    checks: defaultChecks(),
     createdAt: now,
     updatedAt: now,
   }

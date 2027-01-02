@@ -6,6 +6,7 @@ import { defaultSeams, starterLibrary } from '../model/defaults'
 import { SAMPLES } from '../model/samples'
 import type { LeadLine } from '../model/types'
 import {
+  assemblyPages,
   alignmentMarks,
   clipPolygon,
   clipPolyline,
@@ -249,5 +250,14 @@ describe('templates', () => {
     }
     expect(totalContained).toBe(holes)
     expect(templatePages(src, opts, spec).length).toBe(pages.length)
+  })
+})
+
+describe('the assembly sheet', () => {
+  const info = { name: 'Lantern', panels: 7, joints: 12, jointLength: 66, seams: [] }
+  const words = (angles: { angle: number; count: number; jig?: string }[]) => assemblyPages({ ...info, angles }, defaultPageSpec(), String).flatMap((p) => p.prims.flatMap((x) => (x.kind === 'text' ? [x.text] : [])))
+  it('names the jig for each angle, and leaves the column out when you haven’t said which you have', () => {
+    expect(words([{ angle: 90, count: 6, jig: '90° jig' }])).toEqual(expect.arrayContaining(['Jig', '90° jig']))
+    expect(words([{ angle: 90, count: 6 }])).not.toContain('Jig')
   })
 })

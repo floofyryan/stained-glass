@@ -78,6 +78,32 @@ Blender. Every face is one flat piece of glass.
 
 Simplified for now: there is no sweep along a path.
 
+## Settings: my workshop
+
+The sliders button (top right, or **Ctrl+K** → *Settings*) opens a page for what you
+have and what you can make with it. It is kept in this browser, apart from any
+project, and goes into full backups. Restoring a backup brings it back only if you
+haven't set anything up yet.
+
+Used in every project:
+- **Angle jigs**: tick the soldering jigs you have (30° to 150°, or add any angle), an
+  adjustable one with its range, and how much play a fixed jig allows. Seams and the
+  printed assembly sheet then say which jig holds each joint of a 3D object, and
+  Model and the 3D object dialog warn about angles none of them fits.
+- **Glass size limits**: the biggest piece you can cut (on top of what fits your
+  sheets), the narrowest, and the smallest area.
+- **Cutting, soldering and bench**: a ring, band or wire saw (deep inside curves and
+  inside corners are then fine), the deepest inside curve without one, the tightest
+  joint your iron reaches, the biggest flat panel, and the longest straight lead line.
+- **Copper wire and tape**: the sizes you have; Accessories offers only those.
+- **Printing**: paper, overlap and labels, the same as in Print.
+
+What new projects start with: **seams** and **laying out sheets**. Each project can
+change its own, and *Use these in it* brings them into the open one.
+
+Changing a limit in Check makes it that project's own; *Go back to my workshop's*
+undoes that.
+
 ## The tabs
 
 The tabs are numbered steps (keys 1–7; 3D objects get a **Model** step first, so 1–8). Badges show what's left (open lead,

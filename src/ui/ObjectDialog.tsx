@@ -6,7 +6,9 @@ import { newProject } from '../model/defaults'
 import type { ObjectKind, ObjectParams, Project } from '../model/types'
 import { fmtIn } from '../model/units'
 import { CustomObjectEditor } from './CustomObjectEditor'
+import { useStore } from '../store/store'
 import { InchInput, justCorrected } from './InchInput'
+import { JigNote } from './JigNote'
 import { NumInput } from './NumInput'
 import { Modal } from './Modal'
 import { Viewer3D } from './Viewer3D'
@@ -30,7 +32,7 @@ export function ObjectDialog({ onCreate, onClose, initial }: { onCreate: (p: Pro
   const s = b ? 260 / Math.max(b.width, b.height) : 1
   const create = () => {
     if (!b || justCorrected()) return
-    const proj = newProject(name.trim() || OBJECT_LABELS[p.kind], b.width, b.height)
+    const proj = newProject(name.trim() || OBJECT_LABELS[p.kind], b.width, b.height, useStore.getState().workshop)
     onCreate({ ...proj, shape: b.shape })
   }
   const pick = (k: ObjectKind) => setP(k === 'custom' && p.kind !== 'custom' ? toCustom(p) : defaultParams(k))
@@ -65,6 +67,7 @@ export function ObjectDialog({ onCreate, onClose, initial }: { onCreate: (p: Pro
               {b.parts > 1 ? `, in ${b.parts} separate parts (it doesn't lie flat in one piece)` : ''}. Fold lines are seams you solder; each face is designed in place and can be repeated on matching faces.
             </p>
           )}
+          {b?.shape.object && !b.overlaps && <JigNote object={b.shape.object} />}
           {b?.overlaps && <p className="warn-text">Some faces overlap when laid flat (red in the picture). Try fewer sides or a lower height.</p>}
           {built.error && <p className="warn-text">{built.error}</p>}
           <div className="row">

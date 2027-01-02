@@ -5,14 +5,15 @@ import { moveVerts, noSel } from '../../mesh/ops'
 import { parseOBJ, parseSTL, prepareImport, toOBJ, toSTL } from '../../mesh/io'
 import { buildSurface, primitive, PRIMITIVES, PROFILE_NAMES, radiusForSide, type PrimitiveName, type ProfileName, type SurfaceSpec } from '../../mesh/shapes'
 import { vadd, vdist, vmean, vsub } from '../../mesh/v3'
-import type { Mesh, V3 } from '../../model/types'
+import type { Mesh, Object3D, V3 } from '../../model/types'
 import { fmtArea, fmtIn } from '../../model/units'
 import { adjustLast, applyModifiers, commitMesh, commitModifiers, currentMesh, runOp, useModel, type Pivot, type SnapMode } from '../../store/model'
 import { evalModifiers, MODIFIER_NAMES } from '../../mesh/modifiers'
 import type { Modifier } from '../../model/types'
-import { biggestSheet, showMeshProblem, useMeshProblems, useMeshReview } from '../../store/meshReview'
+import { faceLimit, showMeshProblem, type FaceLimit, useMeshProblems, useMeshReview } from '../../store/meshReview'
 import { useStore } from '../../store/store'
 import { InchInput } from '../InchInput'
+import { JigNote } from '../JigNote'
 import { NumInput } from '../NumInput'
 import { saveFileOrWarn } from '../save'
 import { NextStep } from '../NextStep'
@@ -26,7 +27,7 @@ export function ModelPanel({ mesh, onFrame }: { mesh: Mesh; onFrame: (face: numb
   const md = useModel()
   const library = useStore((s) => s.library)
   const object = useStore((s) => s.project.shape?.object)
-  const sheet = biggestSheet(library)
+  const most = faceLimit(library, useStore((s) => s.workshop.maxPiece))
   const mods = object?.params.kind === 'mesh' ? object.params.modifiers : undefined
   // the glass is checked as it will be made: with the live copies
   const full = useMemo(() => evalModifiers(mesh, mods), [mesh, mods])
@@ -58,7 +59,7 @@ export function ModelPanel({ mesh, onFrame }: { mesh: Mesh; onFrame: (face: numb
         </Section>
       )}
       <Section id="model-sel" title={md.edit ? 'Selection' : 'Size'}>
-        {md.edit ? <SelectionInfo mesh={mesh} sheet={sheet} onFrame={onFrame} /> : <SizeInfo mesh={full} />}
+        {md.edit ? <SelectionInfo mesh={mesh} most={most} onFrame={onFrame} /> : <SizeInfo mesh={full} object={object} />}
       </Section>
       {md.edit && (
         <Section id="model-moving" title="Moving" defaultOpen={false} note={md.snap === 'off' ? 'free' : md.snap === 'vertex' ? 'snaps to corners' : 'snaps to 1/16"'}>
@@ -84,7 +85,7 @@ export function ModelPanel({ mesh, onFrame }: { mesh: Mesh; onFrame: (face: numb
         <LiveChanges mods={mods ?? []} />
       </Section>
       <Section id="model-check" title="Glass check" openWhen={mustFix > 0 || !!md.review} note={checkNote} badge={mustFix ? <span className="tab-badge todo">{mustFix}</span> : undefined}>
-        <GlassCheck sheet={sheet} />
+        <GlassCheck most={most} />
       </Section>
       <Section id="model-pattern" title="Pattern" defaultOpen={false}>
         <p className="small">
@@ -285,7 +286,7 @@ export function AdjustLast({ bare }: { bare?: boolean } = {}) {
   )
 }
 
-function SizeInfo({ mesh }: { mesh: Mesh }) {
+function SizeInfo({ mesh, object }: { mesh: Mesh; object?: Object3D }) {
   const b = meshBounds(mesh)
   const size = [b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]]
   const scaleTo = (axis: number, v: number) => {
@@ -304,11 +305,12 @@ function SizeInfo({ mesh }: { mesh: Mesh }) {
         ))}
       </div>
       <p className="hint">Changing one size scales the whole object evenly. G, R and S in the view move, turn and scale it freely.</p>
+      {object && <JigNote object={object} />}
     </>
   )
 }
 
-function SelectionInfo({ mesh, sheet, onFrame }: { mesh: Mesh; sheet: [number, number]; onFrame: (face: number) => void }) {
+function SelectionInfo({ mesh, most, onFrame }: { mesh: Mesh; most: FaceLimit; onFrame: (face: number) => void }) {
   const md = useModel()
   const s = md.sel
   const sm = md.selectMode
@@ -351,7 +353,8 @@ function SelectionInfo({ mesh, sheet, onFrame }: { mesh: Mesh; sheet: [number, n
       {face && (() => {
         const ps = faceVerts(mesh, face)
         const [L, S] = faceBox(ps)
-        const fits = L <= sheet[0] + 1e-6 && S <= sheet[1] + 1e-6
+        const [long, short] = most.size
+        const fits = L <= long + 1e-6 && S <= short + 1e-6
         const fl = flatness(ps)
         const i = mesh.faces.indexOf(face)
         return (
@@ -366,7 +369,7 @@ function SelectionInfo({ mesh, sheet, onFrame }: { mesh: Mesh; sheet: [number, n
               <li>
                 {ps.length} corners · about {fmtIn(L, 8)} × {fmtIn(S, 8)} · {fmtArea(faceArea(mesh, face))}
               </li>
-              <li className={fits ? '' : 'warn-text'}>{fits ? `Fits a ${sheet[0]}×${sheet[1]}" sheet` : `Bigger than your ${sheet[0]}×${sheet[1]}" sheets: cut it smaller`}</li>
+              <li className={fits ? '' : 'warn-text'}>{most.by === 'limit' ? `${fits ? 'Within' : 'Over'} your ${long}×${short}" size limit${fits ? '' : ': cut it smaller'}` : fits ? `Fits a ${long}×${short}" sheet` : `Bigger than your ${long}×${short}" sheets: cut it smaller`}</li>
               <li className={fl > 1 / 32 ? 'warn-text' : ''}>{fl > 1 / 32 ? `Not flat: ${fmtIn(fl, 32)} off` : 'Flat'}</li>
             </ul>
           </div>
@@ -376,7 +379,7 @@ function SelectionInfo({ mesh, sheet, onFrame }: { mesh: Mesh; sheet: [number, n
   )
 }
 
-function GlassCheck({ sheet }: { sheet: [number, number] }) {
+function GlassCheck({ most }: { most: FaceLimit }) {
   const { all, left, declined } = useMeshProblems()
   const shown = useMeshReview().problem
   const again = declined.length > 0 && (
@@ -394,7 +397,7 @@ function GlassCheck({ sheet }: { sheet: [number, number] }) {
   if (!all.length)
     return (
       <p className="ok-text small">
-        Every face is flat glass that fits a {sheet[0]}×{sheet[1]}" sheet, and every joint can be soldered.
+        Every face is flat glass {most.by === 'limit' ? `within your ${most.size[0]}×${most.size[1]}" size limit` : `that fits a ${most.size[0]}×${most.size[1]}" sheet`}, and every joint can be soldered.
       </p>
     )
   // one row for each kind of problem; the card in the view goes through them

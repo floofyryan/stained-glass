@@ -33,7 +33,8 @@ export function useCheckSummary() {
   const project = useStore((s) => s.project)
   const symmetry = useStore((s) => s.symmetry)
   const library = useStore((s) => s.library)
-  const { all, left } = problemsOf({ project, symmetry, library }, 'check')
+  const workshop = useStore((s) => s.workshop)
+  const { all, left } = problemsOf({ project, symmetry, library, workshop }, 'check')
   const count = (ps: typeof all, severity: 'error' | 'warning') => ps.filter((p) => p.group === 'cut' && p.severity === severity).length
   // what can't be cut stays on the list; a warning you've chosen to live with doesn't
   return { errors: count(all, 'error'), warnings: count(left, 'warning') }

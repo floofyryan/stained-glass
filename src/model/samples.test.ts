@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { checkPieces, checkStructure } from '../geometry/checks'
 import { assignmentsByPiece, detectPieces } from '../geometry/regions'
 import { cuttingPieces } from '../geometry/seams'
-import { starterLibrary } from './defaults'
+import { defaultChecks, starterLibrary } from './defaults'
 import { grainAngleOf } from './glass'
 import { SAMPLES } from './samples'
 
@@ -24,14 +24,14 @@ describe('sample designs', () => {
         cutting: cuttingPieces(r.pieces, p.seams),
         assigned,
         library: lib,
-        settings: p.checks,
+        settings: defaultChecks(),
         layout: p.layout,
         grainOf: (id) => {
           const a = assigned.get(id)
           return grainAngleOf(a, lib.find((g) => g.id === a?.glassId))
         },
       })
-      const structural = checkStructure(p.width, p.height, p.lines, r.graph, p.checks)
+      const structural = checkStructure(p.width, p.height, p.lines, r.graph, defaultChecks())
       expect([...issues, ...structural].map((i) => `${i.number}:${i.kind}`)).toEqual([])
     })
   }
