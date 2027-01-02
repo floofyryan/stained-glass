@@ -2,10 +2,11 @@ import type { CheckSettings, GlassSheet, LeadLine, LayoutSettings, PieceAssignme
 import { area, closestOnPoly, convexHull, distToPolyBoundary, ensureOrientation, minAreaRect, perimeter, pointInShape, rayCast, rotatedSize, signedArea, type Poly } from './polygon'
 import type { Piece } from './regions'
 import type { CuttingPiece } from './seams'
+import { within, type SizeLimit } from '../model/workshop'
 import { add, cross, dist, dot, norm, rotate, scale, sub } from './vec'
 import polylabel from 'polylabel'
 
-export type IssueKind = 'hinge-line' | 'hinge-point' | 'tiny' | 'narrow' | 'thin' | 'inside-curve' | 'inside-corner' | 'sharp' | 'too-big' | 'island'
+export type IssueKind = 'hinge-line' | 'hinge-point' | 'tiny' | 'narrow' | 'thin' | 'inside-curve' | 'inside-corner' | 'sharp' | 'too-big' | 'over-limit' | 'island' | 'panel-big'
 
 /** What to draw to show a problem: the parts at fault, and how far out they are. */
 export type Show = {
@@ -46,6 +47,8 @@ export const ISSUE_LABEL: Record<IssueKind, string> = {
   'inside-corner': 'Inside corner',
   sharp: 'Sharp point',
   'too-big': 'Too big for your glass',
+  'over-limit': 'Over your size limit',
+  'panel-big': 'Bigger than your bench',
   island: 'Piece with an island',
   'hinge-line': 'Hinge line',
   'hinge-point': 'Hinge point',
@@ -296,6 +299,10 @@ export type CheckInput = {
   settings: CheckSettings
   layout: Pick<LayoutSettings, 'edgeTrim' | 'cuttingRoom'>
   grainOf?: (pieceId: string) => number | undefined
+  /** the biggest piece you can cut, whatever the sheet */
+  maxPiece?: SizeLimit | null
+  /** you have a saw that cuts inside curves and corners */
+  saw?: boolean
 }
 
 export function checkPieces(input: CheckInput): Issue[] {
@@ -349,7 +356,7 @@ export function checkPieces(input: CheckInput): Issue[] {
     // inside curves and corners
     const ring = ringOf(outer)
     const per = perimeter(outer)
-    for (const pk of findPockets(outer)) {
+    for (const pk of input.saw ? [] : findPockets(outer)) {
       const ratio = pk.depth / pk.mouth
       if (ratio > settings.maxCurveDepth && pk.depth > 0.2) {
         const foot = { x: pk.mouthA.x, y: pk.mouthA.y }
@@ -377,6 +384,7 @@ export function checkPieces(input: CheckInput): Issue[] {
       const c = cornerAt(ring, i, w)
       if (reported.some((r) => dist(r, v) < 0.3)) return
       if (!c.convex && c.angle < 150) {
+        if (input.saw) return
         // bisector into the piece
         const back = norm(sub(pointAtArc(ring, ring.cum[i] - w), v))
         const fwd = norm(sub(pointAtArc(ring, ring.cum[i] + w), v))
@@ -397,20 +405,22 @@ export function checkPieces(input: CheckInput): Issue[] {
     const grain = input.grainOf?.(piece.id)
     const margin = input.layout.edgeTrim + input.layout.cuttingRoom / 2
     const candidates = glass ? [glass] : owned
-    if (candidates.length) {
-      const ok = candidates.some((g) => fitsOnSheet(outline, g, margin, g.grain === 'none' ? undefined : grain))
-      if (!ok) {
-        const r = minAreaRect(outline)
-        const long = Math.max(r.width, r.height)
-        const short = Math.min(r.width, r.height)
-        // split across the long axis through the label point
-        const axis = r.width >= r.height ? rotate({ x: 1, y: 0 }, -r.angle) : rotate({ x: 0, y: 1 }, -r.angle)
-        const across = { x: -axis.y, y: axis.x }
-        const through = pointInShape(r.center, outer, holes) ? r.center : piece.label
-        const split = splitThrough(through, across, rings)
+    const noSheet = candidates.length > 0 && !candidates.some((g) => fitsOnSheet(outline, g, margin, g.grain === 'none' ? undefined : grain))
+    const max = input.maxPiece
+    if (noSheet || (max && !fitsOnSheet(outline, { ...max, grain: 'none' }, 0, undefined))) {
+      const r = minAreaRect(outline)
+      const long = Math.max(r.width, r.height)
+      const short = Math.min(r.width, r.height)
+      // split across the long axis through the label point
+      const axis = r.width >= r.height ? rotate({ x: 1, y: 0 }, -r.angle) : rotate({ x: 0, y: 1 }, -r.angle)
+      const across = { x: -axis.y, y: axis.x }
+      const through = pointInShape(r.center, outer, holes) ? r.center : piece.label
+      const split = splitThrough(through, across, rings)
+      const show = { area: whole, note: `${fmt(long)} × ${fmt(short)}` }
+      if (noSheet) {
         const where = glass ? `${glass.name} (${fmt(glass.width)} × ${fmt(glass.height)})` : 'any sheet you own'
-        push('too-big', 'error', `Needs about ${fmt(long)} × ${fmt(short)} of glass — too big for ${where}${glass && glass.grain !== 'none' ? ' with its grain direction' : ''}. Add a line to split it.`, piece.label, { area: whole, note: `${fmt(long)} × ${fmt(short)}` }, split)
-      }
+        push('too-big', 'error', `Needs about ${fmt(long)} × ${fmt(short)} of glass — too big for ${where}${glass && glass.grain !== 'none' ? ' with its grain direction' : ''}. Add a line to split it.`, piece.label, show, split)
+      } else if (max) push('over-limit', 'error', `About ${fmt(long)} × ${fmt(short)} — over the ${fmt(max.width)} × ${fmt(max.height)} you set as the biggest piece you can cut. Add a line to split it.`, piece.label, show, split)
     }
   }
   return issues
@@ -535,6 +545,23 @@ export function checkStructure(
       })
   })
   return issues
+}
+
+/** A flat panel bigger than the bench it is built on. */
+export function checkPanelSize(width: number, height: number, outline: Poly, max: SizeLimit | null): Issue[] {
+  if (!max || within(width, height, max)) return []
+  return [
+    {
+      id: 'panel-big',
+      pieceId: PANEL,
+      number: 0,
+      kind: 'panel-big',
+      severity: 'warning',
+      message: `The panel is ${fmt(width)} × ${fmt(height)}, and your bench takes ${fmt(max.width)} × ${fmt(max.height)}. Make it smaller, or build it as two panels.`,
+      at: { x: width / 2, y: height / 2 },
+      show: { area: { outer: outline, holes: [] }, note: `${fmt(width)} × ${fmt(height)}` },
+    },
+  ]
 }
 
 function distToLine(p: Pt, a: Pt, b: Pt): number {

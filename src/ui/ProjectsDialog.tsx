@@ -7,6 +7,7 @@ import { exportBackup, exportProject } from '../model/fileFormat'
 import { SAMPLES } from '../model/samples'
 import type { Project } from '../model/types'
 import { formatFraction } from '../model/units'
+import { within } from '../model/workshop'
 import { deleteProject, flush, listProjects, openProject, saveProject, showProject } from '../store/persist'
 import { roomy, useStore } from '../store/store'
 import { InchInput, justCorrected } from './InchInput'
@@ -52,6 +53,7 @@ const when = (t: number) => {
 export function ProjectsDialog({ onClose }: { onClose: () => void }) {
   const current = useStore((s) => s.project)
   const library = useStore((s) => s.library)
+  const workshop = useStore((s) => s.workshop)
   const { set } = useStore.getState()
   const [objOpen, setObjOpen] = useState(false)
   const [newKind, setNewKind] = useState<'flat' | null>(null)
@@ -96,7 +98,7 @@ export function ProjectsDialog({ onClose }: { onClose: () => void }) {
     setConfirmDelete(null)
     if (p.id === current.id) {
       const rest = (await listProjects()).filter((q) => q.id !== p.id)
-      await showProject(rest[0] ?? newProject())
+      await showProject(rest[0] ?? newProject(undefined, undefined, undefined, workshop))
     }
     setProjects(await listProjects())
   }
@@ -211,7 +213,7 @@ export function ProjectsDialog({ onClose }: { onClose: () => void }) {
                 className="home-flat-form"
                 onSubmit={(e) => {
                   e.preventDefault()
-                  if (!justCorrected()) void start(newProject(newName.trim() || 'Untitled panel', newW, newH))
+                  if (!justCorrected()) void start(newProject(newName.trim() || 'Untitled panel', newW, newH, workshop))
                 }}
               >
                 <label>
@@ -230,6 +232,11 @@ export function ProjectsDialog({ onClose }: { onClose: () => void }) {
                   Create panel →
                 </button>
               </form>
+              {!within(newW, newH, workshop.maxPanel) && workshop.maxPanel && (
+                <p className="warn-text">
+                  That is bigger than your bench takes ({formatFraction(workshop.maxPanel.width)} × {formatFraction(workshop.maxPanel.height)} in).
+                </p>
+              )}
               <p className="hint">Arches, circles and your own outlines are in Draw › Panel shape. You can change the size at any time.</p>
             </div>
           )}
@@ -241,7 +248,7 @@ export function ProjectsDialog({ onClose }: { onClose: () => void }) {
             {SAMPLES.map((s) => {
               const p = s.make()
               return (
-                <button key={p.name} className="home-sample" onClick={() => start(s.make())}>
+                <button key={p.name} className="home-sample" onClick={() => start({ ...s.make(), seams: { ...workshop.seams }, layout: { ...workshop.layout } })}>
                   <Thumb p={p} size={84} />
                   <span>
                     <strong>{p.name.replace(/ \(.*\)$/, '')}</strong>
@@ -257,7 +264,7 @@ export function ProjectsDialog({ onClose }: { onClose: () => void }) {
         {!projects?.length && yours}
         <section className="home-backup">
           <span className="hint">Everything is saved in this browser automatically. Export a backup now and then, or to move to another computer.</span>
-          <button onClick={async () => downloadJson(`glass-studio-backup-${new Date().toISOString().slice(0, 10)}.json`, exportBackup(await listProjects(), library))}>Export backup</button>
+          <button onClick={async () => downloadJson(`glass-studio-backup-${new Date().toISOString().slice(0, 10)}.json`, exportBackup(await listProjects(), library, workshop))}>Export backup</button>
         </section>
         <input
           ref={fileRef}

@@ -110,12 +110,20 @@ type Project = {
   traces?: TraceImage[]   // pictures to trace over, bottom first
   seams: SeamSettings
   layout: LayoutSettings
-  checks: CheckSettings
+  checks?: CheckSettings                     // only when the project has limits of its own
   createdAt: number; updatedAt: number
 }
 
 type GlassType = 'cathedral' | 'opalescent' | 'streaky' | 'wispy' |
                  'textured' | 'iridescent' | 'mirror' | 'other'
+
+type Workshop = {                            // Settings: your tools and limits, for every project
+  jigs: number[]; adjustable: { from: number; to: number } | null; play: number
+  maxPiece: SizeLimit | null; maxPanel: SizeLimit | null
+  checks: CheckSettings; saw: boolean; minJoint: number
+  copper: Record<CopperKind, number[]>; print: PrintSettings
+  seams: SeamSettings; layout: LayoutSettings  // what new projects start with
+}
 
 type GlassSheet = {                          // the global library ("my sheets")
   id: string; name: string
@@ -205,7 +213,7 @@ type Placement = { pieceId; sheetKey; x; y; rotation }   // on a physical sheet
   of layers (`Project.traces`); older single `trace` files are upgraded on read.
 - **Hinges** – runs of collinear straight lead crossing the panel edge to edge
   (≥ hinge length) and four-way junctions where two straight lines cross.
-- **Projects** – IndexedDB (projects, library, meta.current); autosave 0.5 s after a
+- **Projects** – IndexedDB (projects, library, meta.current, meta.workshop); autosave 0.5 s after a
   change; untouched blank panels aren't stored. Project files carry the glass they
   use; backups carry everything. Imports are validated and clamped, and only
   `data:image/` URLs are accepted for photos and trace images.

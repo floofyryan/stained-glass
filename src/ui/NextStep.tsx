@@ -122,13 +122,14 @@ function PrintNext({ prev }: { prev: Mode }) {
 export function CheckBadge() {
   const project = useStore((s) => s.project)
   const library = useStore((s) => s.library)
+  const workshop = useStore((s) => s.workshop)
   const [idle, setIdle] = useState(false)
   const [count, setCount] = useState<number | null>(null)
   useEffect(() => {
     setIdle(false)
     const t = setTimeout(() => setIdle(true), 800)
     return () => clearTimeout(t)
-  }, [project, library])
+  }, [project, library, workshop])
   return (
     <>
       {idle && <CheckCounter onCount={setCount} />}

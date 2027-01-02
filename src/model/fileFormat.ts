@@ -4,14 +4,16 @@
  * whole glass library. Imports are checked and filled in with defaults.
  */
 import { defaultChecks, defaultLayout, defaultSeams, uid } from './defaults'
+import { defaultWorkshop, JIG_MAX, JIG_MIN, type SizeLimit, type Workshop } from './workshop'
+import { COPPER_SIZES } from '../geometry/copper'
 import { FITTING_KINDS, FITTINGS } from '../geometry/fittings'
-import { GLASS_TYPES, type CopperLine, type Fitting, type FittingKind, type GlassSheet, type LeadLine, type Mesh, type MeshFace, type Modifier, type Object3D, type ObjectFace, type ObjectKind, type ObjectParams, type PanelShape, type PathSeg, type V3, type PieceAssignment, type Project, type Pt, type TraceImage } from './types'
+import { GLASS_TYPES, type CheckSettings, type CopperKind, type CopperLine, type Fitting, type FittingKind, type GlassSheet, type LayoutSettings, type LeadLine, type Mesh, type MeshFace, type Modifier, type Object3D, type ObjectFace, type ObjectKind, type ObjectParams, type PanelShape, type PathSeg, type V3, type PieceAssignment, type Project, type Pt, type SeamSettings, type TraceImage } from './types'
 
 export const FILE_APP = 'glass-studio'
 export const FILE_VERSION = 1
 
 export type ProjectFile = { app: typeof FILE_APP; version: number; kind: 'project'; exportedAt: string; project: Project; glass: GlassSheet[] }
-export type BackupFile = { app: typeof FILE_APP; version: number; kind: 'backup'; exportedAt: string; projects: Project[]; library: GlassSheet[] }
+export type BackupFile = { app: typeof FILE_APP; version: number; kind: 'backup'; exportedAt: string; projects: Project[]; library: GlassSheet[]; /** absent in backups from before there were settings */ workshop?: Workshop }
 
 export function exportProject(project: Project, library: GlassSheet[]): ProjectFile {
   const used = new Set(project.assignments.map((a) => a.glassId).filter(Boolean) as string[])
@@ -20,8 +22,8 @@ export function exportProject(project: Project, library: GlassSheet[]): ProjectF
   return { app: FILE_APP, version: FILE_VERSION, kind: 'project', exportedAt: new Date().toISOString(), project, glass: library.filter((g) => used.has(g.id)) }
 }
 
-export function exportBackup(projects: Project[], library: GlassSheet[]): BackupFile {
-  return { app: FILE_APP, version: FILE_VERSION, kind: 'backup', exportedAt: new Date().toISOString(), projects, library }
+export function exportBackup(projects: Project[], library: GlassSheet[], workshop: Workshop): BackupFile {
+  return { app: FILE_APP, version: FILE_VERSION, kind: 'backup', exportedAt: new Date().toISOString(), projects, library, workshop }
 }
 
 export class ImportError extends Error {}
@@ -75,6 +77,75 @@ function readAssignment(v: unknown): PieceAssignment | null {
   return out
 }
 
+function readSeams(v: unknown): SeamSettings {
+  const s = isObj(v) ? v : {}
+  const d = defaultSeams()
+  return {
+    method: s.method === 'came' ? 'came' : 'foil',
+    foilGap: num(s.foilGap, d.foilGap, 0, 0.5),
+    cameHeart: num(s.cameHeart, d.cameHeart, 0, 0.5),
+    borderInset: num(s.borderInset, d.borderInset, 0, 1),
+  }
+}
+
+function readLayout(v: unknown): LayoutSettings {
+  const l = isObj(v) ? v : {}
+  const d = defaultLayout()
+  return {
+    cuttingRoom: num(l.cuttingRoom, d.cuttingRoom, 0, 2),
+    edgeTrim: num(l.edgeTrim, d.edgeTrim, 0, 2),
+    minScrap: num(l.minScrap, d.minScrap, 0.1, 24),
+    allowRotation: typeof l.allowRotation === 'boolean' ? l.allowRotation : d.allowRotation,
+  }
+}
+
+function readChecks(v: unknown): CheckSettings {
+  const c = isObj(v) ? v : {}
+  const d = defaultChecks()
+  return {
+    minArea: num(c.minArea, d.minArea, 0, 100),
+    minWidth: num(c.minWidth, d.minWidth, 0, 10),
+    maxCurveDepth: num(c.maxCurveDepth, d.maxCurveDepth, 0, 10),
+    hingeLength: num(c.hingeLength, d.hingeLength!, 0, 240),
+  }
+}
+
+/** Your workshop settings; anything missing or broken goes back to the usual. */
+export function readWorkshop(v: unknown): Workshop {
+  const d = defaultWorkshop()
+  if (!isObj(v)) return d
+  const flag = (x: unknown, fallback: boolean) => (typeof x === 'boolean' ? x : fallback)
+  const limit = (x: unknown): SizeLimit | null => (isObj(x) && typeof x.width === 'number' && typeof x.height === 'number' ? { width: num(x.width, 12, 0.5, 240), height: num(x.height, 12, 0.5, 240) } : null)
+  const angles = (Array.isArray(v.jigs) ? v.jigs : []).filter((a): a is number => typeof a === 'number' && a >= JIG_MIN && a <= JIG_MAX)
+  const range = isObj(v.adjustable) ? [num(v.adjustable.from, JIG_MIN, JIG_MIN, JIG_MAX), num(v.adjustable.to, JIG_MAX, JIG_MIN, JIG_MAX)].sort((a, b) => a - b) : null
+  const copper = isObj(v.copper) ? v.copper : {}
+  const sizes = (kind: CopperKind) => {
+    const have = copper[kind]
+    return Array.isArray(have) ? COPPER_SIZES[kind].map((s) => s.width).filter((w) => have.includes(w)) : d.copper[kind]
+  }
+  const print = isObj(v.print) ? v.print : {}
+  return {
+    jigs: [...new Set(angles)].sort((a, b) => a - b).slice(0, 60),
+    adjustable: range && { from: range[0], to: range[1] },
+    play: num(v.play, d.play, 0, 15),
+    maxPiece: limit(v.maxPiece),
+    checks: readChecks(v.checks),
+    saw: flag(v.saw, d.saw),
+    minJoint: num(v.minJoint, d.minJoint, 0, 90),
+    maxPanel: limit(v.maxPanel),
+    copper: { wire: sizes('wire'), tape: sizes('tape') },
+    print: {
+      paper: str(print.paper, d.print.paper).slice(0, 40),
+      overlap: num(print.overlap, d.print.overlap, 0.25, 1.5),
+      glassNames: flag(print.glassNames, d.print.glassNames),
+      grain: flag(print.grain, d.print.grain),
+      tint: flag(print.tint, d.print.tint),
+    },
+    seams: readSeams(v.seams),
+    layout: readLayout(v.layout),
+  }
+}
+
 /** Check and repair one project read from a file. Throws ImportError if it isn't a project at all. */
 export function readProject(v: unknown): Project {
   if (!isObj(v)) throw new ImportError('Not a project.')
@@ -82,12 +153,6 @@ export function readProject(v: unknown): Project {
   const width = num(v.width, NaN, 0.5, 240)
   const height = num(v.height, NaN, 0.5, 240)
   if (!Number.isFinite(width) || !Number.isFinite(height)) throw new ImportError('The project has no panel size.')
-  const seams = isObj(v.seams) ? v.seams : {}
-  const layout = isObj(v.layout) ? v.layout : {}
-  const checks = isObj(v.checks) ? v.checks : {}
-  const ds = defaultSeams()
-  const dl = defaultLayout()
-  const dc = defaultChecks()
   const now = Date.now()
   const p: Project = {
     id: str(v.id, uid('prj_')),
@@ -96,26 +161,15 @@ export function readProject(v: unknown): Project {
     height,
     lines: v.lines.map(readLine).filter((l): l is LeadLine => !!l),
     assignments: (Array.isArray(v.assignments) ? v.assignments : []).map(readAssignment).filter((a): a is PieceAssignment => !!a),
-    seams: {
-      method: seams.method === 'came' ? 'came' : 'foil',
-      foilGap: num(seams.foilGap, ds.foilGap, 0, 0.5),
-      cameHeart: num(seams.cameHeart, ds.cameHeart, 0, 0.5),
-      borderInset: num(seams.borderInset, ds.borderInset, 0, 1),
-    },
-    layout: {
-      cuttingRoom: num(layout.cuttingRoom, dl.cuttingRoom, 0, 2),
-      edgeTrim: num(layout.edgeTrim, dl.edgeTrim, 0, 2),
-      minScrap: num(layout.minScrap, dl.minScrap, 0.1, 24),
-      allowRotation: typeof layout.allowRotation === 'boolean' ? layout.allowRotation : dl.allowRotation,
-    },
-    checks: {
-      minArea: num(checks.minArea, dc.minArea, 0, 100),
-      minWidth: num(checks.minWidth, dc.minWidth, 0, 10),
-      maxCurveDepth: num(checks.maxCurveDepth, dc.maxCurveDepth, 0, 10),
-      hingeLength: num(checks.hingeLength, dc.hingeLength!, 0, 240),
-    },
+    seams: readSeams(v.seams),
+    layout: readLayout(v.layout),
     createdAt: num(v.createdAt, now),
     updatedAt: num(v.updatedAt, now),
+  }
+  // older versions put the usual limits in every project; only limits somebody changed are the project's own
+  if (isObj(v.checks)) {
+    const checks = readChecks(v.checks)
+    if (v.checks.own === true || JSON.stringify(checks) !== JSON.stringify(readChecks({}))) p.checks = { ...checks, own: true }
   }
   // pictures to trace over; older files had a single `trace`
   const rawTraces = Array.isArray(v.traces) ? v.traces : isObj(v.trace) ? [v.trace] : []
@@ -272,7 +326,7 @@ export function readGlass(v: unknown): GlassSheet | null {
   return g
 }
 
-export type ImportResult = { kind: 'project'; project: Project; glass: GlassSheet[] } | { kind: 'backup'; projects: Project[]; library: GlassSheet[] }
+export type ImportResult = { kind: 'project'; project: Project; glass: GlassSheet[] } | { kind: 'backup'; projects: Project[]; library: GlassSheet[]; workshop?: Workshop }
 
 /** Parse a file's text. Accepts project files, backups, and a bare project object. */
 export function parseImport(text: string): ImportResult {
@@ -295,7 +349,7 @@ export function parseImport(text: string): ImportResult {
         /* skip broken entries */
       }
     }
-    return { kind: 'backup', projects, library: glassList(data.library) }
+    return { kind: 'backup', projects, library: glassList(data.library), ...(isObj(data.workshop) ? { workshop: readWorkshop(data.workshop) } : {}) }
   }
   if (data.kind === 'project') return { kind: 'project', project: readProject(data.project), glass: glassList(data.glass) }
   if (Array.isArray(data.lines)) return { kind: 'project', project: readProject(data), glass: [] }

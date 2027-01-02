@@ -1,6 +1,7 @@
 import { panelOf } from '../geometry/outline'
 import { create } from 'zustand'
 import { newProject, starterLibrary, uid } from '../model/defaults'
+import { copperChoices, defaultWorkshop, type Workshop } from '../model/workshop'
 import type { CopperKind, CopperLine, Fitting, FittingKind, GlassSheet, LeadLine, Project, Pt } from '../model/types'
 import type { LayoutPlan } from './analysis'
 import { dedupeLines, type ShapeKind, type Symmetry } from '../geometry/shapes'
@@ -49,9 +50,16 @@ export type AccessoryTool = 'select' | 'pen' | 'line' | 'curve' | 'shape' | 'tex
 /** An SVG waiting in the import dialog. */
 export type PendingSvg = { name: string; text: string }
 
+/** The parts of the Settings page that can be gone to directly. */
+export type SettingsPart = 'top' | 'jigs' | 'sizes' | 'tools' | 'copper' | 'print' | 'seams' | 'sheets'
+
 type State = {
   project: Project
   library: GlassSheet[]
+  /** your tools and limits, for every project */
+  workshop: Workshop
+  /** the Settings page is open, at this part of it; it covers the step you're on */
+  settingsAt: SettingsPart | null
   /** the timeline: the project before the first step, the steps, and how many are in effect */
   start: Project
   steps: Step[]
@@ -129,6 +137,7 @@ type Actions = {
   discardAfterMarker: () => void
   loadProject: (p: Project) => void
   setLibrary: (fn: (l: GlassSheet[]) => GlassSheet[]) => void
+  setWorkshop: (patch: Partial<Workshop>) => void
   set: (partial: Partial<State>) => void
   addLines: (lines: LeadLine[]) => void
   deleteLines: (ids: string[]) => void
@@ -186,6 +195,8 @@ function insertStep(st: { start: Project; steps: Step[]; cursor: number }, befor
 export const useStore = create<State & Actions>((set, get) => ({
   project: newProject(),
   library: starterLibrary(),
+  workshop: defaultWorkshop(),
+  settingsAt: null,
   start: newProject(),
   steps: [],
   cursor: 0,
@@ -296,12 +307,20 @@ export const useStore = create<State & Actions>((set, get) => ({
   },
   loadProject: (p) => set({ project: p, start: p, steps: [], cursor: 0, pendingBase: null, pendingMeta: null, editingStep: null, selection: [], selectedPiece: null, activeGlass: null, selectedTrace: null, cut: null, review: null }),
   setLibrary: (fn) => set({ library: fn(get().library) }),
+  setWorkshop: (patch) => {
+    const workshop = { ...get().workshop, ...patch }
+    // the pen moves to the nearest size you have
+    const { copperPen } = get()
+    const have = (kind: CopperKind) => copperChoices(workshop, kind).reduce((a, b) => (Math.abs(b.width - copperPen[kind]) < Math.abs(a.width - copperPen[kind]) ? b : a)).width
+    set({ workshop, ...(patch.copper ? { copperPen: { ...copperPen, wire: have('wire'), tape: have('tape') } } : {}) })
+  },
   set: (partial) => {
     // picked lead means nothing among the accessories, and the other way round
     const crossing = partial.mode && (partial.mode === 'accessories') !== (get().mode === 'accessories')
     // each step has its own problems
     const leaving = partial.mode && partial.mode !== get().mode
-    set({ ...(crossing ? { selection: [] } : {}), ...(leaving ? { review: null } : {}), ...partial })
+    // going to a step leaves the settings
+    set({ ...(partial.mode ? { settingsAt: null } : {}), ...(crossing ? { selection: [] } : {}), ...(leaving ? { review: null } : {}), ...partial })
   },
   addLines: (lines) => {
     const { symmetry } = get()

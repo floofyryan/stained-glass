@@ -91,7 +91,7 @@ export function meshProblems(mesh: Mesh, full: Mesh, o: CheckOptions = DEFAULT_C
   const bentIn = (m: Mesh) => m.faces.filter((f) => flatness(faceVerts(m, f)) > o.flatTol).length
 
   return checkMesh(full, o).flatMap((i): MeshProblem[] => {
-    const base = { kind: i.kind, severity: i.severity === 'error' ? ('error' as const) : ('warning' as const), title: TITLE[i.kind] }
+    const base = { kind: i.kind, severity: i.severity === 'error' ? ('error' as const) : ('warning' as const), title: i.kind === 'big' && o.limited ? 'Over your size limit' : TITLE[i.kind] }
     // copies follow the part they copy, so your own part is what to change
     const faces = i.faces?.some((id) => own.has(id)) ? i.faces.filter((id) => own.has(id)) : (i.faces ?? [])
     const copy = ' It is on a live copy: change the part it copies, and the copy follows.'
@@ -103,7 +103,7 @@ export function meshProblems(mesh: Mesh, full: Mesh, o: CheckOptions = DEFAULT_C
         const has = own.has(id)
         const says: Partial<Record<MeshIssue['kind'], string>> = {
           bent: `This face bends by ${fmtIn(flatness(ps), 32)}. Glass is flat, so it can’t be cut as one piece.`,
-          big: `${sizeIs(long, short) === sizeIs(...sheet) ? `This face is a hair over ${sizeIs(long, short)}` : `This face is ${sizeIs(long, short)}`}, and your biggest sheet is ${sizeIs(...sheet)}.`,
+          big: `${sizeIs(long, short) === sizeIs(...sheet) ? `This face is a hair over ${sizeIs(long, short)}` : `This face is ${sizeIs(long, short)}`}, and ${o.limited ? 'the biggest piece you can make is' : 'your biggest sheet is'} ${sizeIs(...sheet)}.`,
           small: `This face is only ${fmtIn(short)} across: hard to cut and foil.`,
           sliver: `This face has a corner sharper than ${o.minAngle}°, which tends to snap.`,
         }

@@ -47,16 +47,16 @@ const splitMemo = memoLast((all: Problem[], declined: string[] | undefined) => {
 })
 const NONE: Problem[] = []
 
-type Now = Pick<ReturnType<typeof useStore.getState>, 'project' | 'symmetry' | 'library'>
+type Now = Pick<ReturnType<typeof useStore.getState>, 'project' | 'symmetry' | 'library' | 'workshop'>
 
 /** Every problem in a step: what's open or uneven in Draw, what's open or can't be cut in Check. */
-export function problemsOf({ project, symmetry, library }: Now, step: Mode) {
+export function problemsOf({ project, symmetry, library, workshop }: Now, step: Mode) {
   if (step !== 'draw' && step !== 'check') return splitMemo(NONE, project.declined)
   const { width, height, lines, shape } = project
   const { result, hanging } = piecesOf(project)
   const design = designMemo(width, height, lines, symmetry, result, shape)
   const open = openMemo(design, hanging)
-  const all = step === 'draw' ? drawMemo(open, design, breaksOf(project, symmetry)) : checkMemo(open, design, issuesOf(project, library))
+  const all = step === 'draw' ? drawMemo(open, design, breaksOf(project, symmetry)) : checkMemo(open, design, issuesOf(project, library, workshop))
   return splitMemo(all, project.declined)
 }
 
@@ -64,8 +64,9 @@ export function useProblems() {
   const project = useStore((s) => s.project)
   const symmetry = useStore((s) => s.symmetry)
   const library = useStore((s) => s.library)
+  const workshop = useStore((s) => s.workshop)
   const mode = useStore((s) => s.mode)
-  return problemsOf({ project, symmetry, library }, mode)
+  return problemsOf({ project, symmetry, library, workshop }, mode)
 }
 
 /** The problem on show, if any. */

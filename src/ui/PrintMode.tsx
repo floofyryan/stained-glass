@@ -15,6 +15,7 @@ import { angleGroups, jointTotals, objectJoints, seamTags } from '../geometry/as
 import { copperSize, copperTotals, eachCopper, onGlass } from '../geometry/copper'
 import { countText, fittingTotals, placedShapes } from '../geometry/fittings'
 import { fmtFeet, fmtIn } from '../model/units'
+import { hasJigs, jigFor, jigText, type PrintSettings } from '../model/workshop'
 
 const safeName = (s: string) => s.replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-') || 'glass-pattern'
 
@@ -37,13 +38,11 @@ export function PrintMode() {
   const library = useStore((s) => s.library)
   const { pieces, assigned, gaps, dangling } = usePieces()
   const cutting = useCutting()
-  const [paperId, setPaperId] = useState('letter')
-  const [overlap, setOverlap] = useState(0.5)
+  const workshop = useStore((s) => s.workshop)
+  const { paper: paperId, overlap, tint, glassNames, grain } = workshop.print
+  const setPrint = (patch: Partial<PrintSettings>) => useStore.getState().setWorkshop({ print: { ...workshop.print, ...patch } })
   const [withPattern, setWithPattern] = useState(true)
   const [withTemplates, setWithTemplates] = useState(true)
-  const [tint, setTint] = useState(false)
-  const [glassNames, setGlassNames] = useState(true)
-  const [grain, setGrain] = useState(true)
   const [busy, setBusy] = useState(false)
   const seamLetters = useStore((s) => s.seamLetters)
   const object = project.shape?.object
@@ -77,10 +76,10 @@ export function PrintMode() {
       const seams = objectJoints(object)
         .filter((j) => j.kind === 'seam')
         .map((j) => ({ label: j.label!, a: object.faces[j.a].name, b: object.faces[j.b!].name, length: j.length, angle: j.angle }))
-      out.push(...assemblyPages({ name: project.name, panels: object.faces.length, joints: tot.joints, jointLength: tot.jointLength, angles: angleGroups(object), seams }, spec, (v) => fmtIn(v, 16)))
+      out.push(...assemblyPages({ name: project.name, panels: object.faces.length, joints: tot.joints, jointLength: tot.jointLength, angles: angleGroups(object).map((g) => (hasJigs(workshop) ? { ...g, jig: jigText(jigFor(g.angle, workshop)) } : g)), seams }, spec, (v) => fmtIn(v, 16)))
     }
     return out
-  }, [pattern, src, o, spec, withPattern, withTemplates, project.name, object, withAssembly])
+  }, [pattern, src, o, spec, withPattern, withTemplates, project.name, object, withAssembly, workshop])
   const patternPages = withPattern ? tiledPages(pattern, spec, '').length : 0
   const skipped = withPattern ? tilePages(pattern.width, pattern.height, spec).length - patternPages : 0
 
@@ -227,8 +226,8 @@ export function PrintMode() {
             </>
           )}
         </section>
-        <Section id="print-paper" title="Paper" defaultOpen={false} note={PAPERS.find((p) => p.id === paperId)?.label}>
-          <select value={paperId} onChange={(e) => setPaperId(e.target.value)} className="wide-select">
+        <Section id="print-paper" title="Paper" defaultOpen={false} note={paper.label}>
+          <select value={paper.id} onChange={(e) => setPrint({ paper: e.target.value })} className="wide-select">
             {PAPERS.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.label}
@@ -237,21 +236,21 @@ export function PrintMode() {
           </select>
           <label className="row">
             <span>Overlap between pages</span>
-            <InchInput value={overlap} min={0.25} max={1.5} onChange={setOverlap} />
+            <InchInput value={overlap} min={0.25} max={1.5} onChange={(v) => setPrint({ overlap: v })} />
           </label>
           <p className="hint">Neighbouring pages repeat this much. Line up the crosshairs in the overlap, then tape.</p>
         </Section>
         <Section id="print-labels" title="Labels" defaultOpen={false} note={[glassNames && 'names', grain && 'grain', tint && 'tint'].filter(Boolean).join(' · ') || 'none'}>
           <label className="row">
-            <input type="checkbox" checked={glassNames} onChange={(e) => setGlassNames(e.target.checked)} />
+            <input type="checkbox" checked={glassNames} onChange={(e) => setPrint({ glassNames: e.target.checked })} />
             <span>Glass names on the pattern</span>
           </label>
           <label className="row">
-            <input type="checkbox" checked={grain} onChange={(e) => setGrain(e.target.checked)} />
+            <input type="checkbox" checked={grain} onChange={(e) => setPrint({ grain: e.target.checked })} />
             <span>Grain arrows</span>
           </label>
           <label className="row">
-            <input type="checkbox" checked={tint} onChange={(e) => setTint(e.target.checked)} />
+            <input type="checkbox" checked={tint} onChange={(e) => setPrint({ tint: e.target.checked })} />
             <span>Tint pieces with glass colour</span>
           </label>
         </Section>

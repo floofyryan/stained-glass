@@ -511,7 +511,8 @@ export type AssemblyInfo = {
   panels: number
   joints: number
   jointLength: number
-  angles: { angle: number; count: number }[]
+  /** `jig`: which of your jigs holds it, if you've said which you have */
+  angles: { angle: number; count: number; jig?: string }[]
   seams: { label: string; a: string; b: string; length: number; angle: number | null }[]
 }
 
@@ -539,10 +540,12 @@ export function assemblyPages(info: AssemblyInfo, spec: PageSpec, fmt: (inches: 
   next(0.45)
   text(b.x, 'Panels meet at', 0.15, true)
   text(b.x + 2.4, 'Joints', 0.15, true)
+  if (info.angles.some((g) => g.jig)) text(b.x + 3.6, 'Jig', 0.15, true)
   next()
   for (const g of info.angles) {
     text(b.x, `${g.angle}°`)
     text(b.x + 2.4, String(g.count))
+    if (g.jig) text(b.x + 3.6, g.jig)
     next()
   }
   text(b.x, 'Measured inside the object. Prop panels at this angle while you tack-solder.', 0.11, false, '#555555')

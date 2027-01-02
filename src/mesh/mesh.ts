@@ -235,7 +235,7 @@ export type MeshIssue = {
   edges?: EdgeKey[]
 }
 
-export type CheckOptions = { flatTol: number; sheet: [number, number]; minPiece: number; minAngle: number; sharpJoint: number }
+export type CheckOptions = { flatTol: number; sheet: [number, number]; minPiece: number; minAngle: number; sharpJoint: number; /** `sheet` is the limit you set, not a sheet you have */ limited?: boolean }
 export const DEFAULT_CHECK: CheckOptions = { flatTol: 1 / 32, sheet: [6, 4], minPiece: 0.5, minAngle: 15, sharpJoint: 30 }
 
 /** Everything about the mesh that would be hard or impossible in glass. */

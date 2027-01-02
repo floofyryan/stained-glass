@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { starterLibrary } from './defaults'
+import { defaultWorkshop } from './workshop'
 import { claimProjectId, exportBackup, exportProject, ImportError, mergeGlass, parseImport } from './fileFormat'
 import { SAMPLES } from './samples'
 import { applyObject } from '../store/features'
@@ -37,8 +38,9 @@ describe('project files', () => {
     const lib = starterLibrary()
     lib.push({ ...lib[1], id: 'scrap1', isScrap: true, parentId: lib[1].id, width: 2, height: 3.5, quantity: 1, notes: 'n' })
     const projects = SAMPLES.map((s) => s.make())
-    const back = parseImport(JSON.stringify(exportBackup(projects, lib)))
-    expect(back).toEqual({ kind: 'backup', projects, library: lib })
+    const workshop = { ...defaultWorkshop(), jigs: [90, 120], maxPiece: { width: 10, height: 8 }, saw: true }
+    const back = parseImport(JSON.stringify(exportBackup(projects, lib, workshop)))
+    expect(back).toEqual({ kind: 'backup', projects, library: lib, workshop })
   })
 
   it('fills in missing settings and drops broken entries', () => {
